@@ -1,0 +1,151 @@
+import React, { useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import api from '../../lib/api';
+import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
+import { StatusBadge } from '../../components/ui/StatusBadge';
+import { formatDateTime } from '../../lib/utils';
+import { Event } from '../../types';
+import { GroupRegistrationModal } from '../../components/GroupRegistrationModal';
+import toast from 'react-hot-toast';
+import { Users, CalendarX } from 'lucide-react';
+
+export function StudentEventsPage() {
+  const [filter, setFilter] = useState('All');
+  const [groupModalEvent, setGroupModalEvent] = useState<Event | null>(null);
+  const queryClient = useQueryClient();
+
+  const { data: events, isLoading } = useQuery({
+    queryKey: ['student-events'],
+    queryFn: async () => (await api.get('/events')).data as Event[]
+  });
+
+  const registerMut = useMutation({
+    mutationFn: (id: number) => api.post(`/registrations/event/${id}`),
+    onSuccess: () => { toast.success('Registered successfully!'); queryClient.invalidateQueries({ queryKey: ['student-events'] }); queryClient.invalidateQueries({ queryKey: ['my-registrations'] }); },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Registration failed')
+  });
+
+  const withdrawMut = useMutation({
+    mutationFn: (id: number) => api.delete(`/registrations/event/${id}`),
+    onSuccess: () => { toast.success('Withdrawal request submitted'); queryClient.invalidateQueries({ queryKey: ['student-events'] }); queryClient.invalidateQueries({ queryKey: ['my-registrations'] }); },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to request withdrawal')
+  });
+
+  if (isLoading) return <LoadingSpinner />;
+
+  // Build dynamic category list from actual data
+  const categories = ['All', ...Array.from(new Set(
+    events?.map((e: Event) => e.category_name).filter((n): n is string => !!n) || []
+  ))];
+
+  const upcoming = events?.filter((e: Event) =>
+    e.status === 'upcoming' &&
+    (filter === 'All' || e.category_name === filter)
+  );
+
+  return (
+    <div className="space-y-6">
+      <h2 className="text-2xl font-bold">Upcoming Events</h2>
+
+      {/* Dynamic category filter */}
+      <div className="flex gap-2 flex-wrap bg-gray-100 p-1 rounded-lg w-fit">
+        {categories.map(f => (
+          <button key={f} onClick={() => setFilter(f)}
+            className={`px-4 py-1.5 rounded-md text-sm font-medium transition-all ${filter === f ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}>
+            {f}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        {upcoming?.map((e: Event) => {
+          const isGroup = (e.group_size || 1) > 1;
+          const isFull = (e.participant_count || 0) >= e.max_participants;
+          const isPendingGroup = e.registration_status === 'pending_group';
+          const isWithdrawalPending = e.registration_status === 'withdrawal_pending';
+          const isRegistered = e.is_registered && !['withdrawn'].includes(e.registration_status || '');
+
+          return (
+            <div key={e.id} className="card flex flex-col border-l-4" style={{ borderLeftColor: e.category_color || '#10B981' }}>
+              <div className="flex justify-between items-start mb-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">{e.category_name}</span>
+                  {isGroup && (
+                    <span className="inline-flex items-center gap-1 text-xs bg-violet-100 text-violet-700 font-semibold px-2 py-0.5 rounded-full">
+                      <Users size={11} /> Group of {e.group_size}
+                    </span>
+                  )}
+                </div>
+                <StatusBadge status={e.status} />
+              </div>
+
+              <h3 className="font-bold text-lg mb-2">{e.name}</h3>
+
+              <div className="space-y-1 mb-4 flex-1 text-sm text-gray-600">
+                <p>📅 {formatDateTime(e.date + 'T' + (e.time || '00:00'))}</p>
+                <p>📍 {e.venue || 'Venue TBA'}</p>
+                <p className={`font-medium ${isFull ? 'text-red-500' : 'text-gray-600'}`}>
+                  👥 {e.participant_count || 0} / {e.max_participants} spots{isFull ? ' — Full' : ' available'}
+                </p>
+              </div>
+
+              {/* Action button logic */}
+              {isWithdrawalPending ? (
+                <button disabled className="btn-secondary w-full opacity-75 cursor-not-allowed text-amber-700 bg-amber-50 border-amber-200">
+                  ⏳ Withdrawal Requested
+                </button>
+              ) : isPendingGroup ? (
+                <button disabled className="btn-secondary w-full opacity-75 cursor-not-allowed text-violet-700 bg-violet-50 border-violet-200 flex items-center justify-center gap-2">
+                  <Users size={14} /> Waiting for Members…
+                </button>
+              ) : isRegistered ? (
+                isGroup ? (
+                  <button disabled className="btn-secondary w-full opacity-75 cursor-not-allowed text-emerald-700 bg-emerald-50 border-emerald-200 flex items-center justify-center gap-2">
+                    <Users size={14} /> Group Registered ✓
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => { if (window.confirm(`Request withdrawal from "${e.name}"? An admin will need to approve.`)) withdrawMut.mutate(e.id); }}
+                    disabled={withdrawMut.isPending}
+                    className="btn-danger w-full">
+                    Request Withdrawal
+                  </button>
+                )
+              ) : isFull ? (
+                <button disabled className="btn-secondary w-full opacity-75 cursor-not-allowed">Event Full</button>
+              ) : isGroup ? (
+                <button
+                  onClick={() => setGroupModalEvent(e)}
+                  className="btn-primary w-full flex items-center justify-center gap-2">
+                  <Users size={14} /> Register as Group
+                </button>
+              ) : (
+                <button
+                  onClick={() => { if (window.confirm(`Register for "${e.name}"?`)) registerMut.mutate(e.id); }}
+                  disabled={registerMut.isPending}
+                  className="btn-primary w-full">
+                  Register
+                </button>
+              )}
+            </div>
+          );
+        })}
+
+        {!upcoming?.length && (
+          <div className="col-span-full card text-center py-12 text-gray-400 flex flex-col items-center gap-3">
+            <CalendarX size={40} className="opacity-40" />
+            <p className="font-medium">{filter === 'All' ? 'No upcoming events at the moment.' : `No upcoming ${filter} events found.`}</p>
+          </div>
+        )}
+      </div>
+
+      {groupModalEvent && (
+        <GroupRegistrationModal
+          isOpen={!!groupModalEvent}
+          onClose={() => setGroupModalEvent(null)}
+          event={groupModalEvent}
+        />
+      )}
+    </div>
+  );
+}

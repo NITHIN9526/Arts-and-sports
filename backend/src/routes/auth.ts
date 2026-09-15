@@ -1,0 +1,129 @@
+import { Router, Response } from 'express';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { db } from '../db/database';
+import { authenticateToken, requireAdmin } from '../middleware/auth';
+import { logAction } from '../middleware/audit';
+
+const router = Router();
+const JWT_SECRET = 'sports_arts_jwt_secret_2024';
+
+router.post('/login', (req: any, res: Response) => {
+  const { username, password } = req.body;
+  if (!username || !password) return res.status(400).json({ error: 'Missing username or password' });
+
+  let user = db.prepare('SELECT * FROM users WHERE username = ? AND is_active = 1').get(username) as any;
+  
+  if (!user) {
+    const student = db.prepare('SELECT user_id FROM students WHERE prn = ?').get(username) as any;
+    if (student) {
+      user = db.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(student.user_id) as any;
+    }
+  }
+
+  if (!user) return res.status(401).json({ error: 'Invalid credentials' });
+
+  const valid = bcrypt.compareSync(password, user.password_hash);
+  if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
+
+  let name = user.username;
+  if (user.role === 'superadmin' || user.role === 'admin') {
+    const p = db.prepare('SELECT name FROM admins WHERE user_id = ?').get(user.id) as any;
+    if (p) name = p.name;
+  } else if (user.role === 'judge') {
+    const p = db.prepare('SELECT name FROM judges WHERE user_id = ?').get(user.id) as any;
+    if (p) name = p.name;
+  } else if (user.role === 'student') {
+    const p = db.prepare('SELECT name FROM students WHERE user_id = ?').get(user.id) as any;
+    if (p) name = p.name;
+  }
+
+  const payload = {
+    id: user.id,
+    username: user.username,
+    role: user.role,
+    name,
+    mustChangePassword: user.must_change_password
+  };
+
+  const token = jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
+
+  logAction(user.id, 'login', 'user', user.id.toString(), 'User logged in');
+
+  res.json({ token, user: payload });
+});
+
+router.post('/register', (req: any, res: Response) => {
+  let { name, prn, admission_number, class_course, division, gender, date_of_birth, house_id, phone, email } = req.body;
+  
+  if (!name || !prn) return res.status(400).json({ error: 'Name and PRN are required' });
+  name = name.toUpperCase();
+
+  try {
+    db.exec('BEGIN TRANSACTION');
+
+    const baseUsername = name.split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '') || 'student';
+    const maxId = (db.prepare('SELECT MAX(id) as max FROM users').get() as any)?.max || 0;
+    const username = `${baseUsername}${(maxId + 1).toString().padStart(3, '0')}`;
+
+    const year = new Date().getFullYear();
+    const studentId = `STU${year}${(maxId + 1).toString().padStart(3, '0')}`;
+
+    const last = db.prepare('SELECT chest_number FROM students ORDER BY chest_number DESC LIMIT 1').get() as { chest_number: string };
+    let nextNum = 1;
+    if (last && last.chest_number && last.chest_number.startsWith('C')) {
+      const numPart = parseInt(last.chest_number.substring(1));
+      if (!isNaN(numPart)) nextNum = numPart + 1;
+    }
+    const chest_number = 'C' + String(nextNum).padStart(3, '0');
+
+    // Always use default password '123' for registration, no password change required
+    const hash = bcrypt.hashSync('123', 10);
+    
+    // must_change_password = 0
+    const userResult = db.prepare('INSERT INTO users (username, password_hash, role, must_change_password) VALUES (?, ?, ?, 0)').run(username, hash, 'student');
+    const userId = userResult.lastInsertRowid;
+
+    db.prepare('INSERT INTO students (user_id, student_id, prn, admission_number, name, class_course, division, gender, date_of_birth, house_id, phone, email, chest_number) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(userId, studentId, prn, admission_number || null, name, class_course || null, division || null, gender || null, date_of_birth || null, house_id || null, phone || null, email || null, chest_number);
+
+    db.exec('COMMIT');
+    res.json({ success: true, message: 'Registration successful', username });
+  } catch (e: any) {
+    db.exec('ROLLBACK');
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/logout', authenticateToken, (req: any, res: Response) => {
+  logAction(req.user.id, 'logout', 'user', req.user.id.toString(), 'User logged out');
+  res.json({ success: true, message: 'Logged out successfully' });
+});
+
+router.post('/change-password', authenticateToken, (req: any, res: Response) => {
+  const { currentPassword, newPassword } = req.body;
+  if (!currentPassword || !newPassword) return res.status(400).json({ error: 'Missing fields' });
+
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id) as any;
+  if (!user || !bcrypt.compareSync(currentPassword, user.password_hash)) {
+    return res.status(401).json({ error: 'Invalid current password' });
+  }
+
+  const hash = bcrypt.hashSync(newPassword, 10);
+  db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(hash, req.user.id);
+
+  logAction(req.user.id, 'change_password', 'user', req.user.id.toString(), 'User changed password');
+  res.json({ success: true, message: 'Password updated' });
+});
+
+router.post('/admin-reset-password/:userId', authenticateToken, requireAdmin, (req: any, res: Response) => {
+  const userId = req.params.userId;
+  const hash = bcrypt.hashSync('123', 10);
+  
+  const result = db.prepare('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(hash, userId);
+  if (result.changes === 0) return res.status(404).json({ error: 'User not found' });
+
+  logAction(req.user.id, 'admin_reset_password', 'user', userId, 'Admin reset user password');
+  res.json({ success: true, message: 'Password reset to default' });
+});
+
+export default router;

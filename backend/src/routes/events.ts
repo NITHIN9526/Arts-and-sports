@@ -1,0 +1,172 @@
+import express from 'express';
+import { db } from '../db/database';
+import { authenticateToken, requireAdmin } from '../middleware/auth';
+import { logAction } from '../middleware/audit';
+
+const router = express.Router();
+
+router.get('/', authenticateToken, (req: any, res) => {
+  const categoryId = req.query.category_id as string;
+  const status = req.query.status as string;
+  const search = req.query.search as string;
+
+  try {
+    let query = `
+      SELECT e.*, c.name as category_name, c.color as category_color,
+        (SELECT COUNT(*) FROM judge_assignments ja WHERE ja.event_id = e.id) as judge_count,
+        (SELECT COUNT(*) FROM event_registrations er WHERE er.event_id = e.id
+          AND er.status IN ('registered','confirmed','pending_group')) as participant_count
+      FROM events e
+      JOIN categories c ON e.category_id = c.id
+      WHERE e.is_active = 1
+    `;
+    const params: any[] = [];
+
+    if (categoryId) { query += ' AND e.category_id = ?'; params.push(categoryId); }
+    if (status) { query += ' AND e.status = ?'; params.push(status); }
+    if (search) { query += ' AND (e.name LIKE ? OR e.venue LIKE ?)'; params.push(`%${search}%`, `%${search}%`); }
+
+    if (req.user.role === 'judge') {
+      query += ' AND e.id IN (SELECT event_id FROM judge_assignments ja JOIN judges j ON ja.judge_id = j.id WHERE j.user_id = ?)';
+      params.push(req.user.id);
+    }
+
+    const events = db.prepare(query).all(...params) as any[];
+
+    let finalEvents = events;
+    if (req.user.role === 'student') {
+      const student = db.prepare('SELECT id, gender FROM students WHERE user_id = ?').get(req.user.id) as { id: number, gender: string };
+      if (student) {
+        finalEvents = events.filter(e => {
+          const hasBoys = /\bboys\b/i.test(e.name);
+          const hasGirls = /\bgirls\b/i.test(e.name);
+          if (hasBoys && !hasGirls && student.gender !== 'male') return false;
+          if (hasGirls && !hasBoys && student.gender !== 'female') return false;
+          return true;
+        });
+
+        const regs = db.prepare(
+          `SELECT event_id, status FROM event_registrations
+           WHERE student_id = ? AND status NOT IN ('withdrawn')`
+        ).all(student.id) as any[];
+        const regMap = new Map(regs.map(r => [r.event_id, r.status]));
+        finalEvents.forEach(e => {
+          e.is_registered = regMap.has(e.id);
+          e.registration_status = regMap.get(e.id) || null;
+        });
+      }
+    }
+
+    res.json(finalEvents);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.get('/:id', authenticateToken, (req, res) => {
+  try {
+    const event = db.prepare(`
+      SELECT e.*, c.name as category_name
+      FROM events e JOIN categories c ON e.category_id = c.id
+      WHERE e.id = ?
+    `).get(req.params.id) as any;
+    
+    if (!event) return res.status(404).json({ error: 'Not found' });
+
+    event.judges = db.prepare(`
+      SELECT j.id, j.name 
+      FROM judge_assignments ja JOIN judges j ON ja.judge_id = j.id 
+      WHERE ja.event_id = ?
+    `).all(event.id);
+
+    event.participants = db.prepare(`
+      SELECT s.id, s.name, s.chest_number, er.status as registration_status
+      FROM event_registrations er JOIN students s ON er.student_id = s.id
+      WHERE er.event_id = ?
+    `).all(event.id);
+
+    if (event.results_finalized) {
+      event.results_summary = db.prepare(`
+        SELECT s.name, s.chest_number, r.final_score, r.position, r.points_awarded
+        FROM results r JOIN students s ON r.student_id = s.id
+        WHERE r.event_id = ? ORDER BY r.position ASC
+      `).all(event.id);
+    }
+
+    res.json(event);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
+  const { name, category_id, date, time, venue, max_participants, group_size, first_place_points, second_place_points, third_place_points, participation_points } = req.body;
+  if (!name || !category_id) return res.status(400).json({ error: 'Name and category are required' });
+  
+  try {
+    const info = db.prepare(`
+      INSERT INTO events (name, category_id, date, time, venue, max_participants, group_size, first_place_points, second_place_points, third_place_points, participation_points, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(name, category_id, date, time, venue, max_participants ?? 50, group_size ?? 1, first_place_points ?? 5, second_place_points ?? 3, third_place_points ?? 1, participation_points ?? 0, req.user.id);
+    
+    logAction(req.user.id, 'CREATE', 'events', info.lastInsertRowid.toString(), `Created event ${name}`);
+    res.status(201).json({ id: info.lastInsertRowid });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.put('/:id', authenticateToken, requireAdmin, (req: any, res) => {
+  const { name, category_id, date, time, venue, max_participants, group_size, status, first_place_points, second_place_points, third_place_points, participation_points } = req.body;
+  try {
+    const info = db.prepare(`
+      UPDATE events SET name = ?, category_id = ?, date = ?, time = ?, venue = ?, max_participants = ?, group_size = COALESCE(?, group_size), status = COALESCE(?, status),
+        first_place_points = ?, second_place_points = ?, third_place_points = ?, participation_points = ?
+      WHERE id = ?
+    `).run(name, category_id, date, time, venue, max_participants, group_size, status, first_place_points, second_place_points, third_place_points, participation_points, req.params.id);
+    
+    if (info.changes === 0) return res.status(404).json({ error: 'Not found' });
+    logAction(req.user.id, 'UPDATE', 'events', req.params.id, `Updated event ${req.params.id}`);
+    res.json({ success: true });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.delete('/:id', authenticateToken, requireAdmin, (req: any, res) => {
+  try {
+    db.prepare('UPDATE events SET is_active = 0 WHERE id = ?').run(req.params.id);
+    logAction(req.user.id, 'DELETE', 'events', req.params.id, `Deactivated event ${req.params.id}`);
+    res.json({ success: true });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/:id/judges', authenticateToken, requireAdmin, (req: any, res) => {
+  const { judgeId } = req.body;
+  if (!judgeId) return res.status(400).json({ error: 'judgeId required' });
+  try {
+    const count = db.prepare('SELECT COUNT(*) as count FROM judge_assignments WHERE event_id = ?').get(req.params.id) as { count: number };
+    if (count.count >= 5) return res.status(400).json({ error: 'Maximum 5 judges allowed' });
+
+    db.prepare('INSERT INTO judge_assignments (judge_id, event_id) VALUES (?, ?)').run(judgeId, req.params.id);
+    logAction(req.user.id, 'CREATE', 'judge_assignments', `${judgeId}-${req.params.id}`, `Assigned judge ${judgeId} to event ${req.params.id}`);
+    res.status(201).json({ success: true });
+  } catch (e: any) {
+    if (e.code === 'SQLITE_CONSTRAINT_UNIQUE') return res.status(400).json({ error: 'Already assigned' });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.delete('/:id/judges/:judgeId', authenticateToken, requireAdmin, (req: any, res) => {
+  try {
+    db.prepare('DELETE FROM judge_assignments WHERE event_id = ? AND judge_id = ?').run(req.params.id, req.params.judgeId);
+    logAction(req.user.id, 'DELETE', 'judge_assignments', `${req.params.judgeId}-${req.params.id}`, `Removed judge ${req.params.judgeId} from event ${req.params.id}`);
+    res.json({ success: true });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+export default router;
