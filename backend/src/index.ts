@@ -19,19 +19,13 @@ import dashboardRoutes from './routes/dashboard';
 import reportRoutes from './routes/reports';
 import auditRoutes from './routes/audit';
 import settingsRoutes from './routes/settings';
-import houseRoutes from './routes/houses';
 import groupRegistrationRoutes from './routes/group-registrations';
 
 const app = express();
 const PORT = 3001;
 
 app.use(cors({
-  origin: (origin, cb) => {
-    // Allow localhost, local IPs (192.168.x.x, 10.x.x.x, 172.16-31.x.x), and no-origin (curl/mobile)
-    if (!origin) return cb(null, true);
-    const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/.test(origin);
-    cb(null, isLocal);
-  },
+  origin: '*',
   credentials: true
 }));
 app.use(express.json({ limit: '10mb' }));
@@ -55,7 +49,6 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/audit', auditRoutes);
 app.use('/api/settings', settingsRoutes);
-app.use('/api/houses', houseRoutes);
 app.use('/api/group-registrations', groupRegistrationRoutes);
 
 app.use((req: Request, res: Response) => {
@@ -69,6 +62,6 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
 
 initDB();
 
-app.listen(PORT, () => {
-  console.log(`🚀 Server running on http://localhost:${PORT}`);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`🚀 Server running on http://0.0.0.0:${PORT}`);
 });

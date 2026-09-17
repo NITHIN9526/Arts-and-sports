@@ -57,11 +57,9 @@ export function StudentProfile() {
       <div className="card">
         <h3 className="font-bold text-lg mb-4 border-b pb-2">Academic Information</h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div><p className="text-sm text-gray-500">Department / Course</p><p className="font-medium">{student.class_course} {student.division}</p></div>
+          <div><p className="text-sm text-gray-500">Department / Course</p><p className="font-medium">{student.department_name || student.department_code} {student.branch_code ? `(${student.branch_code})` : ''} {student.division}</p></div>
           <div><p className="text-sm text-gray-500">PRN</p><p className="font-medium font-mono">{student.prn || '-'}</p></div>
-          <div><p className="text-sm text-gray-500">House</p><p className="font-medium">
-            {student.house_name ? <span className="badge" style={{backgroundColor: student.house_color||'#eee', color:'#000'}}>{student.house_name}</span> : '-'}
-          </p></div>
+          <div><p className="text-sm text-gray-500">Semester</p><p className="font-medium">Semester {student.semester || 1}</p></div>
         </div>
       </div>
 

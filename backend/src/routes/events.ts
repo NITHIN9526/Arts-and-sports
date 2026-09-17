@@ -33,11 +33,42 @@ router.get('/', authenticateToken, (req: any, res) => {
 
     const events = db.prepare(query).all(...params) as any[];
 
-    let finalEvents = events;
+    const type = req.query.type as string; // 'individual' or 'group'
+    const department = req.query.department as string;
+    const semester = req.query.semester as string;
+
+    let finalEvents = events.map(e => {
+      if (e.allowed_semesters) {
+        try { e.allowed_semesters = JSON.parse(e.allowed_semesters); } catch { e.allowed_semesters = []; }
+      }
+      if (e.allowed_departments) {
+        try { e.allowed_departments = JSON.parse(e.allowed_departments); } catch { e.allowed_departments = []; }
+      }
+      return e;
+    });
+
+    if (type === 'individual') finalEvents = finalEvents.filter(e => e.group_size <= 1);
+    else if (type === 'group') finalEvents = finalEvents.filter(e => e.group_size > 1);
+
+    if (department) {
+      finalEvents = finalEvents.filter(e => {
+        if (!e.allowed_departments || e.allowed_departments.length === 0) return true; // Open to all
+        return e.allowed_departments.includes(department);
+      });
+    }
+
+    if (semester) {
+      const semNum = parseInt(semester);
+      finalEvents = finalEvents.filter(e => {
+        if (!e.allowed_semesters || e.allowed_semesters.length === 0) return true; // Open to all
+        return e.allowed_semesters.includes(semNum);
+      });
+    }
+
     if (req.user.role === 'student') {
       const student = db.prepare('SELECT id, gender FROM students WHERE user_id = ?').get(req.user.id) as { id: number, gender: string };
       if (student) {
-        finalEvents = events.filter(e => {
+        finalEvents = finalEvents.filter(e => {
           const hasBoys = /\bboys\b/i.test(e.name);
           const hasGirls = /\bgirls\b/i.test(e.name);
           if (hasBoys && !hasGirls && student.gender !== 'male') return false;
@@ -73,6 +104,13 @@ router.get('/:id', authenticateToken, (req, res) => {
     
     if (!event) return res.status(404).json({ error: 'Not found' });
 
+    if (event.allowed_semesters) {
+      try { event.allowed_semesters = JSON.parse(event.allowed_semesters); } catch { event.allowed_semesters = []; }
+    }
+    if (event.allowed_departments) {
+      try { event.allowed_departments = JSON.parse(event.allowed_departments); } catch { event.allowed_departments = []; }
+    }
+
     event.judges = db.prepare(`
       SELECT j.id, j.name 
       FROM judge_assignments ja JOIN judges j ON ja.judge_id = j.id 
@@ -100,14 +138,14 @@ router.get('/:id', authenticateToken, (req, res) => {
 });
 
 router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
-  const { name, category_id, date, time, venue, max_participants, group_size, first_place_points, second_place_points, third_place_points, participation_points } = req.body;
+  const { name, category_id, date, time, venue, max_participants, group_size, allowed_semesters, allowed_departments, first_place_points, second_place_points, third_place_points, participation_points } = req.body;
   if (!name || !category_id) return res.status(400).json({ error: 'Name and category are required' });
   
   try {
     const info = db.prepare(`
-      INSERT INTO events (name, category_id, date, time, venue, max_participants, group_size, first_place_points, second_place_points, third_place_points, participation_points, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(name, category_id, date, time, venue, max_participants ?? 50, group_size ?? 1, first_place_points ?? 5, second_place_points ?? 3, third_place_points ?? 1, participation_points ?? 0, req.user.id);
+      INSERT INTO events (name, category_id, date, time, venue, max_participants, group_size, allowed_semesters, allowed_departments, first_place_points, second_place_points, third_place_points, participation_points, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(name, category_id, date, time, venue, max_participants ?? 50, group_size ?? 1, allowed_semesters ? JSON.stringify(allowed_semesters) : null, allowed_departments ? JSON.stringify(allowed_departments) : null, first_place_points ?? 5, second_place_points ?? 3, third_place_points ?? 1, participation_points ?? 0, req.user.id);
     
     logAction(req.user.id, 'CREATE', 'events', info.lastInsertRowid.toString(), `Created event ${name}`);
     res.status(201).json({ id: info.lastInsertRowid });
@@ -117,13 +155,13 @@ router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
 });
 
 router.put('/:id', authenticateToken, requireAdmin, (req: any, res) => {
-  const { name, category_id, date, time, venue, max_participants, group_size, status, first_place_points, second_place_points, third_place_points, participation_points } = req.body;
+  const { name, category_id, date, time, venue, max_participants, group_size, allowed_semesters, allowed_departments, status, first_place_points, second_place_points, third_place_points, participation_points } = req.body;
   try {
     const info = db.prepare(`
-      UPDATE events SET name = ?, category_id = ?, date = ?, time = ?, venue = ?, max_participants = ?, group_size = COALESCE(?, group_size), status = COALESCE(?, status),
+      UPDATE events SET name = ?, category_id = ?, date = ?, time = ?, venue = ?, max_participants = ?, group_size = COALESCE(?, group_size), allowed_semesters = COALESCE(?, allowed_semesters), allowed_departments = COALESCE(?, allowed_departments), status = COALESCE(?, status),
         first_place_points = ?, second_place_points = ?, third_place_points = ?, participation_points = ?
       WHERE id = ?
-    `).run(name, category_id, date, time, venue, max_participants, group_size, status, first_place_points, second_place_points, third_place_points, participation_points, req.params.id);
+    `).run(name, category_id, date, time, venue, max_participants, group_size, allowed_semesters ? JSON.stringify(allowed_semesters) : null, allowed_departments ? JSON.stringify(allowed_departments) : null, status, first_place_points, second_place_points, third_place_points, participation_points, req.params.id);
     
     if (info.changes === 0) return res.status(404).json({ error: 'Not found' });
     logAction(req.user.id, 'UPDATE', 'events', req.params.id, `Updated event ${req.params.id}`);
@@ -138,6 +176,25 @@ router.delete('/:id', authenticateToken, requireAdmin, (req: any, res) => {
     db.prepare('UPDATE events SET is_active = 0 WHERE id = ?').run(req.params.id);
     logAction(req.user.id, 'DELETE', 'events', req.params.id, `Deactivated event ${req.params.id}`);
     res.json({ success: true });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/bulk-delete', authenticateToken, requireAdmin, (req: any, res) => {
+  const { eventIds } = req.body;
+  if (!Array.isArray(eventIds) || eventIds.length === 0) {
+    return res.status(400).json({ error: 'eventIds array is required' });
+  }
+
+  try {
+    db.transaction(() => {
+      for (const id of eventIds) {
+        db.prepare('UPDATE events SET is_active = 0 WHERE id = ?').run(id);
+      }
+    })();
+    logAction(req.user.id, 'DELETE', 'events', 'multiple', `Bulk deactivated ${eventIds.length} events`);
+    res.json({ success: true, count: eventIds.length });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }

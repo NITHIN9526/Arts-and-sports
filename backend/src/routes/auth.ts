@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { db } from '../db/database';
 import { authenticateToken, requireAdmin } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
+import { DEPARTMENTS, getBranchClassification, generateChestNumber } from '../lib/studentLogic';
 
 const router = Router();
 const JWT_SECRET = 'sports_arts_jwt_secret_2024';
@@ -54,10 +55,15 @@ router.post('/login', (req: any, res: Response) => {
 });
 
 router.post('/register', (req: any, res: Response) => {
-  let { name, prn, admission_number, class_course, division, gender, date_of_birth, house_id, phone, email } = req.body;
+  let { name, prn, admission_number, class_course, division, semester, gender, date_of_birth, phone, email } = req.body;
   
   if (!name || !prn) return res.status(400).json({ error: 'Name and PRN are required' });
   name = name.toUpperCase();
+  
+  const semInt = parseInt(semester, 10);
+  if (isNaN(semInt) || semInt < 1 || semInt > 6) {
+    return res.status(400).json({ error: 'Semester must be between 1 and 6' });
+  }
 
   try {
     db.exec('BEGIN TRANSACTION');
@@ -69,13 +75,12 @@ router.post('/register', (req: any, res: Response) => {
     const year = new Date().getFullYear();
     const studentId = `STU${year}${(maxId + 1).toString().padStart(3, '0')}`;
 
-    const last = db.prepare('SELECT chest_number FROM students ORDER BY chest_number DESC LIMIT 1').get() as { chest_number: string };
-    let nextNum = 1;
-    if (last && last.chest_number && last.chest_number.startsWith('C')) {
-      const numPart = parseInt(last.chest_number.substring(1));
-      if (!isNaN(numPart)) nextNum = numPart + 1;
-    }
-    const chest_number = 'C' + String(nextNum).padStart(3, '0');
+    // Ensure department is valid
+    const deptCode = class_course?.toUpperCase() || 'CHE';
+    const officialDept = DEPARTMENTS.find(d => d.code === deptCode) || DEPARTMENTS[0];
+    const { branchCode, branchName } = getBranchClassification(officialDept.code, semInt);
+    
+    const chest_number = generateChestNumber(officialDept.code, semInt);
 
     // Always use default password '123' for registration, no password change required
     const hash = bcrypt.hashSync('123', 10);
@@ -84,7 +89,10 @@ router.post('/register', (req: any, res: Response) => {
     const userResult = db.prepare('INSERT INTO users (username, password_hash, role, must_change_password) VALUES (?, ?, ?, 0)').run(username, hash, 'student');
     const userId = userResult.lastInsertRowid;
 
-    db.prepare('INSERT INTO students (user_id, student_id, prn, admission_number, name, class_course, division, gender, date_of_birth, house_id, phone, email, chest_number) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(userId, studentId, prn, admission_number || null, name, class_course || null, division || null, gender || null, date_of_birth || null, house_id || null, phone || null, email || null, chest_number);
+    db.prepare(`
+      INSERT INTO students (user_id, student_id, prn, admission_number, name, department_code, department_name, branch_code, branch_name, class_course, division, semester, gender, date_of_birth, phone, email, chest_number) 
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(userId, studentId, prn, admission_number || null, name, officialDept.code, officialDept.name, branchCode, branchName, class_course || null, division || null, semInt, gender || null, date_of_birth || null, phone || null, email || null, chest_number);
 
     db.exec('COMMIT');
     res.json({ success: true, message: 'Registration successful', username });

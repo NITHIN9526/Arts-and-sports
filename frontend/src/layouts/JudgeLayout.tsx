@@ -8,6 +8,8 @@ import { JudgeDashboard } from '../pages/judge/JudgeDashboard';
 import { JudgeEventsPage } from '../pages/judge/JudgeEventsPage';
 import { JudgeEventDetail } from '../pages/judge/JudgeEventDetail';
 import { JudgeResultsPage } from '../pages/judge/JudgeResultsPage';
+import { InstructionsPage } from '../pages/InstructionsPage';
+import { BookOpen } from 'lucide-react';
 
 export default function JudgeLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -21,6 +23,7 @@ export default function JudgeLayout() {
 
   const navItems = [
     { to: '/judge', label: 'Dashboard', icon: LayoutDashboard, end: true },
+    { to: '/judge/instructions', label: 'Instructions', icon: BookOpen },
     { to: '/judge/events', label: 'My Events', icon: Calendar },
     { to: '/judge/results', label: 'Results', icon: CheckCircle },
   ];
@@ -71,6 +74,7 @@ export default function JudgeLayout() {
         <main className="flex-1 overflow-y-auto p-4 md:p-6">
           <Routes>
             <Route index element={<JudgeDashboard />} />
+            <Route path="instructions" element={<InstructionsPage />} />
             <Route path="events" element={<JudgeEventsPage />} />
             <Route path="events/:id" element={<JudgeEventDetail />} />
             <Route path="results" element={<JudgeResultsPage />} />

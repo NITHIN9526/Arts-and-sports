@@ -7,11 +7,10 @@ const router = express.Router();
 router.get('/students', authenticateToken, requireAdmin, (req, res) => {
   try {
     const query = `
-      SELECT s.id, s.student_id, s.name, s.chest_number, s.class_course, h.name as house_name,
+      SELECT s.id, s.student_id, s.name, s.chest_number, s.department_code as class_course,
         COALESCE(SUM(r.points_awarded), 0) as total_points,
         (SELECT COUNT(*) FROM event_registrations WHERE student_id = s.id) as event_count
       FROM students s
-      LEFT JOIN houses h ON s.house_id = h.id
       LEFT JOIN results r ON r.student_id = s.id AND r.finalized = 1
       GROUP BY s.id
       ORDER BY total_points DESC
@@ -60,13 +59,12 @@ router.get('/points', authenticateToken, requireAdmin, (req, res) => {
   try {
     const query = `
       SELECT s.id as student_id, s.name as student_name, s.chest_number,
-        h.name as house_name, h.color as house_color, s.class_course,
+        s.department_code as class_course,
         COALESCE(SUM(CASE WHEN c.name='Arts' THEN r.points_awarded ELSE 0 END), 0) as arts_points,
         COALESCE(SUM(CASE WHEN c.name='Sports' THEN r.points_awarded ELSE 0 END), 0) as sports_points,
         COALESCE(SUM(CASE WHEN c.name='Track & Field' THEN r.points_awarded ELSE 0 END), 0) as track_points,
         COALESCE(SUM(r.points_awarded), 0) as total_points
       FROM students s
-      LEFT JOIN houses h ON s.house_id = h.id
       LEFT JOIN results r ON r.student_id = s.id AND r.finalized = 1
       LEFT JOIN events e ON r.event_id = e.id
       LEFT JOIN categories c ON e.category_id = c.id
@@ -109,20 +107,6 @@ router.get('/judges', authenticateToken, requireAdmin, (req, res) => {
   }
 });
 
-router.get('/house-ranking', authenticateToken, requireAdmin, (req, res) => {
-  try {
-    const results = db.prepare(`
-      SELECT h.name, h.color, COALESCE(SUM(r.points_awarded), 0) as total_points, COUNT(DISTINCT s.id) as student_count
-      FROM houses h 
-      LEFT JOIN students s ON s.house_id = h.id
-      LEFT JOIN results r ON r.student_id = s.id AND r.finalized = 1
-      GROUP BY h.id 
-      ORDER BY total_points DESC
-    `).all();
-    res.json(results);
-  } catch (e: any) {
-    res.status(500).json({ error: e.message });
-  }
-});
+
 
 export default router;

@@ -22,6 +22,7 @@ import { CertificatesPage } from '../pages/admin/CertificatesPage';
 import { ReportsPage } from '../pages/admin/ReportsPage';
 import { AuditLogPage } from '../pages/admin/AuditLogPage';
 import { SettingsPage } from '../pages/admin/SettingsPage';
+import { InstructionsPage } from '../pages/InstructionsPage';
 
 export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -40,6 +41,7 @@ export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) 
   const navItems = [
     { to: `${base}`, label: 'Dashboard', icon: LayoutDashboard, end: true },
     { to: `${base}/students`, label: 'Students', icon: Users },
+    { to: `${base}/instructions`, label: 'Instructions', icon: BookOpen },
     ...(isSuperAdmin ? [{ to: `${base}/admins`, label: 'Admins', icon: UserCog }] : []),
     { to: `${base}/judges`, label: 'Judges', icon: Gavel },
     { to: `${base}/categories`, label: 'Categories', icon: BookOpen },
@@ -120,6 +122,7 @@ export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) 
         <main className="flex-1 overflow-y-auto p-4 md:p-6">
           <Routes>
             <Route index element={<AdminDashboard />} />
+            <Route path="instructions" element={<InstructionsPage />} />
             <Route path="students" element={<StudentsPage />} />
             <Route path="students/:id" element={<StudentDetail />} />
             {isSuperAdmin && <Route path="admins" element={<AdminsPage />} />}

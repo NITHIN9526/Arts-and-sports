@@ -2,10 +2,11 @@ import React, { useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Award, Eye, EyeOff, Loader, GraduationCap, ChevronDown,
-  Shield, UserCog, Lock, Trophy, Music, Zap, UserPlus
+  Shield, Lock, Mail, Phone, Calendar, User, UserPlus, Trophy, Music, Zap, UserCog
 } from 'lucide-react';
-import { useAuthStore } from '../store/authStore';
 import api from '../lib/api';
+import { useAuthStore } from '../store/authStore';
+import { DEPARTMENTS, SEMESTERS } from '../lib/constants';
 import toast from 'react-hot-toast';
 
 /* ─── Reusable login form ─────────────────────────────────────── */
@@ -100,6 +101,7 @@ function RegisterForm({ onSuccess }: { onSuccess: (user: any, navigate: any) => 
     name: '',
     prn: '',
     class_course: '',
+    semester: '1',
     gender: '',
     date_of_birth: '',
     phone: '',
@@ -168,13 +170,22 @@ function RegisterForm({ onSuccess }: { onSuccess: (user: any, navigate: any) => 
           className="form-input bg-white"
           required
         >
-          <option value="" disabled>Select your department</option>
-          <option value="COMPUTER HARDWARE ENGINEERING">COMPUTER HARDWARE ENGINEERING</option>
-          <option value="CIVIL ENGINEERING">CIVIL ENGINEERING</option>
-          <option value="MECHANICAL ENGINEERING">MECHANICAL ENGINEERING</option>
-          <option value="INSTRUMENTATION ENGINEERING">INSTRUMENTATION ENGINEERING</option>
-          <option value="ELECTRICAL ENGINEERING">ELECTRICAL ENGINEERING</option>
-          <option value="ELECTRONICS ENGINEERING">ELECTRONICS ENGINEERING</option>
+          {DEPARTMENTS.map(d => (
+            <option key={d.code} value={d.code}>{d.name} ({d.code})</option>
+          ))}
+        </select>
+      </div>
+      <div>
+        <label className="form-label">Semester</label>
+        <select
+          value={formData.semester}
+          onChange={e => setFormData({ ...formData, semester: e.target.value })}
+          className="form-input bg-white"
+          required
+        >
+          {SEMESTERS.map(s => (
+            <option key={s} value={s.toString()}>Semester {s}</option>
+          ))}
         </select>
       </div>
       <div className="grid grid-cols-2 gap-4">

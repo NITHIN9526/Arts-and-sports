@@ -83,6 +83,8 @@ router.post('/event/:eventId/submit', authenticateToken, (req: any, res) => {
 
   try {
     const judge = db.prepare('SELECT id FROM judges WHERE user_id = ?').get(req.user.id) as { id: number };
+    const assign = db.prepare('SELECT 1 FROM judge_assignments WHERE judge_id = ? AND event_id = ?').get(judge?.id, req.params.eventId);
+    if (!assign) return res.status(403).json({ error: 'Not assigned to this event' });
     
     db.prepare('UPDATE scores SET submitted = 1, submitted_at = CURRENT_TIMESTAMP WHERE event_id = ? AND judge_id = ?')
       .run(req.params.eventId, judge.id);

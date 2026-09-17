@@ -49,11 +49,25 @@ router.get('/', authenticateToken, (req: any, res) => {
         ORDER BY er.registered_at DESC LIMIT 5
       `).all();
 
+      const studentsByDepartment = db.prepare(`
+        SELECT department_code as name, COUNT(id) as count
+        FROM students
+        WHERE department_code IS NOT NULL
+        GROUP BY department_code
+      `).all();
+
+      const studentsBySemester = db.prepare(`
+        SELECT 'Semester ' || semester as name, COUNT(id) as count
+        FROM students
+        GROUP BY semester
+      `).all();
+
       return res.json({
         totalStudents, totalAdmins, totalJudges, totalEvents,
         artEvents, sportsEvents, trackEvents,
         upcomingEvents, completedEvents, certificatesIssued,
-        recentActivity, topStudents, eventsByCategory, recentRegistrations
+        recentActivity, topStudents, eventsByCategory, recentRegistrations,
+        studentsByDepartment, studentsBySemester
       });
     }
 
@@ -91,9 +105,9 @@ router.get('/', authenticateToken, (req: any, res) => {
 
     if (req.user.role === 'student') {
       const student = db.prepare(`
-        SELECT s.*, h.name as house_name,
+        SELECT s.*,
           COALESCE((SELECT SUM(points_awarded) FROM results WHERE student_id = s.id AND finalized = 1), 0) as total_points
-        FROM students s LEFT JOIN houses h ON s.house_id = h.id WHERE s.user_id = ?
+        FROM students s WHERE s.user_id = ?
       `).get(req.user.id) as any;
       
       if (!student) return res.status(404).json({ error: 'Student not found' });

@@ -5,32 +5,39 @@ import { SearchInput } from '../../components/ui/SearchInput';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import api from '../../lib/api';
-import { Event, Category } from '../../types';
+import { Category, Event } from '../../types';
+import { DEPARTMENTS, SEMESTERS } from '../../lib/constants';
 import { formatDateTime } from '../../lib/utils';
-import { MapPin, Users, Plus, X } from 'lucide-react';
+import { MapPin, Users, Plus, X, Trash2, Download, FileText as PdfIcon, FileSpreadsheet } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { exportToExcel, exportToPDF } from '../../lib/exportUtils';
+import { FilterPanel, FilterConfig } from '../../components/ui/FilterPanel';
 
 interface EventForm {
   name: string; category_id: string; date: string; time: string; venue: string;
   max_participants: string; group_size: string;
+  allowed_semesters: number[]; allowed_departments: string[];
   first_place_points: string; second_place_points: string; third_place_points: string; participation_points: string;
 }
 
-const defaultForm: EventForm = { name: '', category_id: '', date: '', time: '', venue: '', max_participants: '50', group_size: '1', first_place_points: '5', second_place_points: '3', third_place_points: '1', participation_points: '0' };
+const defaultForm: EventForm = { name: '', category_id: '', date: '', time: '', venue: '', max_participants: '50', group_size: '1', allowed_semesters: [], allowed_departments: [], first_place_points: '5', second_place_points: '3', third_place_points: '1', participation_points: '0' };
 
 function EventModal({ onClose, existing }: { onClose: () => void; existing?: Event }) {
   const queryClient = useQueryClient();
   const [form, setForm] = useState<EventForm>(existing ? {
     name: existing.name, category_id: String(existing.category_id), date: existing.date || '',
     time: existing.time || '', venue: existing.venue || '', max_participants: String(existing.max_participants),
-    group_size: String(existing.group_size || 1), first_place_points: String(existing.first_place_points),
+    group_size: String(existing.group_size || 1), 
+    allowed_semesters: existing.allowed_semesters || [],
+    allowed_departments: existing.allowed_departments || [],
+    first_place_points: String(existing.first_place_points),
     second_place_points: String(existing.second_place_points), third_place_points: String(existing.third_place_points),
     participation_points: String(existing.participation_points),
   } : defaultForm);
 
   const { data: categories } = useQuery({ queryKey: ['categories'], queryFn: async () => (await api.get('/categories')).data as Category[] });
 
-  const f = (key: keyof EventForm) => ({ value: form[key], onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [key]: e.target.value }) });
+  const f = (key: keyof EventForm) => ({ value: form[key] as string, onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm({ ...form, [key]: e.target.value }) });
 
   const mut = useMutation({
     mutationFn: () => {
@@ -68,6 +75,51 @@ function EventModal({ onClose, existing }: { onClose: () => void; existing?: Eve
           <div><label className="form-label">Time</label><input type="time" className="form-input" {...f('time')} /></div>
           <div className="sm:col-span-2"><label className="form-label">Venue</label><input className="form-input" {...f('venue')} placeholder="e.g. Main Ground" /></div>
           <div><label className="form-label">Max Participants</label><input type="number" min={1} className="form-input" {...f('max_participants')} /></div>
+          
+          <div className="sm:col-span-2">
+            <label className="form-label">Allowed Semesters (Leave empty to allow all)</label>
+            <div className="flex gap-4 flex-wrap mt-2">
+              {[1, 2, 3, 4, 5, 6].map(sem => (
+                <label key={sem} className="flex items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    checked={form.allowed_semesters.includes(sem)}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setForm(f => ({ ...f, allowed_semesters: [...f.allowed_semesters, sem] }));
+                      } else {
+                        setForm(f => ({ ...f, allowed_semesters: f.allowed_semesters.filter(s => s !== sem) }));
+                      }
+                    }}
+                    className="rounded text-emerald-600 focus:ring-emerald-500"
+                  />
+                  Sem {sem}
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="sm:col-span-2">
+            <label className="form-label">Allowed Departments (Leave empty for all)</label>
+            <div className="flex gap-4 flex-wrap mt-2">
+              {DEPARTMENTS.map(dept => (
+                <label key={dept.code} className="flex items-center gap-2 text-sm font-medium">
+                  <input
+                    type="checkbox"
+                    checked={form.allowed_departments.includes(dept.code)}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        setForm(f => ({ ...f, allowed_departments: [...f.allowed_departments, dept.code] }));
+                      } else {
+                        setForm(f => ({ ...f, allowed_departments: f.allowed_departments.filter(d => d !== dept.code) }));
+                      }
+                    }}
+                    className="rounded text-emerald-600 focus:ring-emerald-500"
+                  />
+                  {dept.code}
+                </label>
+              ))}
+            </div>
+          </div>
           <div className="sm:col-span-2 border-t pt-4">
             <p className="font-medium text-sm text-gray-700 mb-3">Points Configuration</p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -89,45 +141,183 @@ function EventModal({ onClose, existing }: { onClose: () => void; existing?: Eve
 
 export function EventsPage() {
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('All');
+  const [activeFilters, setActiveFilters] = useState<Record<string, string>>({});
   const [showCreate, setShowCreate] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+
+  const { data: categories } = useQuery({ queryKey: ['categories'], queryFn: async () => (await api.get('/categories')).data as Category[] });
+
+  const filterConfig: FilterConfig[] = [
+    { key: 'category_id', label: 'Category', options: categories?.map(c => ({ label: c.name, value: c.id.toString() })) || [] },
+    { key: 'status', label: 'Status', options: [
+      { label: 'Upcoming', value: 'upcoming' }, { label: 'Ongoing', value: 'ongoing' }, 
+      { label: 'Completed', value: 'completed' }, { label: 'Cancelled', value: 'cancelled' }
+    ]},
+    { key: 'type', label: 'Type', options: [
+      { label: 'Individual', value: 'individual' }, { label: 'Group', value: 'group' }
+    ]},
+    { key: 'department', label: 'Department Eligibility', options: DEPARTMENTS.map(d => ({ label: d.name, value: d.code })) },
+    { key: 'semester', label: 'Semester Eligibility', options: SEMESTERS.map(s => ({ label: `Semester ${s}`, value: s.toString() })) }
+  ];
+
+  const queryParams = { search, ...activeFilters };
 
   const { data: events, isLoading } = useQuery({
-    queryKey: ['events'],
-    queryFn: async () => (await api.get('/events')).data
+    queryKey: ['events', queryParams],
+    queryFn: async () => (await api.get('/events', { params: queryParams })).data
   });
 
   if (isLoading) return <LoadingSpinner />;
 
-  const filtered = events?.filter((e: Event) =>
-    (filter === 'All' || e.category_name === filter) &&
-    e.name.toLowerCase().includes(search.toLowerCase())
-  );
+  const filtered = events || [];
+
+  const bulkDeleteMut = useMutation({
+    mutationFn: (ids: number[]) => api.post('/events/bulk-delete', { eventIds: ids }),
+    onSuccess: (res) => {
+      toast.success(`Deleted ${res.data.count} events`);
+      setSelectedIds(new Set());
+      queryClient.invalidateQueries({ queryKey: ['events'] });
+    },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to delete events')
+  });
+
+  const toggleSelectAll = () => {
+    if (filtered) {
+      const pageIds = filtered.map((e: Event) => e.id);
+      const allSelected = pageIds.length > 0 && pageIds.every((id: number) => selectedIds.has(id));
+      
+      const newSelected = new Set(selectedIds);
+      if (allSelected) {
+        pageIds.forEach((id: number) => newSelected.delete(id));
+      } else {
+        pageIds.forEach((id: number) => newSelected.add(id));
+      }
+      setSelectedIds(newSelected);
+    }
+  };
+
+  const toggleSelect = (id: number) => {
+    const newSelected = new Set(selectedIds);
+    if (newSelected.has(id)) newSelected.delete(id);
+    else newSelected.add(id);
+    setSelectedIds(newSelected);
+  };
+
+  const handleBulkDelete = () => {
+    if (selectedIds.size === 0) return;
+    if (window.confirm(`Are you sure you want to delete the ${selectedIds.size} selected events? This action may affect registrations, participants, scores, and results.`)) {
+      bulkDeleteMut.mutate(Array.from(selectedIds));
+    }
+  };
+
+  const exportColumns = [
+    { header: 'ID', key: 'id' },
+    { header: 'Event Name', key: 'name' },
+    { header: 'Category', key: 'category_name' },
+    { header: 'Date', key: 'date' },
+    { header: 'Time', key: 'time' },
+    { header: 'Venue', key: 'venue' },
+    { header: 'Status', key: 'status' },
+    { header: 'Participants', key: 'participant_count' },
+  ];
+
+  const getFilterSubtitle = () => {
+    const parts = [];
+    if (search) parts.push(`Search: ${search}`);
+    if (activeFilters.category_id) {
+      const cat = categories?.find(c => c.id.toString() === activeFilters.category_id);
+      if (cat) parts.push(`Cat: ${cat.name}`);
+    }
+    if (activeFilters.status) parts.push(`Status: ${activeFilters.status}`);
+    if (activeFilters.type) parts.push(`Type: ${activeFilters.type}`);
+    return parts.join(' | ') || 'All Events';
+  };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <h2 className="text-2xl font-bold">Events</h2>
-        <button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><Plus size={16} /> Create Event</button>
+        <div className="flex gap-2">
+          <div className="dropdown relative group">
+            <button className="btn-secondary flex items-center gap-2"><Download size={16} /> Export Filtered</button>
+            <div className="absolute right-0 mt-2 w-48 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50">
+              <button onClick={() => exportToExcel(filtered, exportColumns, 'Filtered_Events')} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><FileSpreadsheet size={16}/> Export Excel</button>
+              <button onClick={() => exportToPDF(filtered, exportColumns, 'Filtered_Events', 'Events Report', getFilterSubtitle())} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><PdfIcon size={16}/> Export PDF</button>
+            </div>
+          </div>
+          <button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><Plus size={16} /> Create Event</button>
+        </div>
       </div>
 
-      <div className="flex flex-col sm:flex-row gap-4 items-center justify-between">
-        <div className="flex gap-2 bg-gray-100 p-1 rounded-lg">
-          {['All', 'Arts', 'Sports', 'Track & Field'].map(f => (
-            <button key={f} onClick={() => setFilter(f)}
-              className={`px-4 py-1.5 rounded-md text-sm font-medium transition-all ${filter === f ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}>
-              {f}
-            </button>
-          ))}
+      <FilterPanel 
+        search={search}
+        onSearchChange={setSearch}
+        filters={filterConfig}
+        activeFilters={activeFilters}
+        onFilterChange={(k, v) => setActiveFilters(prev => ({...prev, [k]: v}))}
+        onClearFilters={() => { setActiveFilters({}); setSearch(''); }}
+        totalResults={filtered.length}
+        searchPlaceholder="Search event name, venue..."
+      />
+
+      <div className="card !p-0">
+        <div className="p-4 border-b flex flex-col sm:flex-row gap-4 justify-between items-center bg-gray-50/50">
+          {selectedIds.size > 0 ? (
+            <div className="flex items-center gap-2 bg-emerald-50 text-emerald-700 px-3 py-1.5 rounded-lg border border-emerald-100 w-full sm:w-auto shrink-0">
+              <span className="font-semibold text-sm">{selectedIds.size} selected</span>
+              <button
+                onClick={() => exportToExcel(filtered?.filter((e: Event) => selectedIds.has(e.id)) || [], exportColumns, 'Selected_Events')}
+                className="btn-secondary flex items-center gap-1.5 py-1 px-2 text-xs bg-white text-gray-700 border-gray-200"
+              >
+                <FileSpreadsheet size={12} /> Excel
+              </button>
+              <button
+                onClick={() => exportToPDF(filtered?.filter((e: Event) => selectedIds.has(e.id)) || [], exportColumns, 'Selected_Events', 'Selected Events Report', getFilterSubtitle())}
+                className="btn-secondary flex items-center gap-1.5 py-1 px-2 text-xs bg-white text-gray-700 border-gray-200"
+              >
+                <PdfIcon size={12} /> PDF
+              </button>
+              <button
+                onClick={handleBulkDelete}
+                disabled={bulkDeleteMut.isPending}
+                className="btn-danger flex items-center gap-1.5 py-1 px-2 text-xs"
+              >
+                {bulkDeleteMut.isPending ? 'Deleting...' : <><Trash2 size={12} /> Delete</>}
+              </button>
+            </div>
+          ) : (
+            <div className="text-sm text-gray-500">Select events to perform bulk actions</div>
+          )}
         </div>
-        <div className="w-full max-w-sm"><SearchInput value={search} onChange={setSearch} /></div>
+      </div>
+
+      <div className="flex items-center gap-2 mb-2">
+        <input
+          type="checkbox"
+          id="selectAll"
+          className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+          checked={filtered?.length > 0 && filtered.every((e: Event) => selectedIds.has(e.id))}
+          onChange={toggleSelectAll}
+        />
+        <label htmlFor="selectAll" className="text-sm font-medium text-gray-700 cursor-pointer">
+          Select All {filtered?.length > 0 ? `(${filtered.length})` : ''}
+        </label>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {filtered?.map((e: Event) => (
-          <div key={e.id} className="card relative flex flex-col" style={{ borderLeftWidth: 4, borderLeftColor: e.category_color || '#CBD5E1' }}>
-            <div className="flex justify-between items-start mb-2">
+          <div key={e.id} className={`card relative flex flex-col transition-all ${selectedIds.has(e.id) ? 'ring-2 ring-emerald-500 bg-emerald-50/20' : ''}`} style={{ borderLeftWidth: 4, borderLeftColor: e.category_color || '#CBD5E1' }}>
+            <div className="absolute top-4 right-4 z-10">
+              <input
+                type="checkbox"
+                className="w-5 h-5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                checked={selectedIds.has(e.id)}
+                onChange={() => toggleSelect(e.id)}
+              />
+            </div>
+            <div className="flex justify-between items-start mb-2 pr-8">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">{e.category_name}</span>
                 {(e.group_size || 1) > 1 && (

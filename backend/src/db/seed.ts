@@ -45,13 +45,7 @@ export function seed() {
     judges.push(j.lastInsertRowid);
   }
 
-  // Houses
-  const insertHouse = db.prepare('INSERT INTO houses (name, color) VALUES (?, ?)');
-  const h1 = insertHouse.run('Red House', '#EF4444');
-  const h2 = insertHouse.run('Blue House', '#3B82F6');
-  const h3 = insertHouse.run('Green House', '#10B981');
-  const h4 = insertHouse.run('Yellow House', '#EAB308');
-  const houses = [h1.lastInsertRowid, h2.lastInsertRowid, h3.lastInsertRowid, h4.lastInsertRowid];
+
 
   // Categories
   const insertCategory = db.prepare('INSERT INTO categories (name, color, icon) VALUES (?, ?, ?)');
@@ -87,8 +81,8 @@ export function seed() {
 
   // Students
   const insertStudent = db.prepare(`INSERT INTO students 
-    (user_id, student_id, prn, name, class_course, division, gender, house_id, chest_number) 
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    (user_id, student_id, prn, name, class_course, division, gender, chest_number) 
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
   
   const students: (number | bigint)[] = [];
   const classes = ['Class 10', 'Class 11', 'Class 12'];
@@ -107,7 +101,6 @@ export function seed() {
       classes[i % 3],
       divisions[i % 2],
       genders[i % 2],
-      houses[i % 4],
       `C${num}`
     );
     students.push(s.lastInsertRowid);

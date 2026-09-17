@@ -6,28 +6,56 @@ import { logAction } from '../middleware/audit';
 const router = express.Router();
 
 // ─── Helper: get student row from logged-in user ─────────────────────────────
-function getMyStudent(userId: number): { id: number; gender: string } | undefined {
-  return db.prepare('SELECT id, gender FROM students WHERE user_id = ?').get(userId) as any;
+function getMyStudent(userId: number): { id: number; gender: string; department_code: string; semester: number } | undefined {
+  return db.prepare('SELECT id, gender, department_code, semester FROM students WHERE user_id = ?').get(userId) as any;
 }
 
 // ─── POST /group-registrations/event/:eventId ─────────────────────────────────
 // Leader creates a group and invites members by PRN list
 router.post('/event/:eventId', authenticateToken, requireStudent, (req: any, res) => {
-  const { prns } = req.body; // array of PRN strings (excluding leader)
+  const { prns, team_name } = req.body; // array of PRN strings (excluding leader)
   if (!Array.isArray(prns)) return res.status(400).json({ error: 'prns must be an array' });
 
   try {
     const leader = getMyStudent(req.user.id);
     if (!leader) return res.status(404).json({ error: 'Student profile not found' });
 
-    const event = db.prepare('SELECT * FROM events WHERE id = ? AND is_active = 1').get(req.params.eventId) as any;
+    const event = db.prepare(`
+      SELECT e.*, c.name as category_name 
+      FROM events e 
+      JOIN categories c ON e.category_id = c.id 
+      WHERE e.id = ? AND e.is_active = 1
+    `).get(req.params.eventId) as any;
     if (!event) return res.status(404).json({ error: 'Event not found' });
     if (event.group_size <= 1) return res.status(400).json({ error: 'This is not a group event' });
     if (event.status !== 'upcoming') return res.status(400).json({ error: 'Event is not upcoming' });
 
+    if (event.allowed_semesters) {
+      try {
+        const allowed = JSON.parse(event.allowed_semesters);
+        if (Array.isArray(allowed) && allowed.length > 0 && !allowed.includes(leader.semester)) {
+          return res.status(400).json({ error: `Event is restricted to specific semesters. You (leader) are in Semester ${leader.semester || 1}.` });
+        }
+      } catch (e) {}
+    }
+
+    if (event.allowed_departments) {
+      try {
+        const allowedDepts = JSON.parse(event.allowed_departments);
+        if (Array.isArray(allowedDepts) && allowedDepts.length > 0 && !allowedDepts.includes(leader.department_code)) {
+          return res.status(400).json({ error: `Event is restricted to specific departments. Your department (${leader.department_code || 'None'}) is not eligible.` });
+        }
+      } catch (e) {}
+    }
+
     const expectedMemberCount = event.group_size - 1; // leader is already 1
     if (prns.length !== expectedMemberCount) {
       return res.status(400).json({ error: `You must invite exactly ${expectedMemberCount} member(s) (group size is ${event.group_size})` });
+    }
+
+    if (team_name) {
+      const existingTeam = db.prepare('SELECT id FROM group_registrations WHERE event_id = ? AND team_name = ? COLLATE NOCASE').get(req.params.eventId, team_name.trim());
+      if (existingTeam) return res.status(400).json({ error: 'This team name is already taken for this event' });
     }
 
     // Check leader isn't already registered or in a group for this event
@@ -35,11 +63,31 @@ router.post('/event/:eventId', authenticateToken, requireStudent, (req: any, res
     if (existingReg) return res.status(400).json({ error: 'You are already registered or have a pending group for this event' });
 
     // Resolve PRNs → student rows
-    const memberStudents: { id: number; name: string; prn: string }[] = [];
+    // Resolve PRNs → student rows
+    const memberStudents: { id: number; name: string; prn: string; department_code: string; semester: number }[] = [];
     for (const prn of prns) {
-      const s = db.prepare('SELECT id, name, prn FROM students WHERE prn = ?').get(prn.trim()) as any;
+      const s = db.prepare('SELECT id, name, prn, department_code, semester FROM students WHERE prn = ?').get(prn.trim()) as any;
       if (!s) return res.status(400).json({ error: `No student found with PRN: ${prn}` });
       if (s.id === leader.id) return res.status(400).json({ error: 'You cannot invite yourself' });
+      
+      if (event.allowed_semesters) {
+        try {
+          const allowed = JSON.parse(event.allowed_semesters);
+          if (Array.isArray(allowed) && allowed.length > 0 && !allowed.includes(s.semester)) {
+            return res.status(400).json({ error: `Event is restricted to specific semesters. ${s.name} is in Semester ${s.semester || 1}.` });
+          }
+        } catch (e) {}
+      }
+
+      if (event.allowed_departments) {
+        try {
+          const allowedDepts = JSON.parse(event.allowed_departments);
+          if (Array.isArray(allowedDepts) && allowedDepts.length > 0 && !allowedDepts.includes(s.department_code)) {
+            return res.status(400).json({ error: `Event is restricted to specific departments. ${s.name}'s department (${s.department_code || 'None'}) is not eligible.` });
+          }
+        } catch (e) {}
+      }
+      
       memberStudents.push(s);
     }
 
@@ -64,8 +112,8 @@ router.post('/event/:eventId', authenticateToken, requireStudent, (req: any, res
     db.transaction(() => {
       // Create group registration record
       const groupRes = db.prepare(
-        'INSERT INTO group_registrations (event_id, leader_student_id, status) VALUES (?, ?, ?)'
-      ).run(req.params.eventId, leader.id, 'pending');
+        'INSERT INTO group_registrations (event_id, leader_student_id, team_name, status) VALUES (?, ?, ?, ?)'
+      ).run(req.params.eventId, leader.id, team_name ? team_name.trim() : null, 'pending');
       const groupId = groupRes.lastInsertRowid;
 
       // Add leader as accepted member + event_registration (pending_group)
@@ -99,6 +147,7 @@ router.get('/my-invitations', authenticateToken, requireStudent, (req: any, res)
         gm.id as member_id,
         gr.id as group_id,
         gr.event_id,
+        gr.team_name,
         e.name as event_name,
         e.date as event_date,
         e.group_size,
@@ -282,7 +331,7 @@ router.get('/my-groups', authenticateToken, requireStudent, (req: any, res) => {
 // Look up a student name by PRN (for the invitation form UX)
 router.get('/lookup-prn/:prn', authenticateToken, requireStudent, (req: any, res) => {
   try {
-    const student = db.prepare('SELECT id, name, chest_number, class_course FROM students WHERE prn = ?').get(req.params.prn) as any;
+    const student = db.prepare('SELECT id, name, chest_number, department_code, semester FROM students WHERE prn = ?').get(req.params.prn) as any;
     if (!student) return res.status(404).json({ error: 'No student found with this PRN' });
     res.json(student);
   } catch (e: any) {

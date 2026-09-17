@@ -6,19 +6,17 @@ const router = express.Router();
 
 router.get('/', authenticateToken, (req: any, res) => {
   const categoryId = req.query.category_id as string;
-  const houseId = req.query.house_id as string;
-  const classCourse = req.query.class_course as string;
+  const classCourse = req.query.department_code as string;
 
   try {
     let query = `
       SELECT s.id as student_id, s.name as student_name, s.chest_number,
-        h.name as house_name, h.color as house_color, s.class_course,
+        s.department_code as class_course,
         COALESCE(SUM(CASE WHEN c.name='Arts' THEN r.points_awarded ELSE 0 END), 0) as arts_points,
         COALESCE(SUM(CASE WHEN c.name='Sports' THEN r.points_awarded ELSE 0 END), 0) as sports_points,
         COALESCE(SUM(CASE WHEN c.name='Track & Field' THEN r.points_awarded ELSE 0 END), 0) as track_points,
         COALESCE(SUM(r.points_awarded), 0) as total_points
       FROM students s
-      LEFT JOIN houses h ON s.house_id = h.id
       LEFT JOIN results r ON r.student_id = s.id AND r.finalized = 1
       LEFT JOIN events e ON r.event_id = e.id
       LEFT JOIN categories c ON e.category_id = c.id
@@ -26,8 +24,7 @@ router.get('/', authenticateToken, (req: any, res) => {
     `;
     const params: any[] = [];
 
-    if (houseId) { query += ' AND s.house_id = ?'; params.push(houseId); }
-    if (classCourse) { query += ' AND s.class_course = ?'; params.push(classCourse); }
+    if (classCourse) { query += ' AND s.department_code = ?'; params.push(classCourse); }
     // Category filter applies to the points counted? The requirement says "filter params: ?category_id". 
     // If we just append to WHERE, it filters students who have ANY result in that category? 
     // Usually it filters the overall leaderboard. Let's just apply to WHERE for now if requested, but wait, the SUMs are already grouped.
@@ -53,13 +50,12 @@ router.get('/leaderboard', authenticateToken, (req, res) => {
   try {
     const query = `
       SELECT s.id as student_id, s.name as student_name, s.chest_number,
-        h.name as house_name, h.color as house_color, s.class_course,
+        s.department_code as class_course,
         COALESCE(SUM(CASE WHEN c.name='Arts' THEN r.points_awarded ELSE 0 END), 0) as arts_points,
         COALESCE(SUM(CASE WHEN c.name='Sports' THEN r.points_awarded ELSE 0 END), 0) as sports_points,
         COALESCE(SUM(CASE WHEN c.name='Track & Field' THEN r.points_awarded ELSE 0 END), 0) as track_points,
         COALESCE(SUM(r.points_awarded), 0) as total_points
       FROM students s
-      LEFT JOIN houses h ON s.house_id = h.id
       LEFT JOIN results r ON r.student_id = s.id AND r.finalized = 1
       LEFT JOIN events e ON r.event_id = e.id
       LEFT JOIN categories c ON e.category_id = c.id
@@ -78,22 +74,7 @@ router.get('/leaderboard', authenticateToken, (req, res) => {
   }
 });
 
-router.get('/house-ranking', authenticateToken, (req, res) => {
-  try {
-    const query = `
-      SELECT h.name, h.color, COALESCE(SUM(r.points_awarded), 0) as total_points, COUNT(DISTINCT s.id) as student_count
-      FROM houses h 
-      LEFT JOIN students s ON s.house_id = h.id
-      LEFT JOIN results r ON r.student_id = s.id AND r.finalized = 1
-      GROUP BY h.id 
-      ORDER BY total_points DESC
-    `;
-    const results = db.prepare(query).all();
-    res.json(results);
-  } catch (e: any) {
-    res.status(500).json({ error: e.message });
-  }
-});
+
 
 router.get('/student/:studentId', authenticateToken, (req: any, res) => {
   try {

@@ -5,6 +5,52 @@ import { logAction } from '../middleware/audit';
 
 const router = express.Router();
 
+router.get('/', authenticateToken, requireAdmin, (req, res) => {
+  const search = req.query.search as string;
+  const eventId = req.query.event_id as string;
+  const status = req.query.status as string;
+  const department = req.query.department as string;
+  const semester = req.query.semester as string;
+  const page = parseInt(req.query.page as string) || 1;
+  const limit = parseInt(req.query.limit as string) || 50;
+  const offset = (page - 1) * limit;
+
+  try {
+    let where = 'WHERE 1=1';
+    const params: any[] = [];
+
+    if (search) {
+      where += ` AND (s.name LIKE ? OR s.prn LIKE ? OR e.name LIKE ? OR s.chest_number LIKE ?)`;
+      params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
+    }
+    if (eventId) { where += ` AND er.event_id = ?`; params.push(eventId); }
+    if (status) { where += ` AND er.status = ?`; params.push(status); }
+    if (department) { where += ` AND s.department_code = ?`; params.push(department); }
+    if (semester) { where += ` AND s.semester = ?`; params.push(semester); }
+
+    const baseQuery = `
+      FROM event_registrations er
+      JOIN students s ON er.student_id = s.id
+      JOIN events e ON er.event_id = e.id
+      JOIN categories c ON e.category_id = c.id
+      ${where}
+    `;
+
+    const total = (db.prepare(`SELECT COUNT(*) as c ${baseQuery}`).get(...params) as any).c;
+    const regs = db.prepare(`
+      SELECT er.*, s.name as student_name, s.prn, s.chest_number, s.department_code as department, s.semester,
+             e.name as event_name, e.group_size as event_group_size, c.name as category_name
+      ${baseQuery}
+      ORDER BY er.registered_at DESC
+      LIMIT ? OFFSET ?
+    `).all(...params, limit, offset);
+
+    res.json({ data: regs, total, page, limit });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.get('/event/:eventId', authenticateToken, (req: any, res) => {
   if (req.user.role !== 'admin' && req.user.role !== 'superadmin' && req.user.role !== 'judge') {
     return res.status(403).json({ error: 'Forbidden' });
@@ -31,10 +77,10 @@ router.get('/event/:eventId', authenticateToken, (req: any, res) => {
 
 router.post('/event/:eventId', authenticateToken, requireStudent, (req: any, res) => {
   try {
-    const student = db.prepare('SELECT id, gender FROM students WHERE user_id = ?').get(req.user.id) as { id: number, gender: string };
+    const student = db.prepare('SELECT id, gender, semester, department_code FROM students WHERE user_id = ?').get(req.user.id) as { id: number, gender: string, semester: number, department_code: string };
     if (!student) return res.status(404).json({ error: 'Student profile not found' });
 
-    const event = db.prepare('SELECT name, status, max_participants, (SELECT COUNT(*) FROM event_registrations WHERE event_id = ?) as current_participants FROM events WHERE id = ?').get(req.params.eventId, req.params.eventId) as any;
+    const event = db.prepare('SELECT name, status, allowed_semesters, allowed_departments, max_participants, (SELECT COUNT(*) FROM event_registrations WHERE event_id = ?) as current_participants FROM events WHERE id = ?').get(req.params.eventId, req.params.eventId) as any;
     if (!event) return res.status(404).json({ error: 'Event not found' });
     
     const hasBoys = /\bboys\b/i.test(event.name);
@@ -42,11 +88,34 @@ router.post('/event/:eventId', authenticateToken, requireStudent, (req: any, res
     if (hasBoys && !hasGirls && student.gender !== 'male') return res.status(400).json({ error: 'This event is restricted to boys' });
     if (hasGirls && !hasBoys && student.gender !== 'female') return res.status(400).json({ error: 'This event is restricted to girls' });
 
+    if (event.allowed_semesters) {
+      try {
+        const allowed = JSON.parse(event.allowed_semesters);
+        if (Array.isArray(allowed) && allowed.length > 0 && !allowed.includes(student.semester)) {
+          return res.status(400).json({ error: `Event is restricted to specific semesters. You are in Semester ${student.semester || 1}.` });
+        }
+      } catch (e) {}
+    }
+
+    if (event.allowed_departments) {
+      try {
+        const allowedDepts = JSON.parse(event.allowed_departments);
+        if (Array.isArray(allowedDepts) && allowedDepts.length > 0 && !allowedDepts.includes(student.department_code)) {
+          return res.status(400).json({ error: `Event is restricted to specific departments. Your department (${student.department_code || 'None'}) is not eligible.` });
+        }
+      } catch (e) {}
+    }
+
     if (event.status !== 'upcoming') return res.status(400).json({ error: 'Event is not upcoming' });
     if (event.current_participants >= event.max_participants) return res.status(400).json({ error: 'Event is full' });
 
-    db.prepare('INSERT INTO event_registrations (student_id, event_id, status) VALUES (?, ?, ?)')
-      .run(student.id, req.params.eventId, 'registered');
+    db.prepare(`
+      INSERT INTO event_registrations (student_id, event_id, status) 
+      VALUES (?, ?, 'registered')
+      ON CONFLICT(student_id, event_id) DO UPDATE SET 
+        status = 'registered', 
+        registered_at = CURRENT_TIMESTAMP
+    `).run(student.id, req.params.eventId);
     
     logAction(req.user.id, 'CREATE', 'event_registrations', `${student.id}-${req.params.eventId}`, 'Registered for event');
     res.status(201).json({ success: true });
@@ -78,10 +147,12 @@ router.get('/me', authenticateToken, requireStudent, (req: any, res) => {
     if (!student) return res.status(404).json({ error: 'Student not found' });
     
     const regs = db.prepare(`
-      SELECT er.*, e.name as event_name, e.date, c.name as category_name
+      SELECT er.*, e.name as event_name, e.date, c.name as category_name, gr.team_name
       FROM event_registrations er
       JOIN events e ON er.event_id = e.id
       JOIN categories c ON e.category_id = c.id
+      LEFT JOIN group_members gm ON gm.student_id = er.student_id
+      LEFT JOIN group_registrations gr ON gr.id = gm.group_id AND gr.event_id = e.id
       WHERE er.student_id = ?
     `).all(student.id);
     res.json(regs);
@@ -98,10 +169,12 @@ router.get('/student/:studentId', authenticateToken, (req: any, res) => {
     }
 
     const regs = db.prepare(`
-      SELECT er.*, e.name as event_name, e.date, c.name as category_name
+      SELECT er.*, e.name as event_name, e.date, c.name as category_name, gr.team_name
       FROM event_registrations er
       JOIN events e ON er.event_id = e.id
       JOIN categories c ON e.category_id = c.id
+      LEFT JOIN group_members gm ON gm.student_id = er.student_id
+      LEFT JOIN group_registrations gr ON gr.id = gm.group_id AND gr.event_id = e.id
       WHERE er.student_id = ?
     `).all(req.params.studentId);
     res.json(regs);

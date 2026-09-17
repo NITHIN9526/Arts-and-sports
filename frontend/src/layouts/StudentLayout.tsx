@@ -13,6 +13,8 @@ import { StudentResults } from '../pages/student/StudentResults';
 import { StudentPoints } from '../pages/student/StudentPoints';
 import { StudentCertificates } from '../pages/student/StudentCertificates';
 import { ChangePassword } from '../pages/student/ChangePassword';
+import { InstructionsPage } from '../pages/InstructionsPage';
+import { BookOpen } from 'lucide-react';
 
 export default function StudentLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -33,6 +35,7 @@ export default function StudentLayout() {
 
   const navItems = [
     { to: '/student', label: 'Dashboard', icon: LayoutDashboard, end: true },
+    { to: '/student/instructions', label: 'Instructions', icon: BookOpen },
     { to: '/student/profile', label: 'My Profile', icon: User },
     { to: '/student/events', label: 'Events', icon: Calendar },
     { to: '/student/registrations', label: 'My Registrations', icon: ClipboardList },
@@ -92,6 +95,7 @@ export default function StudentLayout() {
         <main className="flex-1 overflow-y-auto p-4 md:p-6 pb-20 md:pb-6">
           <Routes>
             <Route index element={<StudentDashboard />} />
+            <Route path="instructions" element={<InstructionsPage />} />
             <Route path="profile" element={<StudentProfile />} />
             <Route path="events" element={<StudentEventsPage />} />
             <Route path="registrations" element={<StudentRegistrations />} />

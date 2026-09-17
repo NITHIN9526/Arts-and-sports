@@ -12,13 +12,6 @@ export const db = new Database(path.join(dataDir, 'sports_arts.db'));
 
 export function initDB() {
   db.exec(`
-    CREATE TABLE IF NOT EXISTS houses (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT UNIQUE NOT NULL,
-      color TEXT DEFAULT '#3B82F6',
-      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-    );
-
     CREATE TABLE IF NOT EXISTS categories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT UNIQUE NOT NULL,
@@ -60,11 +53,12 @@ export function initDB() {
       photo TEXT,
       class_course TEXT,
       division TEXT,
+      semester INTEGER DEFAULT 1,
       gender TEXT CHECK(gender IN ('male','female','other')),
       date_of_birth DATE,
       phone TEXT,
       email TEXT,
-      house_id INTEGER REFERENCES houses(id),
+
       chest_number TEXT UNIQUE,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
@@ -89,6 +83,7 @@ export function initDB() {
       max_participants INTEGER DEFAULT 50,
       group_size INTEGER DEFAULT 1,
       status TEXT DEFAULT 'upcoming' CHECK(status IN ('upcoming','ongoing','completed','cancelled')),
+      allowed_semesters TEXT,
       results_finalized INTEGER DEFAULT 0,
       first_place_points INTEGER DEFAULT 5,
       second_place_points INTEGER DEFAULT 3,
@@ -120,6 +115,7 @@ export function initDB() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       event_id INTEGER NOT NULL REFERENCES events(id),
       leader_student_id INTEGER NOT NULL REFERENCES students(id),
+      team_name TEXT,
       status TEXT DEFAULT 'pending' CHECK(status IN ('pending','complete','cancelled')),
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       UNIQUE(event_id, leader_student_id)
@@ -204,6 +200,10 @@ export function initDB() {
 
   runMigration(`ALTER TABLE events ADD COLUMN group_size INTEGER DEFAULT 1`);
   runMigration(`ALTER TABLE event_registrations ADD COLUMN group_reg_id INTEGER REFERENCES group_registrations(id)`);
+  runMigration(`ALTER TABLE group_registrations ADD COLUMN team_name TEXT`);
+  runMigration(`ALTER TABLE students ADD COLUMN semester INTEGER DEFAULT 1`);
+  runMigration(`ALTER TABLE events ADD COLUMN allowed_semesters TEXT`);
+  runMigration(`ALTER TABLE events ADD COLUMN allowed_departments TEXT`);
 
   // Create group tables if not present (safe, uses IF NOT EXISTS)
   db.exec(`
@@ -211,6 +211,7 @@ export function initDB() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       event_id INTEGER NOT NULL REFERENCES events(id),
       leader_student_id INTEGER NOT NULL REFERENCES students(id),
+      team_name TEXT,
       status TEXT DEFAULT 'pending' CHECK(status IN ('pending','complete','cancelled')),
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       UNIQUE(event_id, leader_student_id)
@@ -225,5 +226,32 @@ export function initDB() {
       responded_at DATETIME,
       UNIQUE(group_id, student_id)
     );
+
+    CREATE TABLE IF NOT EXISTS chest_number_sequences (
+      department_code TEXT NOT NULL,
+      semester INTEGER NOT NULL,
+      last_sequence INTEGER DEFAULT 0,
+      PRIMARY KEY (department_code, semester)
+    );
   `);
+
+  runMigration(`ALTER TABLE students ADD COLUMN department_code TEXT`);
+  runMigration(`ALTER TABLE students ADD COLUMN department_name TEXT`);
+  runMigration(`ALTER TABLE students ADD COLUMN branch_code TEXT`);
+  runMigration(`ALTER TABLE students ADD COLUMN branch_name TEXT`);
+
+  // Migrate existing class_course if department_code is null
+  try {
+    const needMigration = db.prepare('SELECT COUNT(*) as c FROM students WHERE department_code IS NULL AND class_course IS NOT NULL').get() as { c: number };
+    if (needMigration.c > 0) {
+      db.exec(`
+        UPDATE students SET 
+          department_code = class_course,
+          department_name = class_course
+        WHERE department_code IS NULL AND class_course IS NOT NULL
+      `);
+    }
+  } catch (e) {
+    console.error("Migration error: ", e);
+  }
 }

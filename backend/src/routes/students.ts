@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { db } from '../db/database';
 import { authenticateToken, requireAdmin, requireStudent } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
+import { DEPARTMENTS, getBranchClassification, generateChestNumber } from '../lib/studentLogic';
 
 const router = express.Router();
 
@@ -24,16 +25,15 @@ router.get('/next-chest', authenticateToken, requireAdmin, (req, res) => {
 router.get('/export/csv', authenticateToken, requireAdmin, (req, res) => {
   try {
     const students = db.prepare(`
-      SELECT s.*, h.name as house_name, u.username, u.is_active
+      SELECT s.*, u.username, u.is_active
       FROM students s
-      LEFT JOIN houses h ON s.house_id = h.id
       JOIN users u ON s.user_id = u.id
     `).all() as any[];
 
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename=students.csv');
 
-    const headers = ['student_id', 'prn', 'admission_number', 'name', 'username', 'class_course', 'division', 'gender', 'house_name', 'chest_number'];
+    const headers = ['student_id', 'prn', 'admission_number', 'name', 'username', 'class_course', 'division', 'semester', 'gender', 'chest_number'];
     res.write(headers.join(',') + '\n');
 
     students.forEach(s => {
@@ -52,9 +52,8 @@ router.get('/export/csv', authenticateToken, requireAdmin, (req, res) => {
 router.get('/me', authenticateToken, requireStudent, (req: any, res) => {
   try {
     const student = db.prepare(`
-      SELECT s.*, h.name as house_name, h.color as house_color, u.username, u.must_change_password
+      SELECT s.*, u.username, u.must_change_password
       FROM students s
-      LEFT JOIN houses h ON s.house_id = h.id
       JOIN users u ON s.user_id = u.id
       WHERE u.id = ?
     `).get(req.user.id) as any;
@@ -120,10 +119,9 @@ router.put('/me', authenticateToken, requireStudent, (req: any, res) => {
 router.get('/:id', authenticateToken, (req: any, res) => {
   try {
     const student = db.prepare(`
-      SELECT s.*, h.name as house_name, h.color as house_color, u.username, u.is_active,
+      SELECT s.*, u.username, u.is_active,
       (SELECT SUM(points_awarded) FROM results WHERE student_id = s.id AND finalized = 1) as total_points
       FROM students s
-      LEFT JOIN houses h ON s.house_id = h.id
       JOIN users u ON s.user_id = u.id
       WHERE s.id = ?
     `).get(req.params.id) as any;
@@ -167,7 +165,7 @@ router.get('/:id', authenticateToken, (req: any, res) => {
 router.get('/', authenticateToken, requireAdmin, (req, res) => {
   const search = req.query.search as string;
   const classCourse = req.query.class_course as string;
-  const houseId = req.query.house_id as string;
+  const semester = req.query.semester as string;
   const gender = req.query.gender as string;
   const page = parseInt(req.query.page as string) || 1;
   const limit = parseInt(req.query.limit as string) || 20;
@@ -182,19 +180,20 @@ router.get('/', authenticateToken, requireAdmin, (req, res) => {
       params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
     }
     if (classCourse) { where += ` AND s.class_course = ?`; params.push(classCourse); }
-    if (houseId) { where += ` AND s.house_id = ?`; params.push(houseId); }
+    if (semester) { where += ` AND s.semester = ?`; params.push(semester); }
     if (gender) { where += ` AND s.gender = ?`; params.push(gender); }
+    if (req.query.status === 'active') { where += ` AND u.is_active = 1`; }
+    if (req.query.status === 'inactive') { where += ` AND u.is_active = 0`; }
 
     const baseQuery = `
       FROM students s
-      LEFT JOIN houses h ON s.house_id = h.id
       JOIN users u ON s.user_id = u.id
       ${where}
     `;
 
     const total = (db.prepare(`SELECT COUNT(*) as c ${baseQuery}`).get(...params) as any).c;
     const students = db.prepare(`
-      SELECT s.*, h.name as house_name, h.color as house_color, u.username, u.is_active, u.must_change_password,
+      SELECT s.*, u.username, u.is_active, u.must_change_password,
         COALESCE((SELECT SUM(points_awarded) FROM results WHERE student_id = s.id AND finalized = 1), 0) as total_points
       ${baseQuery}
       ORDER BY total_points DESC, s.name ASC
@@ -208,9 +207,18 @@ router.get('/', authenticateToken, requireAdmin, (req, res) => {
 });
 
 router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
-  let { name, prn, admission_number, class_course, division, gender, date_of_birth, phone, email, house_id, chest_number } = req.body;
+  let { name, prn, admission_number, class_course, division, semester, gender, date_of_birth, phone, email } = req.body;
   if (!name || !prn) return res.status(400).json({ error: 'Name and PRN are required' });
   name = name.toUpperCase();
+  
+  const semInt = parseInt(semester, 10);
+  if (semester !== undefined && (isNaN(semInt) || semInt < 1 || semInt > 6)) {
+    return res.status(400).json({ error: 'Semester must be between 1 and 6' });
+  }
+
+  // Ensure department is valid
+  const deptCode = class_course?.toUpperCase() || 'CHE';
+  const officialDept = DEPARTMENTS.find(d => d.code === deptCode) || DEPARTMENTS[0];
 
   try {
     db.exec('BEGIN TRANSACTION');
@@ -222,24 +230,20 @@ router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
     let baseUser = name.split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '') || 'student';
     let username = `${baseUser}${(maxId + 1).toString().padStart(3, '0')}`;
 
-    let finalChest = chest_number;
-    if (!finalChest) {
-      const last = db.prepare('SELECT chest_number FROM students ORDER BY chest_number DESC LIMIT 1').get() as any;
-      let nextNum = 1;
-      if (last && last.chest_number && last.chest_number.startsWith('C')) {
-        nextNum = parseInt(last.chest_number.substring(1)) + 1 || 1;
-      }
-      finalChest = 'C' + String(nextNum).padStart(3, '0');
-    }
+    // Generate custom chest number
+    const finalChest = generateChestNumber(officialDept.code, semInt || 1);
+    
+    // Get branch classification
+    const { branchCode, branchName } = getBranchClassification(officialDept.code, semInt || 1);
 
     const hash = bcrypt.hashSync('123', 10);
     const uRes = db.prepare('INSERT INTO users (username, password_hash, role, must_change_password) VALUES (?, ?, ?, 0)').run(username, hash, 'student');
     const userId = uRes.lastInsertRowid;
 
     const sRes = db.prepare(`
-      INSERT INTO students (user_id, student_id, prn, admission_number, name, class_course, division, gender, date_of_birth, phone, email, house_id, chest_number)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(userId, studentId, prn, admission_number || null, name, class_course || null, division || null, gender || null, date_of_birth || null, phone || null, email || null, house_id || null, finalChest);
+      INSERT INTO students (user_id, student_id, prn, admission_number, name, department_code, department_name, branch_code, branch_name, division, semester, gender, date_of_birth, phone, email, chest_number)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(userId, studentId, prn, admission_number || null, name, officialDept.code, officialDept.name, branchCode, branchName, division || null, semInt || 1, gender || null, date_of_birth || null, phone || null, email || null, finalChest);
 
     db.exec('COMMIT');
     logAction(req.user.id, 'create_student', 'student', sRes.lastInsertRowid.toString(), `Created student ${name}`);
@@ -251,20 +255,35 @@ router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
 });
 
 router.put('/:id', authenticateToken, requireAdmin, (req: any, res) => {
-  let { name, prn, admission_number, class_course, division, gender, date_of_birth, phone, email, house_id, chest_number, username } = req.body;
+  let { name, prn, admission_number, class_course, division, semester, gender, date_of_birth, phone, email, chest_number, username } = req.body;
   if (!name || !prn) return res.status(400).json({ error: 'Name and PRN are required' });
   name = name.toUpperCase();
+  
+  const semInt = parseInt(semester, 10);
+  if (semester !== undefined && (isNaN(semInt) || semInt < 1 || semInt > 6)) {
+    return res.status(400).json({ error: 'Semester must be between 1 and 6' });
+  }
+
+  // Ensure department is valid
+  const deptCode = class_course?.toUpperCase() || 'CHE';
+  const officialDept = DEPARTMENTS.find(d => d.code === deptCode) || DEPARTMENTS[0];
+  const { branchCode, branchName } = getBranchClassification(officialDept.code, semInt || 1);
 
   try {
     db.exec('BEGIN TRANSACTION');
     
-    const student = db.prepare('SELECT user_id FROM students WHERE id = ?').get(req.params.id) as any;
+    const student = db.prepare('SELECT user_id, department_code, semester, chest_number FROM students WHERE id = ?').get(req.params.id) as any;
     if (!student) { db.exec('ROLLBACK'); return res.status(404).json({ error: 'Not found' }); }
 
+    let finalChestNumber = student.chest_number;
+    if (student.department_code !== officialDept.code || student.semester !== semInt) {
+      finalChestNumber = generateChestNumber(officialDept.code, semInt || 1);
+    }
+
     db.prepare(`
-      UPDATE students SET name = ?, prn = ?, admission_number = ?, class_course = ?, division = ?, gender = ?, date_of_birth = ?, phone = ?, email = ?, house_id = ?, chest_number = ?
+      UPDATE students SET name = ?, prn = ?, admission_number = ?, department_code = ?, department_name = ?, branch_code = ?, branch_name = ?, division = ?, semester = ?, gender = ?, date_of_birth = ?, phone = ?, email = ?, chest_number = ?
       WHERE id = ?
-    `).run(name, prn, admission_number || null, class_course || null, division || null, gender || null, date_of_birth || null, phone || null, email || null, house_id || null, chest_number || null, req.params.id);
+    `).run(name, prn, admission_number || null, officialDept.code, officialDept.name, branchCode, branchName, division || null, semInt || 1, gender || null, date_of_birth || null, phone || null, email || null, finalChestNumber, req.params.id);
 
     if (username) {
       db.prepare('UPDATE users SET username = ? WHERE id = ?').run(username, student.user_id);
@@ -287,6 +306,28 @@ router.delete('/:id', authenticateToken, requireAdmin, (req: any, res) => {
     db.prepare('UPDATE users SET is_active = 0 WHERE id = ?').run(student.user_id);
     logAction(req.user.id, 'DELETE', 'students', req.params.id, `Deactivated student ${req.params.id}`);
     res.json({ success: true });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.post('/bulk-delete', authenticateToken, requireAdmin, (req: any, res) => {
+  const { studentIds } = req.body;
+  if (!Array.isArray(studentIds) || studentIds.length === 0) {
+    return res.status(400).json({ error: 'studentIds array is required' });
+  }
+
+  try {
+    db.transaction(() => {
+      for (const id of studentIds) {
+        const student = db.prepare('SELECT user_id FROM students WHERE id = ?').get(id) as { user_id: number };
+        if (student) {
+          db.prepare('UPDATE users SET is_active = 0 WHERE id = ?').run(student.user_id);
+        }
+      }
+    })();
+    logAction(req.user.id, 'DELETE', 'students', 'multiple', `Bulk deactivated ${studentIds.length} students`);
+    res.json({ success: true, count: studentIds.length });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
@@ -330,23 +371,22 @@ router.post('/import', authenticateToken, requireAdmin, async (req: any, res) =>
         usernameSuffix++;
       }
 
-      let chest_number = s.chest_number;
-      if (!chest_number) {
-        const last = db.prepare('SELECT chest_number FROM students ORDER BY chest_number DESC LIMIT 1').get() as { chest_number: string };
-        let nextNum = 1;
-        if (last && last.chest_number && last.chest_number.startsWith('C')) {
-          const numPart = parseInt(last.chest_number.substring(1));
-          if (!isNaN(numPart)) nextNum = numPart + 1;
-        }
-        chest_number = 'C' + String(nextNum).padStart(3, '0');
-      }
+      // Ensure department is valid
+      const deptCode = s.class_course?.toUpperCase() || 'CHE';
+      const officialDept = DEPARTMENTS.find(d => d.code === deptCode) || DEPARTMENTS[0];
+      const { branchCode, branchName } = getBranchClassification(officialDept.code, parseInt(s.semester) || 1);
 
       db.transaction(() => {
+        let chest_number = s.chest_number;
+        if (!chest_number) {
+          chest_number = generateChestNumber(officialDept.code, parseInt(s.semester) || 1);
+        }
+
         const userRes = db.prepare('INSERT INTO users (username, email, password_hash, role, must_change_password) VALUES (?, ?, ?, ?, ?)').run(username, s.email, hash, 'student', 1);
         db.prepare(`
-          INSERT INTO students (user_id, student_id, admission_number, name, class_course, division, gender, date_of_birth, phone, email, house_id, chest_number)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(userRes.lastInsertRowid, student_id, s.admission_number, s.name, s.class_course, s.division, s.gender, s.date_of_birth, s.phone, s.email, s.house_id, chest_number);
+          INSERT INTO students (user_id, student_id, admission_number, name, department_code, department_name, branch_code, branch_name, class_course, division, semester, gender, date_of_birth, phone, email, chest_number)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(userRes.lastInsertRowid, student_id, s.admission_number, s.name, officialDept.code, officialDept.name, branchCode, branchName, s.class_course, s.division, parseInt(s.semester) || 1, s.gender, s.date_of_birth, s.phone, s.email, chest_number);
       })();
       created++;
     } catch (e: any) {

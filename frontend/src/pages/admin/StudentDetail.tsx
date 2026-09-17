@@ -4,24 +4,25 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, RotateCcw, Edit2, X } from 'lucide-react';
 import api from '../../lib/api';
 import { Student } from '../../types';
+import { DEPARTMENTS, SEMESTERS } from '../../lib/constants';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { getMedalEmoji } from '../../lib/utils';
 import toast from 'react-hot-toast';
 
+const ACTIVE_STATUSES = ['registered', 'confirmed', 'pending_group', 'withdrawal_pending'];
+const CANCELLED_STATUSES = ['withdrawn', 'cancelled'];
+
 function EditStudentModal({ student, onClose }: { student: Student; onClose: () => void }) {
   const queryClient = useQueryClient();
   const [form, setForm] = useState({
     name: student.name || '', prn: student.prn || '', admission_number: student.admission_number || '',
-    class_course: student.class_course || '', division: student.division || '', gender: student.gender || '',
-    phone: student.phone || '', email: student.email || '', chest_number: student.chest_number || '',
-    house_id: String((student as any).house_id || ''),
+    class_course: student.department_code || '', division: student.division || '', gender: student.gender || '', semester: student.semester || 1,
+    phone: student.phone || '', email: student.email || '', chest_number: student.chest_number || ''
   });
 
-  const { data: houses } = useQuery({ queryKey: ['houses'], queryFn: async () => (await api.get('/houses')).data });
-
   const mut = useMutation({
-    mutationFn: () => api.put(`/students/${student.id}`, { ...form, house_id: form.house_id || null }),
+    mutationFn: () => api.put(`/students/${student.id}`, form),
     onSuccess: () => { toast.success('Student updated!'); queryClient.invalidateQueries({ queryKey: ['student', String(student.id)] }); queryClient.invalidateQueries({ queryKey: ['students'] }); onClose(); },
     onError: (err: any) => toast.error(err.response?.data?.error || 'Failed')
   });
@@ -39,20 +40,31 @@ function EditStudentModal({ student, onClose }: { student: Student; onClose: () 
           <div className="sm:col-span-2"><label className="form-label">Full Name *</label><input className="form-input" {...f('name')} /></div>
           <div><label className="form-label">PRN *</label><input className="form-input" {...f('prn')} /></div>
           <div><label className="form-label">Admission Number</label><input className="form-input" {...f('admission_number')} /></div>
-          <div><label className="form-label">Class / Course</label><input className="form-input" {...f('class_course')} /></div>
+          <div>
+            <label className="form-label">Department</label>
+            <select className="form-input bg-white" {...f('class_course')}>
+              <option value="" disabled>-- Select Department --</option>
+              {DEPARTMENTS.map(d => (
+                <option key={d.code} value={d.code}>{d.name} ({d.code})</option>
+              ))}
+            </select>
+          </div>
           <div><label className="form-label">Division</label><input className="form-input" {...f('division')} /></div>
+          <div>
+            <label className="form-label">Semester</label>
+            <select className="form-input bg-white" {...f('semester')}>
+              {SEMESTERS.map(s => (
+                <option key={s} value={s.toString()}>Semester {s}</option>
+              ))}
+            </select>
+          </div>
           <div><label className="form-label">Gender</label>
             <select className="form-input" {...f('gender')}>
               <option value="">-- Select --</option><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option>
             </select>
           </div>
-          <div><label className="form-label">House</label>
-            <select className="form-input" {...f('house_id')}>
-              <option value="">-- None --</option>
-              {houses?.map((h: any) => <option key={h.id} value={h.id}>{h.name}</option>)}
-            </select>
-          </div>
-          <div><label className="form-label">Chest #</label><input className="form-input" {...f('chest_number')} /></div>
+
+          <div><label className="form-label">Chest # (Auto-updates if Dept/Sem changes)</label><input className="form-input bg-gray-50" disabled {...f('chest_number')} /></div>
           <div><label className="form-label">Phone</label><input className="form-input" {...f('phone')} /></div>
           <div><label className="form-label">Email</label><input type="email" className="form-input" {...f('email')} /></div>
         </div>
@@ -90,6 +102,9 @@ export function StudentDetail() {
   if (isLoading) return <LoadingSpinner />;
   if (!student) return <div className="p-8 text-center text-red-500">Student not found</div>;
 
+  const activeRegs = registrations?.filter((r: any) => ACTIVE_STATUSES.includes(r.status)) || [];
+  const cancelledRegs = registrations?.filter((r: any) => CANCELLED_STATUSES.includes(r.status)) || [];
+
   const results = (student as any).results || [];
 
   return (
@@ -114,11 +129,10 @@ export function StudentDetail() {
           </div>
           <div className="w-full border-t pt-4 space-y-2 text-sm">
             <div className="flex justify-between"><span className="text-gray-500">PRN</span><span className="font-mono font-medium">{student.prn || '-'}</span></div>
-            <div className="flex justify-between"><span className="text-gray-500">Class</span><span className="font-medium">{student.class_course} {student.division}</span></div>
+            <div className="flex justify-between"><span className="text-gray-500">Department</span><span className="font-medium">{student.department_name || student.department_code} {student.division} {student.branch_code ? `(${student.branch_code})` : ''}</span></div>
+            <div className="flex justify-between"><span className="text-gray-500">Semester</span><span className="font-medium">Semester {student.semester}</span></div>
             <div className="flex justify-between"><span className="text-gray-500">Gender</span><span className="font-medium capitalize">{student.gender || '-'}</span></div>
-            <div className="flex justify-between"><span className="text-gray-500">House</span>
-              <span>{student.house_name ? <span className="badge" style={{ backgroundColor: (student as any).house_color || '#eee', color: '#000' }}>{student.house_name}</span> : '-'}</span>
-            </div>
+
             <div className="flex justify-between"><span className="text-gray-500">Phone</span><span className="font-medium">{student.phone || '-'}</span></div>
             <div className="flex justify-between"><span className="text-gray-500">Email</span><span className="font-medium">{student.email || '-'}</span></div>
             <div className="flex justify-between border-t pt-2"><span className="text-gray-500">Total Points</span><span className="font-bold text-indigo-600 text-lg">{(student as any).total_points || 0}</span></div>
@@ -127,15 +141,15 @@ export function StudentDetail() {
         </div>
 
         <div className="lg:col-span-2 space-y-6">
-          {/* Registrations */}
+          {/* Active Registrations */}
           <div className="card">
             <h3 className="font-bold text-lg mb-4">Registrations</h3>
-            {registrations?.length ? (
+            {activeRegs.length ? (
               <div className="table-container">
                 <table className="table">
                   <thead><tr><th>Event</th><th>Category</th><th>Date</th><th>Status</th></tr></thead>
                   <tbody>
-                    {registrations.map((r: any) => (
+                    {activeRegs.map((r: any) => (
                       <tr key={r.id}>
                         <td className="font-medium">{r.event_name}</td>
                         <td><span className="badge badge-gray">{r.category_name}</span></td>
@@ -146,8 +160,30 @@ export function StudentDetail() {
                   </tbody>
                 </table>
               </div>
-            ) : <p className="text-gray-500 text-sm">No registrations yet.</p>}
+            ) : <p className="text-gray-500 text-sm">No active registrations.</p>}
           </div>
+
+          {/* Cancelled/Withdrawn Registrations */}
+          {cancelledRegs.length > 0 && (
+            <div className="card opacity-75">
+              <h3 className="font-bold text-lg mb-4 text-gray-500">Cancelled / Withdrawn</h3>
+              <div className="table-container">
+                <table className="table">
+                  <thead><tr><th>Event</th><th>Category</th><th>Date</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {cancelledRegs.map((r: any) => (
+                      <tr key={r.id} className="text-gray-400">
+                        <td className="font-medium">{r.event_name}</td>
+                        <td><span className="badge badge-gray">{r.category_name}</span></td>
+                        <td className="text-sm">{r.date ? new Date(r.date).toLocaleDateString() : '-'}</td>
+                        <td><StatusBadge status={r.status} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {/* Results */}
           <div className="card">

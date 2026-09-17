@@ -84,6 +84,9 @@ export function StudentEventsPage() {
               <div className="space-y-1 mb-4 flex-1 text-sm text-gray-600">
                 <p>📅 {formatDateTime(e.date + 'T' + (e.time || '00:00'))}</p>
                 <p>📍 {e.venue || 'Venue TBA'}</p>
+                {e.allowed_semesters && e.allowed_semesters.length > 0 && (
+                  <p>🎓 Semesters: {e.allowed_semesters.join(', ')}</p>
+                )}
                 <p className={`font-medium ${isFull ? 'text-red-500' : 'text-gray-600'}`}>
                   👥 {e.participant_count || 0} / {e.max_participants} spots{isFull ? ' — Full' : ' available'}
                 </p>

@@ -5,6 +5,52 @@ import { logAction } from '../middleware/audit';
 
 const router = express.Router();
 
+router.get('/', authenticateToken, requireAdmin, (req, res) => {
+  const search = req.query.search as string;
+  const eventId = req.query.event_id as string;
+  const department = req.query.department as string;
+  const semester = req.query.semester as string;
+  const categoryId = req.query.category_id as string;
+  const page = parseInt(req.query.page as string) || 1;
+  const limit = parseInt(req.query.limit as string) || 50;
+  const offset = (page - 1) * limit;
+
+  try {
+    let where = 'WHERE r.finalized = 1';
+    const params: any[] = [];
+
+    if (search) {
+      where += ` AND (s.name LIKE ? OR s.prn LIKE ? OR e.name LIKE ? OR s.chest_number LIKE ?)`;
+      params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
+    }
+    if (eventId) { where += ` AND r.event_id = ?`; params.push(eventId); }
+    if (department) { where += ` AND s.department_code = ?`; params.push(department); }
+    if (semester) { where += ` AND s.semester = ?`; params.push(semester); }
+    if (categoryId) { where += ` AND e.category_id = ?`; params.push(categoryId); }
+
+    const baseQuery = `
+      FROM results r
+      JOIN students s ON r.student_id = s.id
+      JOIN events e ON r.event_id = e.id
+      JOIN categories c ON e.category_id = c.id
+      ${where}
+    `;
+
+    const total = (db.prepare(`SELECT COUNT(*) as c ${baseQuery}`).get(...params) as any).c;
+    const results = db.prepare(`
+      SELECT r.*, s.name as student_name, s.prn, s.chest_number, s.department_code as department, s.semester,
+             e.name as event_name, c.name as category_name
+      ${baseQuery}
+      ORDER BY e.date DESC, r.position ASC
+      LIMIT ? OFFSET ?
+    `).all(...params, limit, offset);
+
+    res.json({ data: results, total, page, limit });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.get('/event/:eventId', authenticateToken, (req: any, res) => {
   try {
     const event = db.prepare('SELECT results_finalized FROM events WHERE id = ?').get(req.params.eventId) as { results_finalized: number };

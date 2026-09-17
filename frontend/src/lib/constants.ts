@@ -1,0 +1,10 @@
+export const DEPARTMENTS = [
+  { code: 'CHE', name: 'COMPUTER HARDWARE ENGEENING' },
+  { code: 'CE', name: 'CIVIL ENGINEERING' },
+  { code: 'ME', name: 'MECHANICAL ENGINEERING' },
+  { code: 'ELE', name: 'ELECTRICAL ENGINEERING' },
+  { code: 'EEE', name: 'ELECTRONICS ENGINEERING' },
+  { code: 'IE', name: 'INSTRUMENTATION ENGINEERING' }
+];
+
+export const SEMESTERS = [1, 2, 3, 4, 5, 6];

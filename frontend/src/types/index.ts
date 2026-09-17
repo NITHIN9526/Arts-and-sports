@@ -9,9 +9,8 @@ export interface User {
 export interface Student {
   id: number; user_id: number; student_id: string; prn: string;
   admission_number?: string; name: string; photo?: string;
-  class_course?: string; division?: string; gender?: string;
+  department_code?: string; department_name?: string; branch_code?: string; branch_name?: string; division?: string; semester?: number; gender?: string;
   date_of_birth?: string; phone?: string; email?: string;
-  house_id?: number; house_name?: string; house_color?: string;
   chest_number?: string; username: string; is_active: number;
   must_change_password: number; total_points?: number;
   rank?: number; event_count?: number;
@@ -28,11 +27,10 @@ export interface Judge {
   email?: string; phone?: string;
   username: string; is_active: number;
   event_count?: number;
+  assigned_events?: { id: number; name: string }[];
 }
 
-export interface House {
-  id: number; name: string; color: string;
-}
+
 
 export interface Category {
   id: number; name: string; description?: string;
@@ -44,6 +42,8 @@ export interface Event {
   category_name?: string; category_color?: string;
   date?: string; time?: string; venue?: string;
   max_participants: number;
+  allowed_semesters?: number[];
+  allowed_departments?: string[];
   status: 'upcoming' | 'ongoing' | 'completed' | 'cancelled';
   results_finalized: number;
   first_place_points: number; second_place_points: number;
@@ -58,6 +58,7 @@ export interface Registration {
   student_name?: string; chest_number?: string;
   event_name?: string; category_name?: string;
   date?: string; status: string; registered_at: string;
+  team_name?: string;
 }
 
 export interface GroupMember {
@@ -81,6 +82,7 @@ export interface GroupRegistration {
   status: 'pending' | 'complete' | 'cancelled';
   members: GroupMember[];
   created_at: string;
+  team_name?: string;
 }
 
 export interface GroupInvitation {
@@ -96,6 +98,7 @@ export interface GroupInvitation {
   status: 'pending';
   invited_at: string;
   members: GroupMember[];
+  team_name?: string;
 }
 
 export interface JudgeScore {
@@ -120,8 +123,7 @@ export interface Result {
 
 export interface PointsEntry {
   student_id: number; student_name: string;
-  chest_number?: string; house_name?: string;
-  house_color?: string; class_course?: string;
+  chest_number?: string; class_course?: string;
   arts_points: number; sports_points: number;
   track_points: number; total_points: number;
   rank?: number;
@@ -160,4 +162,6 @@ export interface DashboardData {
   totalPoints?: number;
   rank?: number;
   certificatesCount?: number;
+  studentsByDepartment?: { name: string; count: number }[];
+  studentsBySemester?: { name: string; count: number }[];
 }

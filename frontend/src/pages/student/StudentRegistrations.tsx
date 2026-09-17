@@ -2,7 +2,7 @@ import React from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../lib/api';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
-import { Registration, GroupInvitation } from '../../types';
+import { Registration, GroupInvitation, GroupRegistration, GroupMember } from '../../types';
 import toast from 'react-hot-toast';
 import { Users, CheckCircle, XCircle, Clock, Ban } from 'lucide-react';
 
@@ -40,6 +40,11 @@ export function StudentRegistrations() {
     queryFn: async () => (await api.get('/group-registrations/my-invitations')).data as GroupInvitation[]
   });
 
+  const { data: myGroups, isLoading: myGroupsLoading } = useQuery({
+    queryKey: ['my-groups'],
+    queryFn: async () => (await api.get('/group-registrations/my-groups')).data as GroupRegistration[]
+  });
+
   const withdrawMut = useMutation({
     mutationFn: (id: number) => api.delete(`/registrations/event/${id}`),
     onSuccess: () => {
@@ -62,7 +67,7 @@ export function StudentRegistrations() {
     onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to respond')
   });
 
-  if (isLoading || invLoading) return <LoadingSpinner />;
+  if (isLoading || invLoading || myGroupsLoading) return <LoadingSpinner />;
 
   const pendingInvitations = invitations?.filter(i => i.status === 'pending') || [];
   const activeRegs = data?.filter(r => ACTIVE_STATUSES.includes(r.status)) || [];
@@ -85,7 +90,7 @@ export function StudentRegistrations() {
                 <div className="flex-1">
                   <div className="flex items-center gap-2 mb-1 flex-wrap">
                     <Users size={16} className="text-violet-600" />
-                    <span className="font-bold text-gray-900">{inv.event_name}</span>
+                    <span className="font-bold text-gray-900">{inv.team_name ? `${inv.team_name} (${inv.event_name})` : inv.event_name}</span>
                     <span className="text-xs bg-violet-100 text-violet-700 font-semibold px-2 py-0.5 rounded-full">Group of {inv.group_size}</span>
                     <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full">{inv.category_name}</span>
                   </div>
@@ -126,6 +131,59 @@ export function StudentRegistrations() {
         </div>
       )}
 
+      {/* ── Groups I Manage ── */}
+      {myGroups && myGroups.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <h3 className="font-bold text-lg text-emerald-700">Teams I Manage</h3>
+          </div>
+          {myGroups.map((group: GroupRegistration) => (
+            <div key={group.id} className="card border-l-4 border-emerald-500 bg-emerald-50/20">
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <h4 className="font-bold text-gray-900 text-lg">
+                    {group.team_name ? `${group.team_name} (${group.event_name})` : group.event_name}
+                  </h4>
+                  <div className="flex gap-2 text-xs font-medium mt-1 text-gray-600">
+                    <span>{group.category_name}</span>
+                    <span>•</span>
+                    <span>Group of {group.group_size}</span>
+                  </div>
+                </div>
+                <div>
+                  <span className={`px-2 py-1 rounded-full text-xs font-bold ${
+                    group.status === 'complete' ? 'bg-emerald-100 text-emerald-700' :
+                    group.status === 'pending' ? 'bg-amber-100 text-amber-700' :
+                    'bg-red-100 text-red-700'
+                  }`}>
+                    {group.status === 'complete' ? 'Active' : group.status === 'pending' ? 'Waiting for Members' : 'Cancelled'}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Members & Invitations</p>
+                <div className="flex flex-wrap gap-2">
+                  <div className="flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full font-medium border bg-emerald-100 text-emerald-800 border-emerald-300">
+                    <CheckCircle size={11} /> You (Captain)
+                  </div>
+                  {group.members.map((m: GroupMember, idx: number) => (
+                    <div key={idx} className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full font-medium border ${
+                      m.status === 'accepted' ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : m.status === 'declined' ? 'bg-red-50 text-red-600 border-red-200'
+                      : 'bg-amber-50 text-amber-600 border-amber-200'
+                    }`}>
+                      {m.status === 'accepted' ? <CheckCircle size={11} /> : m.status === 'declined' ? <XCircle size={11} /> : <Clock size={11} />}
+                      {m.name} ({m.status})
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* ── Active Registrations ── */}
       <div>
         <h3 className="font-semibold text-gray-700 mb-3">Active Registrations {activeRegs.length > 0 && <span className="ml-1 text-sm text-gray-400">({activeRegs.length})</span>}</h3>
@@ -138,7 +196,7 @@ export function StudentRegistrations() {
               <tbody>
                 {activeRegs.map((r: Registration) => (
                   <tr key={r.id}>
-                    <td className="font-bold">{r.event_name}</td>
+                    <td className="font-bold">{r.team_name ? `${r.team_name} (${r.event_name})` : r.event_name}</td>
                     <td><span className="badge badge-gray">{r.category_name}</span></td>
                     <td className="text-sm text-gray-500">{r.registered_at ? new Date(r.registered_at).toLocaleDateString() : '-'}</td>
                     <td>

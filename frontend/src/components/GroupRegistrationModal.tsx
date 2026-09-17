@@ -10,6 +10,7 @@ interface LookedUpStudent {
   name: string;
   chest_number?: string;
   class_course?: string;
+  semester?: number;
   prn: string;
 }
 
@@ -27,10 +28,14 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
   const [slots, setSlots] = useState<{ prn: string; student: LookedUpStudent | null; loading: boolean; error: string }[]>(
     Array.from({ length: requiredMembers }, () => ({ prn: '', student: null, loading: false, error: '' }))
   );
+  const [teamName, setTeamName] = useState('');
   const [step, setStep] = useState<'input' | 'confirm'>('input');
 
   const submitMut = useMutation({
-    mutationFn: () => api.post(`/group-registrations/event/${event.id}`, { prns: slots.map(s => s.prn.trim()) }),
+    mutationFn: () => api.post(`/group-registrations/event/${event.id}`, { 
+      prns: slots.map(s => s.prn.trim()),
+      team_name: teamName.trim()
+    }),
     onSuccess: () => {
       toast.success('Group registration created! Waiting for members to accept.');
       queryClient.invalidateQueries({ queryKey: ['student-events'] });
@@ -42,6 +47,7 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
 
   const handleClose = () => {
     setSlots(Array.from({ length: requiredMembers }, () => ({ prn: '', student: null, loading: false, error: '' })));
+    setTeamName('');
     setStep('input');
     onClose();
   };
@@ -68,15 +74,15 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
     }
   };
 
-  const allResolved = slots.every(s => s.student !== null);
+  const allResolved = slots.every(s => s.student !== null) && teamName.trim().length > 0;
 
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[90vh]">
         {/* Header */}
-        <div className="bg-gradient-to-r from-emerald-700 to-teal-600 p-6 text-white">
+        <div className="bg-gradient-to-r from-emerald-700 to-teal-600 p-6 text-white shrink-0">
           <div className="flex items-center justify-between mb-1">
             <div className="flex items-center gap-2">
               <Users size={22} />
@@ -87,14 +93,16 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
             </button>
           </div>
           <p className="text-emerald-100 text-sm">{event.name}</p>
-          <div className="mt-3 inline-flex items-center gap-2 bg-white/15 rounded-full px-3 py-1 text-sm font-medium">
-            <Users size={14} />
-            Group of {event.group_size} &nbsp;·&nbsp; You + {requiredMembers} member{requiredMembers !== 1 ? 's' : ''}
+          <div className="mt-3 flex flex-col gap-2 items-start">
+            <div className="inline-flex items-center gap-2 bg-white/15 rounded-full px-3 py-1 text-sm font-medium">
+              <Users size={14} />
+              Group of {event.group_size} &nbsp;·&nbsp; You + {requiredMembers} member{requiredMembers !== 1 ? 's' : ''}
+            </div>
           </div>
         </div>
 
         {/* Steps indicator */}
-        <div className="flex border-b border-gray-100">
+        <div className="flex border-b border-gray-100 shrink-0">
           {['Invite Members', 'Confirm'].map((label, i) => (
             <div key={label} className={`flex-1 py-3 text-center text-sm font-medium transition-colors ${
               (i === 0 && step === 'input') || (i === 1 && step === 'confirm')
@@ -106,15 +114,28 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
           ))}
         </div>
 
-        <div className="p-6">
+        <div className="p-6 overflow-y-auto">
           {step === 'input' ? (
             <>
               <p className="text-sm text-gray-500 mb-5">
-                Enter the PRN of each group member. They will receive an invitation to accept or decline.
+                Enter a Team Name and the PRN of each group member. They will receive an invitation to accept or decline.
                 <strong className="text-gray-700"> You are automatically added as the leader.</strong>
               </p>
 
               <div className="space-y-4">
+                <div>
+                  <label className="text-sm font-medium text-gray-700 mb-1.5 block">
+                    Team Name *
+                  </label>
+                  <input
+                    type="text"
+                    value={teamName}
+                    onChange={e => setTeamName(e.target.value)}
+                    placeholder="e.g. CSE Strikers"
+                    className="form-input w-full"
+                  />
+                </div>
+
                 {slots.map((slot, idx) => (
                   <div key={idx}>
                     <label className="text-sm font-medium text-gray-700 mb-1.5 flex items-center gap-1.5">
@@ -144,6 +165,7 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
                         <span className="font-medium">{slot.student.name}</span>
                         {slot.student.chest_number && <span className="text-xs text-emerald-500">· Chest {slot.student.chest_number}</span>}
                         {slot.student.class_course && <span className="text-xs text-gray-500">· {slot.student.class_course}</span>}
+                        {slot.student.semester && <span className="text-xs text-gray-500">· Sem {slot.student.semester}</span>}
                       </div>
                     )}
                     {slot.error && (
@@ -163,7 +185,7 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
                   disabled={!allResolved}
                   className="flex-1 btn-primary"
                 >
-                  {allResolved ? 'Review & Confirm →' : `Look up all ${requiredMembers} member${requiredMembers !== 1 ? 's' : ''} first`}
+                  {allResolved ? 'Review & Confirm →' : `Fill team name & all member PRNs`}
                 </button>
               </div>
             </>
@@ -174,6 +196,12 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
               </p>
 
               <div className="space-y-3 mb-6">
+                {/* Team Name Review */}
+                <div className="mb-4">
+                  <p className="text-sm text-gray-500">Team Name</p>
+                  <p className="font-bold text-lg text-emerald-700">{teamName}</p>
+                </div>
+
                 {/* Leader */}
                 <div className="flex items-center gap-3 p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
                   <div className="w-9 h-9 bg-emerald-600 text-white rounded-full flex items-center justify-center text-sm font-bold">You</div>
