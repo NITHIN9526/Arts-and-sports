@@ -18,7 +18,7 @@ router.get('/next-chest', authenticateToken, requireAdmin, (req, res) => {
     const nextChest = 'C' + String(nextNum).padStart(3, '0');
     res.json({ chest_number: nextChest });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -45,7 +45,7 @@ router.get('/export/csv', authenticateToken, requireAdmin, (req, res) => {
     });
     res.end();
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -94,7 +94,7 @@ router.get('/me', authenticateToken, requireStudent, (req: any, res) => {
 
     res.json(student);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -112,7 +112,7 @@ router.put('/me', authenticateToken, requireStudent, (req: any, res) => {
     
     res.json({ success: true, message: 'Profile updated' });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -158,7 +158,7 @@ router.get('/:id', authenticateToken, (req: any, res) => {
 
     res.json(student);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -202,7 +202,7 @@ router.get('/', authenticateToken, requireAdmin, (req, res) => {
 
     res.json({ data: students, total, page, limit });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -250,7 +250,7 @@ router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
     res.status(201).json({ success: true, id: sRes.lastInsertRowid, username, chest_number: finalChest });
   } catch (e: any) {
     db.exec('ROLLBACK');
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -294,7 +294,7 @@ router.put('/:id', authenticateToken, requireAdmin, (req: any, res) => {
     res.json({ success: true });
   } catch (e: any) {
     db.exec('ROLLBACK');
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -307,7 +307,7 @@ router.delete('/:id', authenticateToken, requireAdmin, (req: any, res) => {
     logAction(req.user.id, 'DELETE', 'students', req.params.id, `Deactivated student ${req.params.id}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -329,7 +329,7 @@ router.post('/bulk-delete', authenticateToken, requireAdmin, (req: any, res) => 
     logAction(req.user.id, 'DELETE', 'students', 'multiple', `Bulk deactivated ${studentIds.length} students`);
     res.json({ success: true, count: studentIds.length });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -339,10 +339,11 @@ router.post('/:id/reset-password', authenticateToken, requireAdmin, async (req: 
     if (!student) return res.status(404).json({ error: 'Not found' });
     const hash = await bcrypt.hash('123', 10);
     db.prepare('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?').run(hash, student.user_id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(student.user_id);
     logAction(req.user.id, 'UPDATE', 'users', student.user_id.toString(), 'Reset student password');
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -398,3 +399,4 @@ router.post('/import', authenticateToken, requireAdmin, async (req: any, res) =>
 });
 
 export default router;
+

@@ -1,5 +1,6 @@
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
+import { rateLimit } from 'express-rate-limit';
 import path from 'path';
 import fs from 'fs';
 import { initDB } from './db/database';
@@ -22,11 +23,10 @@ import settingsRoutes from './routes/settings';
 import groupRegistrationRoutes from './routes/group-registrations';
 
 const app = express();
-const PORT = 3001;
+const PORT = Number(process.env.PORT || 3001);
 
 app.use(cors({
-  origin: '*',
-  credentials: true
+  origin: (process.env.APP_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173').split(',')
 }));
 app.use(express.json({ limit: '10mb' }));
 
@@ -34,6 +34,8 @@ const uploadsDir = path.join(__dirname, '../uploads');
 if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
 app.use('/uploads', express.static(uploadsDir));
 
+app.use('/api/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 50, skipSuccessfulRequests: true, message: { error: 'Too many login attempts; try again later' } }));
+app.use('/api/auth/register', rateLimit({ windowMs: 60 * 60 * 1000, limit: 30, message: { error: 'Too many registrations; try again later' } }));
 app.use('/api/auth', authRoutes);
 app.use('/api/students', studentRoutes);
 app.use('/api/admins', adminRoutes);
@@ -62,6 +64,8 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
 
 initDB();
 
-app.listen(PORT, '0.0.0.0', () => {
+export { app };
+if (require.main === module) app.listen(PORT, process.env.HOST || '127.0.0.1', () => {
   console.log(`🚀 Server running on http://0.0.0.0:${PORT}`);
 });
+

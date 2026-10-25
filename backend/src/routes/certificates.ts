@@ -1,6 +1,7 @@
 import express from 'express';
 import { db } from '../db/database';
 import { authenticateToken, requireAdmin, requireStudent } from '../middleware/auth';
+import { participants } from '../lib/competition';
 import { logAction } from '../middleware/audit';
 
 const router = express.Router();
@@ -28,7 +29,7 @@ router.get('/', authenticateToken, requireAdmin, (req: any, res) => {
     const certificates = db.prepare(query).all(...params);
     res.json(certificates);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -37,6 +38,14 @@ router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
   if (!studentId || !eventId || !certType) return res.status(400).json({ error: 'Missing fields' });
 
   try {
+    if (!['participation','first','second','third','special'].includes(certType)) return res.status(400).json({ error: 'Invalid certificate type' });
+    const event = db.prepare('SELECT results_finalized FROM events WHERE id = ?').get(eventId) as any;
+    if (!event?.results_finalized) return res.status(409).json({ error: 'Finalize the event before issuing certificates' });
+    if (!participants(eventId).some(p => p.student_id === Number(studentId))) return res.status(400).json({ error: 'Student is not an eligible participant' });
+    if (certType === 'special' && req.user.role !== 'superadmin') return res.status(403).json({ error: 'Special certificates require a superadmin' });
+    const position = ({first:1, second:2, third:3} as Record<string,number>)[certType];
+    if (position && !db.prepare('SELECT 1 FROM results WHERE event_id=? AND student_id=? AND finalized=1 AND position=?').get(eventId, studentId, position)) return res.status(400).json({ error: 'Certificate does not match the final result' });
+    if (db.prepare('SELECT 1 FROM certificates WHERE event_id=? AND student_id=? AND cert_type=?').get(eventId, studentId, certType)) return res.status(409).json({ error: 'Certificate already issued' });
     const year = new Date().getFullYear();
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     let randomStr = '';
@@ -51,7 +60,7 @@ router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
     logAction(req.user.id, 'CREATE', 'certificates', info.lastInsertRowid.toString(), `Issued ${certType} certificate to student ${studentId} for event ${eventId}`);
     res.status(201).json({ id: info.lastInsertRowid, cert_id });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -69,7 +78,7 @@ router.get('/me', authenticateToken, requireStudent, (req: any, res) => {
     `).all(student.id);
     res.json(certificates);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -89,7 +98,7 @@ router.get('/student/:studentId', authenticateToken, (req: any, res) => {
     `).all(req.params.studentId);
     res.json(certificates);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -111,7 +120,7 @@ router.get('/:certId', authenticateToken, (req, res) => {
 
     res.json(cert);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -121,8 +130,9 @@ router.put('/:id/mark-printed', authenticateToken, requireAdmin, (req: any, res)
     logAction(req.user.id, 'UPDATE', 'certificates', req.params.id, 'Marked certificate as printed');
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
 export default router;
+

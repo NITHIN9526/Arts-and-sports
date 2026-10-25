@@ -1,7 +1,9 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 
-export const JWT_SECRET = 'sports_arts_jwt_secret_2024';
+import { db } from '../db/database';
+import { JWT_SECRET } from '../config';
+export { JWT_SECRET };
 
 export interface AuthRequest extends Request {
   user: { id: number; username: string; role: string; name: string; mustChangePassword: boolean };
@@ -13,7 +15,13 @@ export function authenticateToken(req: any, res: Response, next: NextFunction) {
   if (!token) return res.status(401).json({ error: 'No token provided' });
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as any;
-    req.user = decoded;
+    const session = db.prepare('SELECT user_id FROM sessions WHERE id = ? AND expires_at > ?').get(decoded.jti, Date.now()) as any;
+    const user = db.prepare('SELECT id, username, role, is_active, must_change_password FROM users WHERE id = ?').get(decoded.id) as any;
+    if (!session || session.user_id !== decoded.id || !user?.is_active) return res.status(401).json({ error: 'Session expired or account disabled' });
+    req.user = { ...decoded, ...user, mustChangePassword: !!user.must_change_password };
+    if (user.role !== 'student' && user.must_change_password && !['/change-password', '/logout'].includes(req.path)) {
+      return res.status(403).json({ error: 'Change your password before continuing' });
+    }
     next();
   } catch {
     return res.status(401).json({ error: 'Invalid token' });
@@ -33,3 +41,4 @@ export const requireAdmin = requireRole('admin', 'superadmin');
 export const requireSuperAdmin = requireRole('superadmin');
 export const requireJudge = requireRole('judge');
 export const requireStudent = requireRole('student');
+

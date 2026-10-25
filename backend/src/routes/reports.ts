@@ -20,7 +20,7 @@ router.get('/students', authenticateToken, requireAdmin, (req, res) => {
     results.forEach(r => r.rank = rank++);
     res.json(results);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -35,7 +35,7 @@ router.get('/events', authenticateToken, requireAdmin, (req, res) => {
     `).all();
     res.json(events);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -51,7 +51,7 @@ router.get('/results', authenticateToken, requireAdmin, (req, res) => {
     `).all();
     res.json(results);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -76,7 +76,7 @@ router.get('/points', authenticateToken, requireAdmin, (req, res) => {
     results.forEach(r => r.rank = rank++);
     res.json(results);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -90,7 +90,7 @@ router.get('/certificates', authenticateToken, requireAdmin, (req, res) => {
     `).all();
     res.json(certificates);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -103,10 +103,11 @@ router.get('/judges', authenticateToken, requireAdmin, (req, res) => {
     `).all();
     res.json(judges);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
 
 
 export default router;
+

@@ -34,14 +34,14 @@ export function JudgeEventDetail() {
   });
 
   const submitMutation = useMutation({
-    mutationFn: () => api.post(`/scores/event/${id}/submit`),
+    mutationFn: async () => { await saveMutation.mutateAsync(); return api.post(`/scores/event/${id}/submit`); },
     onSuccess: () => { toast.success('Scores submitted successfully!'); queryClient.invalidateQueries({ queryKey: ['judge-scores', id] }); },
     onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to submit')
   });
 
   if (isLoading) return <LoadingSpinner />;
 
-  const isSubmitted = participants?.[0]?.submitted;
+  const isSubmitted = event?.results_finalized || (participants?.length > 0 && participants.every((p: any) => p.submitted));
 
   return (
     <div className="space-y-6">
@@ -80,7 +80,7 @@ export function JudgeEventDetail() {
             <>
               <button onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending} className="btn-secondary">Save Draft</button>
               <button onClick={() => { if(confirm('Submit final scores? You cannot edit them after.')) submitMutation.mutate(); }}
-                disabled={submitMutation.isPending} className="btn-primary">Submit Final Scores</button>
+                disabled={submitMutation.isPending || saveMutation.isPending || !participants?.length} className="btn-primary">Submit Final Scores</button>
             </>
           ) : (
             <span className="text-green-600 font-bold flex items-center gap-2">✓ Scores Submitted</span>
@@ -90,3 +90,4 @@ export function JudgeEventDetail() {
     </div>
   );
 }
+

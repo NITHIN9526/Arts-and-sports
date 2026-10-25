@@ -36,8 +36,9 @@ router.get('/', authenticateToken, requireSuperAdmin, (req, res) => {
 
     res.json({ logs, total: countRes.count, page, limit });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
 export default router;
+

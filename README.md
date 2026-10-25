@@ -11,7 +11,7 @@ A full-stack web application for managing school/college sports, arts, and track
 
 ## Prerequisites
 
-- Node.js v18+ (v20 recommended)
+- Node.js v24 (required for the updated toolchain)
 - npm v9+
 
 ## Quick Start
@@ -56,8 +56,8 @@ cd frontend && npm run dev
 | Admin 2     | `admin2`      | `Admin@123` | Manage students, events, judges    |
 | Judge 1     | `judge1`      | `Judge@123` | Score assigned events              |
 | Judge 2     | `judge2`      | `Judge@123` | Score assigned events              |
-| Student 1   | `student001`  | `123`       | Must change password on first login|
-| Student 2   | `student002`  | `123`       | Must change password on first login|
+| Student 1   | `student001`  | `123`       | Existing student policy retained|
+| Student 2   | `student002`  | `123`       | Existing student policy retained|
 | ...         | `student015`  | `123`       | 15 sample students total           |
 
 ---
@@ -120,7 +120,7 @@ project/
 - ✅ Reports with CSV/Excel export
 - ✅ Audit logging for all admin actions
 - ✅ Responsive design (desktop, tablet, mobile)
-- ✅ Force password change on first student login
+- Student default password remains `123`; existing reset/change behavior is preserved.
 
 ---
 
@@ -145,7 +145,7 @@ Base URL: `http://localhost:3001/api`
 | Reports | `/reports` |
 | Audit | `/audit` (Super Admin only) |
 | Settings | `/settings` |
-| Houses | `/houses` |
+| Group registrations | `/group-registrations` |
 
 ---
 
@@ -154,3 +154,21 @@ Base URL: `http://localhost:3001/api`
 The SQLite database is automatically created at `backend/data/sports_arts.db` when the server starts for the first time. No database setup required.
 
 To reset the database (re-seed), simply delete `backend/data/sports_arts.db` and restart the server.
+
+
+## Demo branch fixes and verification
+
+Run `npm install`, `npm run install:all`, `npm test`, and `npm run build` from the project root. Start with `npm run dev`. Stop the server before backing up `backend/data/sports_arts.db`. Do not delete it when upgrading.
+
+- Student default passwords, self-registration password behavior, and password reset requirements are unchanged.
+- Development creates a random local secret in ignored `backend/data/.jwt-secret`. Production requires `JWT_SECRET` (at least 32 characters); no fixed fallback exists. Existing tokens from older versions are invalidated.
+- Sessions are checked against current user roles and active status. Logout revokes the session; password changes revoke other sessions; resets revoke all target sessions.
+- Regular admins cannot reset administrator accounts. Superadmin passwords must be changed using their own authenticated password-change flow. Nonstudent resets require `newPassword` with at least 12 characters.
+- Scores are numbers from 0 through 100. Only eligible registrations can be scored; withdrawn and incomplete-group registrations are excluded. Every assigned judge must finish before finalization.
+- Submissions and finalized results are locked. The participant/judge roster is frozen after scoring starts. There is intentionally no silent reopen operation.
+- Ties use competition ranking (1, 1, 3); tied winners receive the points for their shared position. Confirm this policy with college organizers before a live event. Scoring remains per participant, including group-event members; team-level scoring is not implemented.
+- Winner certificates must match finalized positions. Participation certificates require eligible registration and finalized events. Duplicate certificates are blocked; special certificates require a superadmin.
+- `HOST` defaults to `127.0.0.1`; set `HOST=0.0.0.0` explicitly for LAN access. `PORT` defaults to 3001. `APP_ORIGINS` is a comma-separated browser-origin allowlist.
+- Tests use an isolated in-memory database and never modify the college database.
+
+This patch is not a certification that all possible bugs are eliminated. Browser interaction, team-scoring policy, real-data migration, load testing and production deployment need separate acceptance testing. Demo administrator credentials must be changed before deployment.

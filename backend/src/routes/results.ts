@@ -3,6 +3,7 @@ import { db } from '../db/database';
 import { authenticateToken, requireAdmin, requireStudent } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
 
+import { participants, assignedJudge, completeScores, rankScores } from '../lib/competition';
 const router = express.Router();
 
 router.get('/', authenticateToken, requireAdmin, (req, res) => {
@@ -47,7 +48,7 @@ router.get('/', authenticateToken, requireAdmin, (req, res) => {
 
     res.json({ data: results, total, page, limit });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -70,6 +71,7 @@ router.get('/event/:eventId', authenticateToken, (req: any, res) => {
         return res.status(403).json({ error: 'Results not finalized yet' });
       }
       
+      if (req.user.role === 'judge' && !assignedJudge(req.user.id, req.params.eventId)) return res.status(403).json({ error: 'Not assigned to this event' });
       const raw = db.prepare(`
         SELECT s.student_id, st.name as student_name, st.chest_number, AVG(s.score) as avg_score
         FROM scores s
@@ -81,7 +83,7 @@ router.get('/event/:eventId', authenticateToken, (req: any, res) => {
       res.json(raw);
     }
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -90,10 +92,13 @@ router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, (req: a
     const event = db.prepare('SELECT * FROM events WHERE id = ?').get(req.params.eventId) as any;
     if (!event) return res.status(404).json({ error: 'Event not found' });
 
+    if (event.results_finalized) return res.status(409).json({ error: 'Results already finalized' });
+    if (event.status === 'cancelled') return res.status(409).json({ error: 'Event cancelled' });
+    if (!completeScores(event.id)) return res.status(400).json({ error: 'Every assigned judge must submit valid scores for every eligible participant' });
     const avgScores = db.prepare(`
       SELECT student_id, AVG(score) as avg_score
       FROM scores
-      WHERE event_id = ? AND submitted = 1
+      WHERE event_id = ? AND submitted = 1 AND judge_id IN (SELECT judge_id FROM judge_assignments WHERE event_id = scores.event_id)
       GROUP BY student_id
       ORDER BY avg_score DESC
     `).all(req.params.eventId) as any[];
@@ -101,8 +106,10 @@ router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, (req: a
     if (avgScores.length === 0) return res.status(400).json({ error: 'No scores submitted' });
 
     db.transaction(() => {
-      let position = 1;
-      for (const s of avgScores) {
+      const eligible = new Set(participants(event.id).map(p => p.student_id));
+      db.prepare('DELETE FROM results WHERE event_id = ?').run(event.id);
+      for (const s of rankScores(avgScores.filter(s => eligible.has(s.student_id)))) {
+        const position = s.position;
         let points = 0;
         if (position === 1) points = event.first_place_points;
         else if (position === 2) points = event.second_place_points;
@@ -116,17 +123,17 @@ router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, (req: a
             final_score = excluded.final_score, position = excluded.position, points_awarded = excluded.points_awarded,
             finalized = 1, finalized_at = CURRENT_TIMESTAMP
         `).run(event.id, s.student_id, s.avg_score, position, points);
-        position++;
+
       }
 
-      db.prepare('UPDATE events SET results_finalized = 1, status = "completed" WHERE id = ?').run(event.id);
+      db.prepare("UPDATE events SET results_finalized = 1, status = 'completed' WHERE id = ?").run(event.id);
       logAction(req.user.id, 'UPDATE', 'events', event.id.toString(), `Finalized results for event ${event.id}`);
     })();
 
     const results = db.prepare('SELECT * FROM results WHERE event_id = ? ORDER BY position ASC').all(event.id);
     res.json(results);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -144,7 +151,7 @@ router.get('/me', authenticateToken, requireStudent, (req: any, res) => {
     `).all(student.id);
     res.json(results);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -164,8 +171,9 @@ router.get('/student/:studentId', authenticateToken, (req: any, res) => {
     `).all(req.params.studentId);
     res.json(results);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
 export default router;
+

@@ -1,20 +1,15 @@
-import * as xlsx from 'xlsx';
+import ExcelJS from 'exceljs';
+import { saveAs } from 'file-saver';
 import { jsPDF } from 'jspdf';
 import { formatDateTime } from './utils';
 
-export const exportToExcel = (data: any[], columns: { header: string; key: string }[], filename: string) => {
-  const exportData = data.map(item => {
-    const row: any = {};
-    columns.forEach(col => {
-      row[col.header] = item[col.key];
-    });
-    return row;
-  });
-
-  const ws = xlsx.utils.json_to_sheet(exportData);
-  const wb = xlsx.utils.book_new();
-  xlsx.utils.book_append_sheet(wb, ws, "Data");
-  xlsx.writeFile(wb, `${filename}.xlsx`);
+export const exportToExcel = async (data: any[], columns: { header: string; key: string }[], filename: string) => {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Data');
+  sheet.columns = columns.map(c => ({ header: c.header, key: c.key, width: 24 }));
+  data.forEach(item => sheet.addRow(Object.fromEntries(columns.map(c => [c.key, item[c.key] ?? '']))));
+  const buffer = await workbook.xlsx.writeBuffer();
+  saveAs(new Blob([buffer as BlobPart], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}), `${filename}.xlsx`);
 };
 
 export const exportToPDF = (data: any[], columns: { header: string; key: string }[], filename: string, title: string, filters: string = '') => {
@@ -23,7 +18,7 @@ export const exportToPDF = (data: any[], columns: { header: string; key: string 
   const colWidths = columns.map(col => {
     let maxLen = col.header.length;
     data.forEach(item => {
-      const val = item[col.key] ? String(item[col.key]) : '';
+      const val = item[col.key] != null ? String(item[col.key]) : '';
       if (val.length > maxLen) maxLen = val.length;
     });
     // estimate 2.2 mm per character + padding
@@ -41,7 +36,7 @@ export const exportToPDF = (data: any[], columns: { header: string; key: string 
   const margin = 14;
   
   // Distribute any remaining space proportionally to avoid columns falling short of page width
-  if (totalEstimatedWidth < pageWidth - 2 * margin) {
+  if (totalEstimatedWidth > 0) {
     const extraSpace = (pageWidth - 2 * margin) - totalEstimatedWidth;
     colWidths.forEach(col => {
       col.width += extraSpace * (col.width / totalEstimatedWidth);
@@ -93,7 +88,7 @@ export const exportToPDF = (data: any[], columns: { header: string; key: string 
     // Estimate row height based on text wrapping
     let maxLines = 1;
     const rowValues = colWidths.map(col => {
-      const val = item[col.key] ? String(item[col.key]) : '';
+      const val = item[col.key] != null ? String(item[col.key]) : '';
       const lines = doc.splitTextToSize(val, col.width - 2);
       if (lines.length > maxLines) maxLines = lines.length;
       return lines;
@@ -134,3 +129,4 @@ export const exportToPDF = (data: any[], columns: { header: string; key: string 
 
   doc.save(`${filename}.pdf`);
 };
+

@@ -152,8 +152,9 @@ router.get('/', authenticateToken, (req: any, res) => {
 
     res.status(400).json({ error: 'Invalid role' });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
 export default router;
+

@@ -47,7 +47,7 @@ router.get('/', authenticateToken, requireAdmin, (req, res) => {
 
     res.json({ data: regs, total, page, limit });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -71,7 +71,7 @@ router.get('/event/:eventId', authenticateToken, (req: any, res) => {
     `).all(req.params.eventId);
     res.json(regs);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -121,7 +121,7 @@ router.post('/event/:eventId', authenticateToken, requireStudent, (req: any, res
     res.status(201).json({ success: true });
   } catch (e: any) {
     if (e.code === 'SQLITE_CONSTRAINT_UNIQUE') return res.status(400).json({ error: 'Already registered' });
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -137,7 +137,7 @@ router.delete('/event/:eventId', authenticateToken, requireStudent, (req: any, r
     logAction(req.user.id, 'UPDATE', 'event_registrations', `${student.id}-${req.params.eventId}`, 'Requested withdrawal from event');
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -157,7 +157,7 @@ router.get('/me', authenticateToken, requireStudent, (req: any, res) => {
     `).all(student.id);
     res.json(regs);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -179,7 +179,7 @@ router.get('/student/:studentId', authenticateToken, (req: any, res) => {
     `).all(req.params.studentId);
     res.json(regs);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -191,8 +191,9 @@ router.put('/event/:eventId/student/:studentId', authenticateToken, requireAdmin
       .run(status, req.params.eventId, req.params.studentId);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
 export default router;
+

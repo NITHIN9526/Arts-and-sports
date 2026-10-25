@@ -90,7 +90,7 @@ router.get('/', authenticateToken, (req: any, res) => {
 
     res.json(finalEvents);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -133,7 +133,7 @@ router.get('/:id', authenticateToken, (req, res) => {
 
     res.json(event);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -150,11 +150,12 @@ router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
     logAction(req.user.id, 'CREATE', 'events', info.lastInsertRowid.toString(), `Created event ${name}`);
     res.status(201).json({ id: info.lastInsertRowid });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
 router.put('/:id', authenticateToken, requireAdmin, (req: any, res) => {
+  if (db.prepare('SELECT 1 FROM scores WHERE event_id=?').get(req.params.id)) return res.status(409).json({ error: 'Event rules are locked after scoring begins' });
   const { name, category_id, date, time, venue, max_participants, group_size, allowed_semesters, allowed_departments, status, first_place_points, second_place_points, third_place_points, participation_points } = req.body;
   try {
     const info = db.prepare(`
@@ -167,7 +168,7 @@ router.put('/:id', authenticateToken, requireAdmin, (req: any, res) => {
     logAction(req.user.id, 'UPDATE', 'events', req.params.id, `Updated event ${req.params.id}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -177,7 +178,7 @@ router.delete('/:id', authenticateToken, requireAdmin, (req: any, res) => {
     logAction(req.user.id, 'DELETE', 'events', req.params.id, `Deactivated event ${req.params.id}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -196,7 +197,7 @@ router.post('/bulk-delete', authenticateToken, requireAdmin, (req: any, res) => 
     logAction(req.user.id, 'DELETE', 'events', 'multiple', `Bulk deactivated ${eventIds.length} events`);
     res.json({ success: true, count: eventIds.length });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -212,7 +213,7 @@ router.post('/:id/judges', authenticateToken, requireAdmin, (req: any, res) => {
     res.status(201).json({ success: true });
   } catch (e: any) {
     if (e.code === 'SQLITE_CONSTRAINT_UNIQUE') return res.status(400).json({ error: 'Already assigned' });
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -222,8 +223,9 @@ router.delete('/:id/judges/:judgeId', authenticateToken, requireAdmin, (req: any
     logAction(req.user.id, 'DELETE', 'judge_assignments', `${req.params.judgeId}-${req.params.id}`, `Removed judge ${req.params.judgeId} from event ${req.params.id}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
 export default router;
+
