@@ -14,7 +14,7 @@ router.get('/', authenticateToken, requireAdmin, (req, res) => {
     }, {} as any);
     res.json(result);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -30,8 +30,9 @@ router.put('/', authenticateToken, requireSuperAdmin, (req: any, res) => {
     logAction(req.user.id, 'UPDATE', 'system_settings', 'ALL', 'Updated settings');
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
 export default router;
+

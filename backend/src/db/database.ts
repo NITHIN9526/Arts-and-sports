@@ -8,10 +8,11 @@ if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
 
-export const db = new Database(path.join(dataDir, 'sports_arts.db'));
+export const db = new Database(process.env.DATABASE_PATH || path.join(dataDir, 'sports_arts.db'));
 
 export function initDB() {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS categories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT UNIQUE NOT NULL,
@@ -207,6 +208,7 @@ export function initDB() {
 
   // Create group tables if not present (safe, uses IF NOT EXISTS)
   db.exec(`
+    CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS group_registrations (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       event_id INTEGER NOT NULL REFERENCES events(id),
@@ -245,6 +247,7 @@ export function initDB() {
     const needMigration = db.prepare('SELECT COUNT(*) as c FROM students WHERE department_code IS NULL AND class_course IS NOT NULL').get() as { c: number };
     if (needMigration.c > 0) {
       db.exec(`
+    CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires_at INTEGER NOT NULL);
         UPDATE students SET 
           department_code = class_course,
           department_name = class_course
@@ -254,4 +257,17 @@ export function initDB() {
   } catch (e) {
     console.error("Migration error: ", e);
   }
+  // Freeze the competition roster once judging starts; avoid changing the basis of results.
+  for (const table of ['event_registrations', 'judge_assignments']) {
+    for (const action of ['INSERT', 'UPDATE', 'DELETE']) {
+      const ref = action === 'INSERT' ? 'NEW' : 'OLD';
+      db.exec(`CREATE TRIGGER IF NOT EXISTS lock_${table}_${action}
+        BEFORE ${action} ON ${table}
+        WHEN EXISTS (SELECT 1 FROM scores WHERE event_id = ${ref}.event_id)
+          OR EXISTS (SELECT 1 FROM events WHERE id = ${ref}.event_id AND results_finalized = 1)
+        BEGIN SELECT RAISE(ABORT, 'Competition roster is locked after scoring begins'); END;`);
+    }
+  }
+
 }
+

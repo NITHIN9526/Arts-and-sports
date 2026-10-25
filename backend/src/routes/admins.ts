@@ -16,7 +16,7 @@ router.get('/', authenticateToken, requireSuperAdmin, (req, res) => {
     `).all();
     res.json(admins);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -39,7 +39,7 @@ router.post('/', authenticateToken, requireSuperAdmin, async (req: any, res: any
     })();
     res.status(201).json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -54,7 +54,7 @@ router.get('/:id', authenticateToken, requireSuperAdmin, (req, res) => {
     if (!admin) return res.status(404).json({ error: 'Not found' });
     res.json(admin);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -73,7 +73,7 @@ router.put('/:id', authenticateToken, requireSuperAdmin, (req: any, res) => {
     })();
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -86,8 +86,9 @@ router.delete('/:id', authenticateToken, requireSuperAdmin, (req: any, res) => {
     logAction(req.user.id, 'DELETE', 'admins', req.params.id, `Deactivated admin ${req.params.id}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
 export default router;
+

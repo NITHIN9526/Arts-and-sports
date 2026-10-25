@@ -131,7 +131,7 @@ router.post('/event/:eventId', authenticateToken, requireStudent, (req: any, res
     res.status(201).json({ success: true });
   } catch (e: any) {
     if (e.code === 'SQLITE_CONSTRAINT_UNIQUE') return res.status(400).json({ error: 'You already have a group registration for this event' });
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -177,7 +177,7 @@ router.get('/my-invitations', authenticateToken, requireStudent, (req: any, res)
 
     res.json(result);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -238,7 +238,7 @@ router.post('/:groupId/respond', authenticateToken, requireStudent, (req: any, r
     logAction(req.user.id, 'UPDATE', 'group_members', req.params.groupId, `${action}d group invitation for event ${group.event_id}`);
     res.json({ success: true, action });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -265,7 +265,7 @@ router.delete('/:groupId', authenticateToken, requireStudent, (req: any, res) =>
     logAction(req.user.id, 'DELETE', 'group_registrations', req.params.groupId, `Leader cancelled group for event ${group.event_id}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -292,7 +292,7 @@ router.get('/event/:eventId', authenticateToken, requireAdmin, (req: any, res) =
 
     res.json(result);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -323,7 +323,7 @@ router.get('/my-groups', authenticateToken, requireStudent, (req: any, res) => {
 
     res.json(result);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -335,8 +335,9 @@ router.get('/lookup-prn/:prn', authenticateToken, requireStudent, (req: any, res
     if (!student) return res.status(404).json({ error: 'No student found with this PRN' });
     res.json(student);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
 export default router;
+

@@ -10,7 +10,7 @@ router.get('/', authenticateToken, (req, res) => {
     const categories = db.prepare('SELECT * FROM categories WHERE is_active = 1').all();
     res.json(categories);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -22,7 +22,7 @@ router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
     logAction(req.user.id, 'CREATE', 'categories', result.lastInsertRowid.toString(), `Created category ${name}`);
     res.status(201).json({ id: result.lastInsertRowid });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -34,7 +34,7 @@ router.put('/:id', authenticateToken, requireAdmin, (req: any, res) => {
     logAction(req.user.id, 'UPDATE', 'categories', req.params.id, `Updated category ${req.params.id}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -45,8 +45,9 @@ router.delete('/:id', authenticateToken, requireAdmin, (req: any, res) => {
     logAction(req.user.id, 'DELETE', 'categories', req.params.id, `Deactivated category ${req.params.id}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
 export default router;
+

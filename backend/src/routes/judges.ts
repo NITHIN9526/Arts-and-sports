@@ -41,7 +41,7 @@ router.get('/', authenticateToken, requireAdmin, (req, res) => {
     }
     res.json(judges);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -61,7 +61,22 @@ router.get('/my/events', authenticateToken, requireJudge, (req: any, res) => {
 
     res.json(events);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+  }
+});
+
+router.get('/available-users', authenticateToken, requireAdmin, (req, res) => {
+  try {
+    const users = db.prepare(`
+      SELECT id, username, email, username as name, role
+      FROM users
+      WHERE role NOT IN ('admin', 'superadmin', 'student')
+        AND is_active = 1
+        AND id NOT IN (SELECT user_id FROM judges)
+    `).all();
+    res.json(users);
+  } catch (e: any) {
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -85,22 +100,7 @@ router.get('/:id', authenticateToken, requireAdmin, (req, res) => {
 
     res.json(judge);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
-  }
-});
-
-router.get('/available-users', authenticateToken, requireAdmin, (req, res) => {
-  try {
-    const users = db.prepare(`
-      SELECT id, username, email, name, role
-      FROM users
-      WHERE role NOT IN ('admin', 'superadmin', 'student')
-        AND is_active = 1
-        AND id NOT IN (SELECT user_id FROM judges)
-    `).all();
-    res.json(users);
-  } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -116,7 +116,7 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
         // Check if user exists, is not student, and not already a judge
         const user = db.prepare('SELECT id, role FROM users WHERE id = ?').get(user_id) as any;
         if (!user) throw new Error('User not found');
-        if (user.role === 'student') throw new Error('Students cannot be made judges');
+        if (user.role !== 'judge') throw new Error('Only existing judge accounts can be linked');
         
         const existingJudge = db.prepare('SELECT id FROM judges WHERE user_id = ?').get(user_id);
         if (existingJudge) throw new Error('User is already a judge');
@@ -142,7 +142,7 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
     })();
     res.status(201).json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -161,7 +161,7 @@ router.put('/:id', authenticateToken, requireAdmin, (req: any, res) => {
     })();
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -177,7 +177,7 @@ router.delete('/:id', authenticateToken, requireAdmin, (req: any, res) => {
     })();
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -201,8 +201,9 @@ router.post('/:id/assignments', authenticateToken, requireAdmin, (req: any, res)
     })();
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
 export default router;
+

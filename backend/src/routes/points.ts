@@ -42,7 +42,7 @@ router.get('/', authenticateToken, (req: any, res) => {
 
     res.json(results);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -70,7 +70,7 @@ router.get('/leaderboard', authenticateToken, (req, res) => {
     });
     res.json(results);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -102,8 +102,9 @@ router.get('/student/:studentId', authenticateToken, (req: any, res) => {
 
     res.json({ breakdown, events });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
 export default router;
+

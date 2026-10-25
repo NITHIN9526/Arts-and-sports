@@ -11,7 +11,7 @@ export default function ForcePasswordChange() {
   const [confirm, setConfirm] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const { updateUser } = useAuthStore();
+  const { updateUser, user } = useAuthStore();
   const navigate = useNavigate();
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -24,7 +24,7 @@ export default function ForcePasswordChange() {
       await api.post('/auth/change-password', { currentPassword: current, newPassword: newPw });
       updateUser({ mustChangePassword: false });
       toast.success('Password changed successfully!');
-      navigate('/student');
+      navigate(`/${user?.role || 'student'}`);
     } catch (err: any) {
       setError(err.response?.data?.error || 'Failed to change password');
     } finally {
@@ -64,3 +64,4 @@ export default function ForcePasswordChange() {
     </div>
   );
 }
+

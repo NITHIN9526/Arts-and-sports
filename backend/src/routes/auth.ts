@@ -7,11 +7,12 @@ import { logAction } from '../middleware/audit';
 import { DEPARTMENTS, getBranchClassification, generateChestNumber } from '../lib/studentLogic';
 
 const router = Router();
-const JWT_SECRET = 'sports_arts_jwt_secret_2024';
+import { JWT_SECRET } from '../config';
+import { randomUUID } from 'crypto';
 
 router.post('/login', (req: any, res: Response) => {
   const { username, password } = req.body;
-  if (!username || !password) return res.status(400).json({ error: 'Missing username or password' });
+  if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) return res.status(400).json({ error: 'Missing username or password' });
 
   let user = db.prepare('SELECT * FROM users WHERE username = ? AND is_active = 1').get(username) as any;
   
@@ -47,7 +48,10 @@ router.post('/login', (req: any, res: Response) => {
     mustChangePassword: user.must_change_password
   };
 
-  const token = jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
+  const sessionId = randomUUID();
+  const token = jwt.sign(payload, JWT_SECRET, { expiresIn: '7d', jwtid: sessionId });
+  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
+  db.prepare('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)').run(sessionId, user.id, Date.now() + 7 * 86400000);
 
   logAction(user.id, 'login', 'user', user.id.toString(), 'User logged in');
 
@@ -58,6 +62,9 @@ router.post('/register', (req: any, res: Response) => {
   let { name, prn, admission_number, class_course, division, semester, gender, date_of_birth, phone, email } = req.body;
   
   if (!name || !prn) return res.status(400).json({ error: 'Name and PRN are required' });
+  if (typeof name !== 'string' || typeof prn !== 'string') return res.status(400).json({ error: 'Name and PRN must be text' });
+  const setting = db.prepare("SELECT value FROM system_settings WHERE key = 'allow_student_self_register'").get() as any;
+  if (setting?.value === 'false') return res.status(403).json({ error: 'Self registration is disabled' });
   name = name.toUpperCase();
   
   const semInt = parseInt(semester, 10);
@@ -98,11 +105,12 @@ router.post('/register', (req: any, res: Response) => {
     res.json({ success: true, message: 'Registration successful', username });
   } catch (e: any) {
     db.exec('ROLLBACK');
-    res.status(500).json({ error: e.message });
+    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
 });
 
 router.post('/logout', authenticateToken, (req: any, res: Response) => {
+  db.prepare('DELETE FROM sessions WHERE id = ?').run(req.user.jti);
   logAction(req.user.id, 'logout', 'user', req.user.id.toString(), 'User logged out');
   res.json({ success: true, message: 'Logged out successfully' });
 });
@@ -119,19 +127,27 @@ router.post('/change-password', authenticateToken, (req: any, res: Response) => 
   const hash = bcrypt.hashSync(newPassword, 10);
   db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(hash, req.user.id);
 
+  db.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(req.user.id, req.user.jti);
   logAction(req.user.id, 'change_password', 'user', req.user.id.toString(), 'User changed password');
   res.json({ success: true, message: 'Password updated' });
 });
 
 router.post('/admin-reset-password/:userId', authenticateToken, requireAdmin, (req: any, res: Response) => {
   const userId = req.params.userId;
-  const hash = bcrypt.hashSync('123', 10);
+  const target = db.prepare('SELECT role FROM users WHERE id = ?').get(userId) as any;
+  if (!target) return res.status(404).json({ error: 'User not found' });
+  if (target.role === 'superadmin' || (target.role === 'admin' && req.user.role !== 'superadmin')) return res.status(403).json({ error: 'Cannot reset this privileged account' });
+  const resetPassword = target.role === 'student' ? '123' : req.body.newPassword;
+  if (target.role !== 'student' && (typeof resetPassword !== 'string' || resetPassword.length < 12)) return res.status(400).json({ error: 'Supply a temporary password of at least 12 characters' });
+  const hash = bcrypt.hashSync(resetPassword, 10);
   
   const result = db.prepare('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(hash, userId);
   if (result.changes === 0) return res.status(404).json({ error: 'User not found' });
 
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
   logAction(req.user.id, 'admin_reset_password', 'user', userId, 'Admin reset user password');
-  res.json({ success: true, message: 'Password reset to default' });
+  res.json({ success: true, message: target.role === 'student' ? 'Password reset to default' : 'Temporary password set' });
 });
 
 export default router;
+
