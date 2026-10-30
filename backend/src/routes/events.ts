@@ -77,13 +77,14 @@ router.get('/', authenticateToken, (req: any, res) => {
         });
 
         const regs = db.prepare(
-          `SELECT event_id, status FROM event_registrations
+          `SELECT event_id, status, approval_status FROM event_registrations
            WHERE student_id = ? AND status NOT IN ('withdrawn')`
         ).all(student.id) as any[];
-        const regMap = new Map(regs.map(r => [r.event_id, r.status]));
+        const regMap = new Map(regs.map(r => [r.event_id, { status: r.status, approval_status: r.approval_status }]));
         finalEvents.forEach(e => {
           e.is_registered = regMap.has(e.id);
-          e.registration_status = regMap.get(e.id) || null;
+          e.registration_status = regMap.get(e.id)?.status || null;
+          e.approval_status = regMap.get(e.id)?.approval_status || null;
         });
       }
     }
