@@ -52,6 +52,15 @@ export function RegistrationsPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['registrations-global'] }),
   });
 
+  const approveRegistrationMut = useMutation({
+    mutationFn: (r: Registration) => api.put(`/registrations/event/${r.event_id}/student/${r.student_id}`, { approval_status: 'approved' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['registrations-global'] }),
+  });
+  const rejectRegistrationMut = useMutation({
+    mutationFn: (r: Registration) => api.put(`/registrations/event/${r.event_id}/student/${r.student_id}`, { approval_status: 'rejected' }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['registrations-global'] }),
+  });
+
   const fetchAllFiltered = async () => {
     const res = await api.get('/registrations', { params: { ...queryParams, limit: 10000, page: 1 } });
     return res.data.data;
@@ -127,9 +136,15 @@ export function RegistrationsPage() {
                         <div className="font-medium">{r.event_name}</div>
                         <div className="text-xs text-gray-500">{r.category_name}</div>
                       </td>
-                      <td><StatusBadge status={r.status} /></td>
+                      <td><StatusBadge status={r.status} /><div className="text-xs mt-1">Approval: <span className={r.approval_status === 'approved' ? 'text-emerald-700' : r.approval_status === 'rejected' ? 'text-red-700' : 'text-amber-700'}>{r.approval_status || 'approved'}</span></div></td>
                       <td>{new Date(r.registered_at).toLocaleDateString()}</td>
                       <td>
+                        {r.approval_status === 'pending' && r.status === 'registered' && (
+                          <div className="flex gap-2 mb-2">
+                            <button onClick={() => approveRegistrationMut.mutate(r)} className="btn-sm btn-primary flex items-center gap-1"><CheckCircle size={14}/> Approve</button>
+                            <button onClick={() => rejectRegistrationMut.mutate(r)} className="btn-sm btn-secondary flex items-center gap-1"><XCircle size={14}/> Reject</button>
+                          </div>
+                        )}
                         {r.status === 'withdrawal_pending' && (
                           <div className="flex gap-2">
                             <button onClick={() => approveWithdrawMut.mutate(r)} className="btn-sm btn-primary flex items-center gap-1"><CheckCircle size={14}/> Approve</button>
