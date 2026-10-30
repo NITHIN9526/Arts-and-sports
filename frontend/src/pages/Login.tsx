@@ -26,7 +26,8 @@ function LoginForm({
   const [showPw, setShowPw] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [submittedUsername, setSubmittedUsername] = useState('');
+  const { login } = useAuthStore();
+  const navigate = useNavigate();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,7 +96,7 @@ function LoginForm({
 }
 
 /* ─── Registration form ───────────────────────────────────────── */
-function RegisterForm({ onSuccess }: { onSuccess: (user: any, navigate: any) => void }) {
+function RegisterForm({ onBackToLogin }: { onBackToLogin: () => void }) {
   const [formData, setFormData] = useState({
     name: '',
     prn: '',
@@ -108,8 +109,7 @@ function RegisterForm({ onSuccess }: { onSuccess: (user: any, navigate: any) => 
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const { login } = useAuthStore();
-  const navigate = useNavigate();
+  const [submittedUsername, setSubmittedUsername] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -135,7 +135,7 @@ function RegisterForm({ onSuccess }: { onSuccess: (user: any, navigate: any) => 
       <h3 className="text-xl font-bold text-white">Request submitted</h3>
       <p className="text-sm text-emerald-100">Your student account is waiting for admin approval. You cannot log in until it is approved.</p>
       <p className="text-white font-semibold">Your username: {submittedUsername}</p>
-      <button type="button" onClick={() => { setSubmittedUsername(''); setActiveTab('login'); }} className="w-full py-2.5 rounded-lg bg-emerald-600 text-white font-semibold">Back to Login</button>
+      <button type="button" onClick={() => { setSubmittedUsername(''); onBackToLogin(); }} className="w-full py-2.5 rounded-lg bg-emerald-600 text-white font-semibold">Back to Login</button>
     </div>
   );
 
@@ -359,7 +359,7 @@ export default function Login() {
                     <h2 className="text-xl font-bold text-gray-900">Student Registration</h2>
                     <p className="text-sm text-gray-500 mt-1">Create an account to participate in events</p>
                   </div>
-                  <RegisterForm onSuccess={routeAfterLogin} />
+                  <RegisterForm onBackToLogin={() => setActiveTab('login')} />
                 </>
               )}
             </div>
