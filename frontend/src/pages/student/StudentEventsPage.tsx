@@ -21,7 +21,7 @@ export function StudentEventsPage() {
 
   const registerMut = useMutation({
     mutationFn: (id: number) => api.post(`/registrations/event/${id}`),
-    onSuccess: () => { toast.success('Registered successfully!'); queryClient.invalidateQueries({ queryKey: ['student-events'] }); queryClient.invalidateQueries({ queryKey: ['my-registrations'] }); },
+    onSuccess: () => { toast.success('Registration submitted. Wait for admin approval.'); queryClient.invalidateQueries({ queryKey: ['student-events'] }); queryClient.invalidateQueries({ queryKey: ['my-registrations'] }); },
     onError: (err: any) => toast.error(err.response?.data?.error || 'Registration failed')
   });
 
@@ -64,6 +64,8 @@ export function StudentEventsPage() {
           const isPendingGroup = e.registration_status === 'pending_group';
           const isWithdrawalPending = e.registration_status === 'withdrawal_pending';
           const isRegistered = e.is_registered && !['withdrawn'].includes(e.registration_status || '');
+          const isApprovalPending = isRegistered && e.registration_status !== 'pending_group' && e.approval_status === 'pending';
+          const isRejected = isRegistered && e.approval_status === 'rejected';
 
           return (
             <div key={e.id} className="card flex flex-col border-l-4" style={{ borderLeftColor: e.category_color || '#10B981' }}>
@@ -93,7 +95,11 @@ export function StudentEventsPage() {
               </div>
 
               {/* Action button logic */}
-              {isWithdrawalPending ? (
+              {isApprovalPending ? (
+                <button disabled className="btn-secondary w-full opacity-75 cursor-not-allowed text-amber-700 bg-amber-50 border-amber-200">⏳ Waiting for Admin Approval</button>
+              ) : isRejected ? (
+                <button disabled className="btn-secondary w-full opacity-75 cursor-not-allowed text-red-700 bg-red-50 border-red-200">Registration Rejected</button>
+              ) : isWithdrawalPending ? (
                 <button disabled className="btn-secondary w-full opacity-75 cursor-not-allowed text-amber-700 bg-amber-50 border-amber-200">
                   ⏳ Withdrawal Requested
                 </button>

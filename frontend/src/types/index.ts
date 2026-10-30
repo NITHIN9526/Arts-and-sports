@@ -51,12 +51,12 @@ export interface Event {
   first_place_points: number; second_place_points: number;
   third_place_points: number; participation_points: number;
   judge_count?: number; participant_count?: number;
-  is_registered?: boolean; registration_status?: string; is_active: number;
+  is_registered?: boolean; registration_status?: string; approval_status?: 'pending' | 'approved' | 'rejected' | null; is_active: number;
   group_size?: number;
 }
 
 export interface Registration {
-  id: number; student_id: number; event_id: number;
+  id: number; student_id: number; event_id: number; approval_status?: 'pending' | 'approved' | 'rejected';
   student_name?: string; chest_number?: string;
   event_name?: string; category_name?: string;
   date?: string; status: string; registered_at: string;

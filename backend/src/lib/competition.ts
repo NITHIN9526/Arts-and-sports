@@ -3,7 +3,7 @@ export function participants(eventId: any): any[] {
   return db.prepare(`SELECT st.id as student_id, st.name as student_name, st.chest_number
     FROM event_registrations er JOIN students st ON st.id = er.student_id
     JOIN users u ON u.id = st.user_id
-    WHERE er.event_id = ? AND er.status IN ('registered','confirmed') AND u.is_active = 1
+    WHERE er.event_id = ? AND er.status IN ('registered','confirmed') AND er.approval_status = 'approved' AND u.is_active = 1
     AND (er.group_reg_id IS NULL OR EXISTS (SELECT 1 FROM group_registrations g WHERE g.id = er.group_reg_id AND g.status = 'complete'))`).all(eventId);
 }
 export function assignedJudge(userId: number, eventId: any): any {
