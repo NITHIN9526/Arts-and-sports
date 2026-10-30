@@ -8,6 +8,7 @@ import { initDB } from './db/database';
 import authRoutes from './routes/auth';
 import studentRoutes from './routes/students';
 import adminRoutes from './routes/admins';
+import tutorRoutes from './routes/tutors';
 import judgeRoutes from './routes/judges';
 import categoryRoutes from './routes/categories';
 import eventRoutes from './routes/events';
@@ -39,6 +40,7 @@ app.use('/api/auth/register', rateLimit({ windowMs: 60 * 60 * 1000, limit: 30, m
 app.use('/api/auth', authRoutes);
 app.use('/api/students', studentRoutes);
 app.use('/api/admins', adminRoutes);
+app.use('/api/tutors', tutorRoutes);
 app.use('/api/judges', judgeRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/events', eventRoutes);

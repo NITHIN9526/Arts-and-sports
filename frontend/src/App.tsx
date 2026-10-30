@@ -5,6 +5,7 @@ import ForcePasswordChange from './pages/ForcePasswordChange';
 import AdminLayout from './layouts/AdminLayout';
 import JudgeLayout from './layouts/JudgeLayout';
 import StudentLayout from './layouts/StudentLayout';
+import TutorLayout from './layouts/TutorLayout';
 import { useAuthStore } from './store/authStore';
 
 function PrivateRoute({ children, allowedRoles }: { children: React.ReactNode, allowedRoles: string[] }) {
@@ -42,6 +43,12 @@ export default function App() {
       <Route path="/judge/*" element={
         <PrivateRoute allowedRoles={['judge']}>
           <JudgeLayout />
+        </PrivateRoute>
+      } />
+      
+      <Route path="/tutor/*" element={
+        <PrivateRoute allowedRoles={['tutor']}>
+          <TutorLayout />
         </PrivateRoute>
       } />
       

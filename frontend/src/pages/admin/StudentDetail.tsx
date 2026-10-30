@@ -9,12 +9,14 @@ import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { getMedalEmoji } from '../../lib/utils';
 import toast from 'react-hot-toast';
+import { useAuthStore } from '../../store/authStore';
 
 const ACTIVE_STATUSES = ['registered', 'confirmed', 'pending_group', 'withdrawal_pending'];
 const CANCELLED_STATUSES = ['withdrawn', 'cancelled'];
 
 function EditStudentModal({ student, onClose }: { student: Student; onClose: () => void }) {
   const queryClient = useQueryClient();
+  const { user } = useAuthStore();
   const [form, setForm] = useState({
     name: student.name || '', prn: student.prn || '', admission_number: student.admission_number || '',
     class_course: student.department_code || '', division: student.division || '', gender: student.gender || '', semester: student.semester || 1,
@@ -42,7 +44,7 @@ function EditStudentModal({ student, onClose }: { student: Student; onClose: () 
           <div><label className="form-label">Admission Number</label><input className="form-input" {...f('admission_number')} /></div>
           <div>
             <label className="form-label">Department</label>
-            <select className="form-input bg-white" {...f('class_course')}>
+            <select disabled={user?.role === 'tutor'} className="form-input bg-white" {...f('class_course')}>
               <option value="" disabled>-- Select Department --</option>
               {DEPARTMENTS.map(d => (
                 <option key={d.code} value={d.code}>{d.name} ({d.code})</option>

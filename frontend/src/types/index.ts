@@ -1,7 +1,9 @@
 export interface User {
   id: number;
   username: string;
-  role: 'superadmin' | 'admin' | 'judge' | 'student';
+  role: 'superadmin' | 'admin' | 'judge' | 'student' | 'tutor';
+  departmentCode?: string;
+  departmentName?: string;
   name: string;
   mustChangePassword: boolean;
 }

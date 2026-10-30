@@ -44,6 +44,17 @@ export function initDB() {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS tutors (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER UNIQUE NOT NULL REFERENCES users(id),
+      name TEXT NOT NULL,
+      email TEXT,
+      phone TEXT,
+      department_code TEXT NOT NULL,
+      department_name TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS students (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER UNIQUE NOT NULL REFERENCES users(id),
@@ -186,6 +197,21 @@ export function initDB() {
       updated_by INTEGER REFERENCES users(id),
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+  `);
+
+  // Tutor accounts use a dedicated profile table; their API role is resolved at login.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS tutors (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER UNIQUE NOT NULL REFERENCES users(id),
+      name TEXT NOT NULL,
+      email TEXT,
+      phone TEXT,
+      department_code TEXT NOT NULL,
+      department_name TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS idx_tutors_department ON tutors(department_code);
   `);
 
   const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get() as { count: number };

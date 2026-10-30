@@ -28,14 +28,16 @@ router.post('/login', (req: any, res: Response) => {
   const valid = bcrypt.compareSync(password, user.password_hash);
   if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
 
-  let name = user.username;
-  if (user.role === 'superadmin' || user.role === 'admin') {
+  const tutorProfile = db.prepare('SELECT name, department_code, department_name FROM tutors WHERE user_id = ?').get(user.id) as any;
+  const effectiveRole = tutorProfile ? 'tutor' : user.role;
+  let name = tutorProfile?.name || user.username;
+  if (effectiveRole === 'superadmin' || effectiveRole === 'admin') {
     const p = db.prepare('SELECT name FROM admins WHERE user_id = ?').get(user.id) as any;
     if (p) name = p.name;
-  } else if (user.role === 'judge') {
+  } else if (effectiveRole === 'judge') {
     const p = db.prepare('SELECT name FROM judges WHERE user_id = ?').get(user.id) as any;
     if (p) name = p.name;
-  } else if (user.role === 'student') {
+  } else if (effectiveRole === 'student') {
     const p = db.prepare('SELECT name FROM students WHERE user_id = ?').get(user.id) as any;
     if (p) name = p.name;
   }
@@ -43,9 +45,10 @@ router.post('/login', (req: any, res: Response) => {
   const payload = {
     id: user.id,
     username: user.username,
-    role: user.role,
+    role: effectiveRole,
     name,
-    mustChangePassword: user.must_change_password
+    mustChangePassword: user.must_change_password,
+    ...(tutorProfile ? { departmentCode: tutorProfile.department_code, departmentName: tutorProfile.department_name } : {})
   };
 
   const sessionId = randomUUID();

@@ -11,10 +11,11 @@ import { X, Download, UserPlus, RotateCcw, Trash2, FileText as PdfIcon, FileSpre
 import { DEPARTMENTS, SEMESTERS } from '../../lib/constants';
 import { exportToExcel, exportToPDF } from '../../lib/exportUtils';
 import { FilterPanel, FilterConfig } from '../../components/ui/FilterPanel';
+import { useAuthStore } from '../../store/authStore';
 
-function AddStudentModal({ onClose }: { onClose: () => void }) {
+function AddStudentModal({ onClose, departmentCode }: { onClose: () => void; departmentCode?: string }) {
   const queryClient = useQueryClient();
-  const [form, setForm] = useState({ name: '', prn: '', admission_number: '', class_course: '', division: '', semester: '1', gender: '', phone: '', email: '' });
+  const [form, setForm] = useState({ name: '', prn: '', admission_number: '', class_course: departmentCode || '', division: '', semester: '1', gender: '', phone: '', email: '' });
 
   const mut = useMutation({
     mutationFn: () => api.post('/students', form),
@@ -39,7 +40,7 @@ function AddStudentModal({ onClose }: { onClose: () => void }) {
           <div><label className="form-label">Admission Number</label><input className="form-input" value={form.admission_number} onChange={e => setForm({...form, admission_number: e.target.value})} /></div>
           <div>
             <label className="form-label">Department *</label>
-            <select className="form-input bg-white" value={form.class_course} onChange={e => setForm({...form, class_course: e.target.value})} required>
+            <select disabled={!!departmentCode} className="form-input bg-white" value={form.class_course} onChange={e => setForm({...form, class_course: e.target.value})} required>
               <option value="" disabled>-- Select Department --</option>
               {DEPARTMENTS.map(d => (
                 <option key={d.code} value={d.code}>{d.name} ({d.code})</option>
@@ -81,6 +82,7 @@ export function StudentsPage() {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { user } = useAuthStore();
 
   const filterConfig: FilterConfig[] = [
     { key: 'department', label: 'Department', options: DEPARTMENTS.map(d => ({ label: d.name, value: d.code })) },
@@ -302,7 +304,7 @@ export function StudentsPage() {
         <Pagination page={page} total={data?.total || 0} limit={15} onChange={setPage} />
       </div>
 
-      {showAdd && <AddStudentModal onClose={() => setShowAdd(false)} />}
+      {showAdd && <AddStudentModal onClose={() => setShowAdd(false)} departmentCode={user?.role === 'tutor' ? user.departmentCode : undefined} />}
     </div>
   );
 }
