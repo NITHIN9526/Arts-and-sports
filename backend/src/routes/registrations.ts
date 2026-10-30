@@ -110,7 +110,7 @@ router.post('/event/:eventId', authenticateToken, requireStudent, (req: any, res
     if (event.current_participants >= event.max_participants) return res.status(400).json({ error: 'Event is full' });
 
     db.prepare(`
-      INSERT INTO event_registrations (student_id, event_id, status) 
+      INSERT INTO event_registrations (student_id, event_id, status, approval_status) 
       VALUES (?, ?, 'registered', 'pending')
       ON CONFLICT(student_id, event_id) DO UPDATE SET 
         status = 'registered', approval_status = 'pending',
