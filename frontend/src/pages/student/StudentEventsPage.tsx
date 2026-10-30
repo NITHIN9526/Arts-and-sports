@@ -64,7 +64,7 @@ export function StudentEventsPage() {
           const isPendingGroup = e.registration_status === 'pending_group';
           const isWithdrawalPending = e.registration_status === 'withdrawal_pending';
           const isRegistered = e.is_registered && !['withdrawn'].includes(e.registration_status || '');
-          const isApprovalPending = isRegistered && e.approval_status === 'pending';
+          const isApprovalPending = isRegistered && e.registration_status !== 'pending_group' && e.approval_status === 'pending';
           const isRejected = isRegistered && e.approval_status === 'rejected';
 
           return (
