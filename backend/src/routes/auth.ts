@@ -14,12 +14,12 @@ router.post('/login', (req: any, res: Response) => {
   const { username, password } = req.body;
   if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) return res.status(400).json({ error: 'Missing username or password' });
 
-  let user = db.prepare('SELECT * FROM users WHERE username = ? AND is_active = 1').get(username) as any;
+  let user = db.prepare('SELECT * FROM users WHERE username = ?').get(username) as any;
   
   if (!user) {
     const student = db.prepare('SELECT user_id FROM students WHERE prn = ?').get(username) as any;
     if (student) {
-      user = db.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(student.user_id) as any;
+      user = db.prepare('SELECT * FROM users WHERE id = ?').get(student.user_id) as any;
     }
   }
 
@@ -27,6 +27,9 @@ router.post('/login', (req: any, res: Response) => {
 
   const valid = bcrypt.compareSync(password, user.password_hash);
   if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
+  if (user.role === 'student' && user.approval_status === 'pending') return res.status(403).json({ error: 'Your registration is waiting for admin approval. You can log in after your account is approved.' });
+  if (user.role === 'student' && user.approval_status === 'rejected') return res.status(403).json({ error: 'Your student registration was not approved. Please contact the administrator.' });
+  if (!user.is_active) return res.status(403).json({ error: 'Your account is disabled. Please contact the administrator.' });
 
   const tutorProfile = db.prepare('SELECT name, department_code, department_name FROM tutors WHERE user_id = ?').get(user.id) as any;
   const effectiveRole = tutorProfile ? 'tutor' : user.role;
@@ -96,7 +99,7 @@ router.post('/register', (req: any, res: Response) => {
     const hash = bcrypt.hashSync('123', 10);
     
     // must_change_password = 0
-    const userResult = db.prepare('INSERT INTO users (username, password_hash, role, must_change_password) VALUES (?, ?, ?, 0)').run(username, hash, 'student');
+    const userResult = db.prepare("INSERT INTO users (username, password_hash, role, must_change_password, approval_status) VALUES (?, ?, ?, 0, 'pending')").run(username, hash, 'student');
     const userId = userResult.lastInsertRowid;
 
     db.prepare(`
@@ -105,11 +108,37 @@ router.post('/register', (req: any, res: Response) => {
     `).run(userId, studentId, prn, admission_number || null, name, officialDept.code, officialDept.name, branchCode, branchName, class_course || null, division || null, semInt, gender || null, date_of_birth || null, phone || null, email || null, chest_number);
 
     db.exec('COMMIT');
-    res.json({ success: true, message: 'Registration successful', username });
+    res.status(201).json({ success: true, message: 'Registration submitted. Please wait for admin approval before logging in.', username });
   } catch (e: any) {
     db.exec('ROLLBACK');
     res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
   }
+});
+
+// Admin review queue for student self-registration requests.
+router.get('/student-approval-requests', authenticateToken, requireAdmin, (_req: any, res: Response) => {
+  try {
+    const requests = db.prepare(`
+      SELECT u.id AS user_id, u.username, u.created_at, s.id AS student_id, s.student_id AS student_code,
+             s.prn, s.name, s.department_code, s.department_name, s.semester, s.phone, s.email
+      FROM users u JOIN students s ON s.user_id = u.id
+      WHERE u.role = 'student' AND u.approval_status = 'pending'
+      ORDER BY u.created_at ASC
+    `).all();
+    res.json(requests);
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
+});
+
+router.put('/student-approval-requests/:userId', authenticateToken, requireAdmin, (req: any, res: Response) => {
+  const { status } = req.body;
+  if (!['approved', 'rejected'].includes(status)) return res.status(400).json({ error: 'Status must be approved or rejected' });
+  try {
+    const target = db.prepare("SELECT id FROM users WHERE id = ? AND role = 'student' AND approval_status = 'pending'").get(req.params.userId) as any;
+    if (!target) return res.status(404).json({ error: 'Pending student request not found' });
+    db.prepare('UPDATE users SET approval_status = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(status, status === 'approved' ? 1 : 0, target.id);
+    logAction(req.user.id, status === 'approved' ? 'approve_student_account' : 'reject_student_account', 'user', String(target.id), `Student account ${status}`);
+    res.json({ success: true, message: status === 'approved' ? 'Student account approved' : 'Student registration rejected' });
+  } catch (e: any) { res.status(500).json({ error: e.message }); }
 });
 
 router.post('/logout', authenticateToken, (req: any, res: Response) => {
