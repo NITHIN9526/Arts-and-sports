@@ -28,7 +28,7 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
   }
   const department = DEPARTMENTS.find(d => d.code === department_code.trim().toUpperCase());
   if (!department) return res.status(400).json({ error: 'Select a valid department' });
-  const temporaryPassword = password || 'Tutor@123';
+  const temporaryPassword = password || 'Tutor@123456';
   if (typeof temporaryPassword !== 'string' || temporaryPassword.length < 12) {
     return res.status(400).json({ error: 'Tutor password must be at least 12 characters' });
   }
