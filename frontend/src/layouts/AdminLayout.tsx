@@ -10,6 +10,7 @@ import { AdminDashboard } from '../pages/admin/Dashboard';
 import { StudentsPage } from '../pages/admin/StudentsPage';
 import { StudentDetail } from '../pages/admin/StudentDetail';
 import { AdminsPage } from '../pages/admin/AdminsPage';
+import { TutorsPage } from '../pages/admin/TutorsPage';
 import { JudgesPage } from '../pages/admin/JudgesPage';
 import { CategoriesPage } from '../pages/admin/CategoriesPage';
 import { EventsPage } from '../pages/admin/EventsPage';
@@ -43,6 +44,7 @@ export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) 
     { to: `${base}/students`, label: 'Students', icon: Users },
     { to: `${base}/instructions`, label: 'Instructions', icon: BookOpen },
     ...(isSuperAdmin ? [{ to: `${base}/admins`, label: 'Admins', icon: UserCog }] : []),
+    { to: `${base}/tutors`, label: 'Department Tutors', icon: UserCog },
     { to: `${base}/judges`, label: 'Judges', icon: Gavel },
     { to: `${base}/categories`, label: 'Categories', icon: BookOpen },
     { to: `${base}/events`, label: 'Events', icon: Calendar },
@@ -126,6 +128,7 @@ export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) 
             <Route path="students" element={<StudentsPage />} />
             <Route path="students/:id" element={<StudentDetail />} />
             {isSuperAdmin && <Route path="admins" element={<AdminsPage />} />}
+            <Route path="tutors" element={<TutorsPage />} />
             <Route path="judges" element={<JudgesPage />} />
             <Route path="categories" element={<CategoriesPage />} />
             <Route path="events" element={<EventsPage />} />
