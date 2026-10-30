@@ -99,7 +99,7 @@ router.post('/register', (req: any, res: Response) => {
     const hash = bcrypt.hashSync('123', 10);
     
     // must_change_password = 0
-    const userResult = db.prepare("INSERT INTO users (username, password_hash, role, must_change_password, approval_status) VALUES (?, ?, ?, 0, 'pending')").run(username, hash, 'student');
+    const userResult = db.prepare("INSERT INTO users (username, password_hash, role, must_change_password, is_active, approval_status) VALUES (?, ?, ?, 0, 0, 'pending')").run(username, hash, 'student');
     const userId = userResult.lastInsertRowid;
 
     db.prepare(`
@@ -182,4 +182,3 @@ router.post('/admin-reset-password/:userId', authenticateToken, requireAdmin, (r
 });
 
 export default router;
-
