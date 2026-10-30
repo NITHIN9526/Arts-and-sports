@@ -167,6 +167,10 @@ router.get('/student/:studentId', authenticateToken, (req: any, res) => {
       const student = db.prepare('SELECT id FROM students WHERE user_id = ?').get(req.user.id) as { id: number };
       if (!student || student.id.toString() !== req.params.studentId) return res.status(403).json({ error: 'Forbidden' });
     }
+    if (req.user.role === 'tutor') {
+      const student = db.prepare('SELECT department_code FROM students WHERE id = ?').get(req.params.studentId) as any;
+      if (!student || student.department_code !== req.user.departmentCode) return res.status(403).json({ error: 'You can only view registrations for students in your assigned department' });
+    }
 
     const regs = db.prepare(`
       SELECT er.*, e.name as event_name, e.date, c.name as category_name, gr.team_name
