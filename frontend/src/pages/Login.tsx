@@ -26,8 +26,7 @@ function LoginForm({
   const [showPw, setShowPw] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const { login } = useAuthStore();
-  const navigate = useNavigate();
+  const [submittedUsername, setSubmittedUsername] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,6 +45,16 @@ function LoginForm({
       setLoading(false);
     }
   };
+
+  if (submittedUsername) return (
+    <div className="space-y-4 text-center">
+      <div className="mx-auto w-14 h-14 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center"><Shield size={28} /></div>
+      <h3 className="text-xl font-bold text-white">Request submitted</h3>
+      <p className="text-sm text-emerald-100">Your student account is waiting for admin approval. You cannot log in until it is approved.</p>
+      <p className="text-white font-semibold">Your username: {submittedUsername}</p>
+      <button type="button" onClick={() => { setSubmittedUsername(''); setActiveTab('login'); }} className="w-full py-2.5 rounded-lg bg-emerald-600 text-white font-semibold">Back to Login</button>
+    </div>
+  );
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
@@ -121,13 +130,8 @@ function RegisterForm({ onSuccess }: { onSuccess: (user: any, navigate: any) => 
       // 1. Register
       const resReg = await api.post('/auth/register', formData);
       const generatedUsername = resReg.data.username;
-      toast.success(`Registered successfully! Your username is ${generatedUsername}`, { duration: 5000 });
-      
-      // 2. Auto-login (Default password is 123)
-      const resLogin = await api.post('/auth/login', { username: generatedUsername, password: '123' });
-      const { token, user } = resLogin.data;
-      login(token, user);
-      onSuccess(user, navigate);
+      setSubmittedUsername(generatedUsername);
+      toast.success('Registration request sent to admin. Please wait for approval.', { duration: 6000 });
     } catch (err: any) {
       setError(err.response?.data?.error || 'Registration failed. Please try again.');
     } finally {
