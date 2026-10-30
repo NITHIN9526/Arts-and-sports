@@ -114,7 +114,7 @@ export function EventDetail() {
   if (!event) return <div>Event not found</div>;
 
   const isGroup = (event.group_size || 1) > 1;
-  const activeParticipants = participants?.filter(p => !['withdrawn'].includes(p.status)) || [];
+  const activeParticipants = participants?.filter(p => p.approval_status === 'approved' && !['withdrawn'].includes(p.status)) || [];
   const pendingWithdrawals = participants?.filter(p => p.status === 'withdrawal_pending') || [];
 
   return (
