@@ -56,7 +56,7 @@ export interface Event {
 }
 
 export interface Registration {
-  id: number; student_id: number; event_id: number;
+  id: number; student_id: number; event_id: number; approval_status?: 'pending' | 'approved' | 'rejected';
   student_name?: string; chest_number?: string;
   event_name?: string; category_name?: string;
   date?: string; status: string; registered_at: string;
