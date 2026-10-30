@@ -339,7 +339,8 @@ router.post('/bulk-delete', authenticateToken, requireStudentManager, (req: any,
     logAction(req.user.id, 'DELETE', 'students', 'multiple', `Bulk deactivated ${studentIds.length} students`);
     res.json({ success: true, count: studentIds.length });
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    const status = e.message?.includes('assigned department') ? 403 : e.message?.includes('roster is locked') ? 409 : 500;
+    res.status(status).json({ error: e.message });
   }
 });
 
