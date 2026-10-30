@@ -6,7 +6,7 @@ import { JWT_SECRET } from '../config';
 export { JWT_SECRET };
 
 export interface AuthRequest extends Request {
-  user: { id: number; username: string; role: string; name: string; mustChangePassword: boolean };
+  user: { id: number; username: string; role: string; name: string; mustChangePassword: boolean; departmentCode?: string; departmentName?: string };
 }
 
 export function authenticateToken(req: any, res: Response, next: NextFunction) {
