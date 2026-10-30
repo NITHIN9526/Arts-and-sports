@@ -36,7 +36,13 @@ test('security and complete competition workflow',async()=>{
  judge=await login('judge1','Judge@123');db.prepare("UPDATE users SET is_active=0 WHERE username='judge1'").run();
  assert.equal((await request('/scores/event/1/judge','GET',undefined,judge)).status,401);
  const student=await login('student001','123');assert.ok(student);
- const reg=await request('/auth/register','POST',{name:'Test Student',prn:'TEST123',semester:1,class_course:'CHE'});assert.equal(reg.status,200);
+ const reg=await request('/auth/register','POST',{name:'Test Student',prn:'TEST123',semester:1,class_course:'CHE'});assert.equal(reg.status,201);
+ assert.match(reg.data.message,/wait for admin approval/i);
+ assert.equal((await request('/auth/login','POST',{username:reg.data.username,password:'123'})).status,403);
+ const pending=db.prepare('SELECT id, is_active, approval_status FROM users WHERE username=?').get(reg.data.username);
+ assert.equal(pending.approval_status,'pending');assert.equal(pending.is_active,0);
+ assert.equal((await request('/auth/student-approval-requests','GET',undefined,admin)).status,200);
+ assert.equal((await request('/auth/student-approval-requests/'+pending.id,'PUT',{status:'approved'},admin)).status,200);
  assert.ok(await login(reg.data.username,'123'));
  const oldSession=await login('admin2','Admin@123');
  const before=await login('admin2','Admin@123');
