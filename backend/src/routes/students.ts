@@ -187,8 +187,13 @@ router.get('/', authenticateToken, requireStudentManager, (req: any, res) => {
     const department = req.query.department as string;
     if (department) { where += ` AND s.department_code = ?`; params.push(department); }
     if (req.user.role === 'tutor') { where += ` AND s.department_code = ?`; params.push(req.user.departmentCode); }
-    if (req.query.status === 'active') { where += ` AND u.is_active = 1`; }
-    if (req.query.status === 'inactive') { where += ` AND u.is_active = 0`; }
+    // The normal student roster should contain active accounts only.
+    // Deactivated students remain available through the explicit Inactive filter.
+    if (req.query.status === 'inactive') {
+      where += ` AND u.is_active = 0`;
+    } else {
+      where += ` AND u.is_active = 1`;
+    }
 
     const baseQuery = `
       FROM students s
