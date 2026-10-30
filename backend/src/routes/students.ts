@@ -22,7 +22,7 @@ router.get('/next-chest', authenticateToken, requireStudentManager, (req, res) =
   }
 });
 
-router.get('/export/csv', authenticateToken, requireAdmin, (req, res) => {
+router.get('/export/csv', authenticateToken, requireStudentManager, (req: any, res) => {
   try {
     const students = db.prepare(`
       SELECT s.*, u.username, u.is_active
@@ -164,7 +164,7 @@ router.get('/:id', authenticateToken, (req: any, res) => {
   }
 });
 
-router.get('/', authenticateToken, requireAdmin, (req, res) => {
+router.get('/', authenticateToken, requireStudentManager, (req, res) => {
   const search = req.query.search as string;
   const classCourse = req.query.class_course as string;
   const semester = req.query.semester as string;
@@ -211,7 +211,7 @@ router.get('/', authenticateToken, requireAdmin, (req, res) => {
   }
 });
 
-router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
+router.post('/', authenticateToken, requireStudentManager, (req: any, res) => {
   let { name, prn, admission_number, class_course, division, semester, gender, date_of_birth, phone, email } = req.body;
   if (!name || !prn) return res.status(400).json({ error: 'Name and PRN are required' });
   name = name.toUpperCase();
@@ -261,7 +261,7 @@ router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
   }
 });
 
-router.put('/:id', authenticateToken, requireAdmin, (req: any, res) => {
+router.put('/:id', authenticateToken, requireStudentManager, (req: any, res) => {
   let { name, prn, admission_number, class_course, division, semester, gender, date_of_birth, phone, email, chest_number, username } = req.body;
   if (!name || !prn) return res.status(400).json({ error: 'Name and PRN are required' });
   name = name.toUpperCase();
@@ -274,7 +274,6 @@ router.put('/:id', authenticateToken, requireAdmin, (req: any, res) => {
   // Ensure department is valid
   const deptCode = class_course?.toUpperCase() || 'CHE';
   const officialDept = DEPARTMENTS.find(d => d.code === deptCode) || DEPARTMENTS[0];
-      if (req.user.role === 'tutor' && officialDept.code !== req.user.departmentCode) throw new Error('You can only import students in your assigned department');
   const { branchCode, branchName } = getBranchClassification(officialDept.code, semInt || 1);
 
   try {
@@ -307,7 +306,7 @@ router.put('/:id', authenticateToken, requireAdmin, (req: any, res) => {
   }
 });
 
-router.delete('/:id', authenticateToken, requireAdmin, (req: any, res) => {
+router.delete('/:id', authenticateToken, requireStudentManager, (req: any, res) => {
   try {
     const student = db.prepare('SELECT user_id, department_code FROM students WHERE id = ?').get(req.params.id) as { user_id: number; department_code: string };
     if (student && req.user.role === 'tutor' && student.department_code !== req.user.departmentCode) return res.status(403).json({ error: 'You can only manage students in your assigned department' });
@@ -321,7 +320,7 @@ router.delete('/:id', authenticateToken, requireAdmin, (req: any, res) => {
   }
 });
 
-router.post('/bulk-delete', authenticateToken, requireAdmin, (req: any, res) => {
+router.post('/bulk-delete', authenticateToken, requireStudentManager, (req: any, res) => {
   const { studentIds } = req.body;
   if (!Array.isArray(studentIds) || studentIds.length === 0) {
     return res.status(400).json({ error: 'studentIds array is required' });
@@ -344,7 +343,7 @@ router.post('/bulk-delete', authenticateToken, requireAdmin, (req: any, res) => 
   }
 });
 
-router.post('/:id/reset-password', authenticateToken, requireAdmin, async (req: any, res) => {
+router.post('/:id/reset-password', authenticateToken, requireStudentManager, async (req: any, res) => {
   try {
     const student = db.prepare('SELECT user_id, department_code FROM students WHERE id = ?').get(req.params.id) as { user_id: number; department_code: string };
     if (student && req.user.role === 'tutor' && student.department_code !== req.user.departmentCode) return res.status(403).json({ error: 'You can only manage students in your assigned department' });
@@ -359,7 +358,7 @@ router.post('/:id/reset-password', authenticateToken, requireAdmin, async (req: 
   }
 });
 
-router.post('/import', authenticateToken, requireAdmin, async (req: any, res) => {
+router.post('/import', authenticateToken, requireStudentManager, async (req: any, res) => {
   const { students } = req.body;
   if (!Array.isArray(students)) return res.status(400).json({ error: 'students array required' });
 
@@ -387,6 +386,7 @@ router.post('/import', authenticateToken, requireAdmin, async (req: any, res) =>
       // Ensure department is valid
       const deptCode = s.class_course?.toUpperCase() || 'CHE';
       const officialDept = DEPARTMENTS.find(d => d.code === deptCode) || DEPARTMENTS[0];
+      if (req.user.role === 'tutor' && officialDept.code !== req.user.departmentCode) throw new Error('You can only import students in your assigned department');
       const { branchCode, branchName } = getBranchClassification(officialDept.code, parseInt(s.semester) || 1);
 
       db.transaction(() => {
