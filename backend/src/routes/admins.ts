@@ -12,7 +12,7 @@ router.get('/', authenticateToken, requireSuperAdmin, (req, res) => {
       SELECT a.*, u.username, u.is_active 
       FROM admins a 
       JOIN users u ON a.user_id = u.id 
-      WHERE u.role = 'admin'
+      WHERE u.role = 'admin' AND NOT EXISTS (SELECT 1 FROM tutors t WHERE t.user_id = u.id)
     `).all();
     res.json(admins);
   } catch (e: any) {
@@ -25,7 +25,7 @@ router.post('/', authenticateToken, requireSuperAdmin, async (req: any, res: any
   if (!name || !username) return res.status(400).json({ error: 'Name and username are required' });
   
   try {
-    const countRes = db.prepare(`SELECT COUNT(*) as count FROM users WHERE role = 'admin' AND is_active = 1`).get() as { count: number };
+    const countRes = db.prepare(`SELECT COUNT(*) as count FROM users u WHERE role = 'admin' AND is_active = 1 AND NOT EXISTS (SELECT 1 FROM tutors t WHERE t.user_id = u.id)`).get() as { count: number };
     if (countRes.count >= 2) return res.status(400).json({ error: 'Maximum limit of 2 active admins reached' });
 
     const pwd = password || 'Admin@123';
