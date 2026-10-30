@@ -46,16 +46,6 @@ function LoginForm({
     }
   };
 
-  if (submittedUsername) return (
-    <div className="space-y-4 text-center">
-      <div className="mx-auto w-14 h-14 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center"><Shield size={28} /></div>
-      <h3 className="text-xl font-bold text-white">Request submitted</h3>
-      <p className="text-sm text-emerald-100">Your student account is waiting for admin approval. You cannot log in until it is approved.</p>
-      <p className="text-white font-semibold">Your username: {submittedUsername}</p>
-      <button type="button" onClick={() => { setSubmittedUsername(''); setActiveTab('login'); }} className="w-full py-2.5 rounded-lg bg-emerald-600 text-white font-semibold">Back to Login</button>
-    </div>
-  );
-
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       {error && (
@@ -138,6 +128,16 @@ function RegisterForm({ onSuccess }: { onSuccess: (user: any, navigate: any) => 
       setLoading(false);
     }
   };
+
+  if (submittedUsername) return (
+    <div className="space-y-4 text-center">
+      <div className="mx-auto w-14 h-14 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center"><Shield size={28} /></div>
+      <h3 className="text-xl font-bold text-white">Request submitted</h3>
+      <p className="text-sm text-emerald-100">Your student account is waiting for admin approval. You cannot log in until it is approved.</p>
+      <p className="text-white font-semibold">Your username: {submittedUsername}</p>
+      <button type="button" onClick={() => { setSubmittedUsername(''); setActiveTab('login'); }} className="w-full py-2.5 rounded-lg bg-emerald-600 text-white font-semibold">Back to Login</button>
+    </div>
+  );
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
