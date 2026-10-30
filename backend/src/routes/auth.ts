@@ -47,7 +47,8 @@ router.post('/login', (req: any, res: Response) => {
     username: user.username,
     role: effectiveRole,
     name,
-    mustChangePassword: user.must_change_password
+    mustChangePassword: user.must_change_password,
+    ...(tutorProfile ? { departmentCode: tutorProfile.department_code, departmentName: tutorProfile.department_name } : {})
   };
 
   const sessionId = randomUUID();
