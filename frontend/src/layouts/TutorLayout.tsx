@@ -5,6 +5,7 @@ import { useAuthStore } from '../store/authStore';
 import api from '../lib/api';
 import toast from 'react-hot-toast';
 import { StudentsPage } from '../pages/admin/StudentsPage';
+import { StudentDetail } from '../pages/admin/StudentDetail';
 import { useQuery } from '@tanstack/react-query';
 import { LoadingSpinner } from '../components/ui/LoadingSpinner';
 
@@ -48,7 +49,7 @@ export default function TutorLayout() {
     <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
       <header className="bg-white border-b px-6 py-4"><h1 className="font-semibold text-gray-800">Department Tutor Portal</h1></header>
       <main className="flex-1 overflow-y-auto p-4 md:p-6">
-        <Routes><Route index element={<TutorHome/>}/><Route path="students" element={<StudentsPage/>}/><Route path="students/:id" element={<StudentsPage/>}/><Route path="*" element={<Navigate to="/tutor" replace/>}/></Routes>
+        <Routes><Route index element={<TutorHome/>}/><Route path="students" element={<StudentsPage/>}/><Route path="students/:id" element={<StudentDetail/>}/><Route path="*" element={<Navigate to="/tutor" replace/>}/></Routes>
       </main>
     </div>
   </div>;
