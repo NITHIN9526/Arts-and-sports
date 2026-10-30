@@ -51,7 +51,7 @@ export interface Event {
   first_place_points: number; second_place_points: number;
   third_place_points: number; participation_points: number;
   judge_count?: number; participant_count?: number;
-  is_registered?: boolean; registration_status?: string; is_active: number;
+  is_registered?: boolean; registration_status?: string; approval_status?: 'pending' | 'approved' | 'rejected' | null; is_active: number;
   group_size?: number;
 }
 
