@@ -119,7 +119,7 @@ router.get('/:id', authenticateToken, (req, res) => {
     `).all(event.id);
 
     event.participants = db.prepare(`
-      SELECT s.id, s.name, s.chest_number, er.status as registration_status
+      SELECT s.id, s.name, s.chest_number, er.status as registration_status, er.approval_status
       FROM event_registrations er JOIN students s ON er.student_id = s.id
       WHERE er.event_id = ?
     `).all(event.id);
