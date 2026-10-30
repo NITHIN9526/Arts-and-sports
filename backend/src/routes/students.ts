@@ -164,7 +164,7 @@ router.get('/:id', authenticateToken, (req: any, res) => {
   }
 });
 
-router.get('/', authenticateToken, requireStudentManager, (req, res) => {
+router.get('/', authenticateToken, requireStudentManager, (req: any, res) => {
   const search = req.query.search as string;
   const classCourse = req.query.class_course as string;
   const semester = req.query.semester as string;
