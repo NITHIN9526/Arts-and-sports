@@ -123,7 +123,7 @@ router.post('/event/:eventId', authenticateToken, requireStudent, (req: any, res
       // Add invited members as pending + event_registration (pending_group)
       for (const m of memberStudents) {
         db.prepare('INSERT INTO group_members (group_id, student_id, status) VALUES (?, ?, ?)').run(groupId, m.id, 'pending');
-        db.prepare('INSERT INTO event_registrations (student_id, event_id, status) VALUES (?, ?, ?)').run(m.id, req.params.eventId, 'pending_group');
+        db.prepare('INSERT INTO event_registrations (student_id, event_id, status, approval_status) VALUES (?, ?, ?, 'pending')').run(m.id, req.params.eventId, 'pending_group');
       }
     })();
 
