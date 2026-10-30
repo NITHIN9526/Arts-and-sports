@@ -231,6 +231,8 @@ export function initDB() {
   runMigration(`ALTER TABLE students ADD COLUMN semester INTEGER DEFAULT 1`);
   runMigration(`ALTER TABLE events ADD COLUMN allowed_semesters TEXT`);
   runMigration(`ALTER TABLE events ADD COLUMN allowed_departments TEXT`);
+  // Existing registrations remain eligible; new registrations explicitly start pending.
+  runMigration(`ALTER TABLE event_registrations ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved' CHECK(approval_status IN ('pending','approved','rejected'))`);
 
   // Create group tables if not present (safe, uses IF NOT EXISTS)
   db.exec(`
