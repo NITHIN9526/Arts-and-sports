@@ -111,14 +111,14 @@ router.post('/event/:eventId', authenticateToken, requireStudent, (req: any, res
 
     db.prepare(`
       INSERT INTO event_registrations (student_id, event_id, status) 
-      VALUES (?, ?, 'registered')
+      VALUES (?, ?, 'registered', 'pending')
       ON CONFLICT(student_id, event_id) DO UPDATE SET 
-        status = 'registered', 
+        status = 'registered', approval_status = 'pending',
         registered_at = CURRENT_TIMESTAMP
     `).run(student.id, req.params.eventId);
     
     logAction(req.user.id, 'CREATE', 'event_registrations', `${student.id}-${req.params.eventId}`, 'Registered for event');
-    res.status(201).json({ success: true });
+    res.status(201).json({ success: true, approval_status: 'pending', message: 'Registration submitted. Wait for admin approval before participating.' });
   } catch (e: any) {
     if (e.code === 'SQLITE_CONSTRAINT_UNIQUE') return res.status(400).json({ error: 'Already registered' });
     res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
@@ -188,8 +188,20 @@ router.get('/student/:studentId', authenticateToken, (req: any, res) => {
 });
 
 router.put('/event/:eventId/student/:studentId', authenticateToken, requireAdmin, (req: any, res) => {
-  const { status } = req.body;
-  if (!status) return res.status(400).json({ error: 'Status required' });
+  const { status, approval_status } = req.body;
+  if (approval_status !== undefined) {
+    if (!['approved', 'rejected'].includes(approval_status)) return res.status(400).json({ error: 'Approval status must be approved or rejected' });
+    try {
+      const result = db.prepare("UPDATE event_registrations SET approval_status = ? WHERE event_id = ? AND student_id = ? AND status NOT IN ('withdrawn','withdrawal_pending','pending_group')")
+        .run(approval_status, req.params.eventId, req.params.studentId);
+      if (!result.changes) return res.status(404).json({ error: 'Registration not found or not ready for approval' });
+      logAction(req.user.id, 'UPDATE', 'event_registrations', `${req.params.studentId}-${req.params.eventId}`, `Participation registration ${approval_status}`);
+      return res.json({ success: true, approval_status });
+    } catch (e: any) {
+      return res.status(500).json({ error: e.message });
+    }
+  }
+  if (!['registered','confirmed','withdrawn'].includes(status)) return res.status(400).json({ error: 'Invalid registration status' });
   try {
     db.prepare('UPDATE event_registrations SET status = ? WHERE event_id = ? AND student_id = ?')
       .run(status, req.params.eventId, req.params.studentId);
