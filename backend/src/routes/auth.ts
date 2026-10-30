@@ -28,7 +28,7 @@ router.post('/login', (req: any, res: Response) => {
   const valid = bcrypt.compareSync(password, user.password_hash);
   if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
 
-  const tutorProfile = db.prepare('SELECT name FROM tutors WHERE user_id = ?').get(user.id) as any;
+  const tutorProfile = db.prepare('SELECT name, department_code, department_name FROM tutors WHERE user_id = ?').get(user.id) as any;
   const effectiveRole = tutorProfile ? 'tutor' : user.role;
   let name = tutorProfile?.name || user.username;
   if (effectiveRole === 'superadmin' || effectiveRole === 'admin') {
