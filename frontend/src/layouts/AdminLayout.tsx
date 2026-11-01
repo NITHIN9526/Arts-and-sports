@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Routes, Route, NavLink, useNavigate, Navigate } from 'react-router-dom';
-import { Menu, X, LogOut, LayoutDashboard, Users, UserCog, Gavel, BookOpen, Calendar, ClipboardList, Star, BarChart3, Award, FileText, Settings, Shield, Home } from 'lucide-react';
+import { Routes, Route, NavLink, useNavigate, Navigate, useLocation } from 'react-router-dom';
+import { LogOut, LayoutDashboard, Users, UserCog, Gavel, BookOpen, Calendar, ClipboardList, Star, BarChart3, Award, FileText, Settings, Shield, MoreHorizontal, X } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import toast from 'react-hot-toast';
 import api from '../lib/api';
@@ -27,9 +27,10 @@ import { InstructionsPage } from '../pages/InstructionsPage';
 import { StudentAccountApprovalsPage } from '../pages/admin/StudentAccountApprovalsPage';
 
 export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const { user, logout } = useAuthStore();
   const navigate = useNavigate();
+  const location = useLocation();
   const base = `/${role}`;
   const isSuperAdmin = role === 'superadmin';
 
@@ -61,6 +62,9 @@ export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) 
       { to: `${base}/settings`, label: 'Settings', icon: Settings },
     ] : []),
   ];
+  const primaryMobileItems = [navItems[0], navItems[1], navItems.find(item => item.label === 'Events')!, navItems.find(item => item.label === 'Registrations')!];
+  const moreMobileItems = navItems.filter(item => !primaryMobileItems.includes(item));
+  const isMoreRoute = moreMobileItems.some(item => location.pathname === item.to || location.pathname.startsWith(item.to + '/'));
 
   const Sidebar = () => (
     <div className="flex flex-col h-full bg-gray-900 text-white">
@@ -79,7 +83,7 @@ export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) 
         {navItems.map(item => (
           <NavLink key={item.to} to={item.to} end={item.end}
             className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-            onClick={() => setSidebarOpen(false)}>
+            >
             <item.icon size={18} />
             <span>{item.label}</span>
           </NavLink>
@@ -107,19 +111,8 @@ export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) 
       <div className="hidden md:flex md:w-64 md:flex-shrink-0 flex-col">
         <Sidebar />
       </div>
-      {sidebarOpen && (
-        <div className="fixed inset-0 z-40 md:hidden">
-          <div className="absolute inset-0 bg-black/50" onClick={() => setSidebarOpen(false)} />
-          <div className="absolute left-0 top-0 bottom-0 w-[min(18rem,85vw)] flex flex-col shadow-2xl">
-            <Sidebar />
-          </div>
-        </div>
-      )}
       <div className="flex-1 flex flex-col overflow-hidden">
         <header className="bg-white border-b border-gray-200 px-3 sm:px-4 py-3 flex items-center gap-3 sm:gap-4 min-h-14 shrink-0">
-          <button onClick={() => setSidebarOpen(true)} className="md:hidden p-2 rounded-lg text-gray-500 hover:bg-gray-100">
-            <Menu size={20} />
-          </button>
           <h1 className="font-semibold text-gray-800 flex-1 min-w-0 text-sm sm:text-base truncate">Sports & Arts Management System</h1>
           <span className="text-sm text-gray-500 hidden sm:block">{user?.name}</span>
         </header>
@@ -147,6 +140,42 @@ export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) 
             <Route path="*" element={<Navigate to="" replace />} />
           </Routes>
         </main>
+        {moreOpen && (
+          <div className="md:hidden fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label="More admin pages">
+            <button aria-label="Close More menu" className="absolute inset-0 bg-black/40" onClick={() => setMoreOpen(false)} />
+            <section className="absolute bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-3 right-3 max-h-[70vh] overflow-y-auto rounded-2xl bg-white shadow-2xl border border-gray-200 p-4">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="font-semibold text-gray-900">More</h2>
+                <button onClick={() => setMoreOpen(false)} aria-label="Close menu" className="p-2 rounded-lg text-gray-500 hover:bg-gray-100"><X size={20} /></button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {moreMobileItems.map(item => (
+                  <NavLink key={item.to} to={item.to} onClick={() => setMoreOpen(false)}
+                    className={({ isActive }) => `flex items-center gap-3 rounded-xl p-3 text-sm font-medium ${isActive ? 'bg-indigo-50 text-indigo-800' : 'bg-gray-50 text-gray-700 hover:bg-gray-100'}`}>
+                    <item.icon size={19} /><span>{item.label}</span>
+                  </NavLink>
+                ))}
+                <button onClick={handleLogout} className="flex items-center gap-3 rounded-xl p-3 text-sm font-medium bg-gray-50 text-gray-700 hover:bg-gray-100">
+                  <LogOut size={19} /><span>Log out</span>
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
+        <nav aria-label="Admin navigation" className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-gray-200 grid grid-cols-5 z-30 safe-area-bottom">
+          {primaryMobileItems.map(item => (
+            <NavLink key={item.to} to={item.to} end={item.end}
+              className={({ isActive }) => `flex flex-col items-center justify-center min-h-14 py-2 text-[11px] sm:text-xs ${isActive ? 'text-indigo-700' : 'text-gray-500'}`}>
+              <item.icon size={20} />
+              <span className="mt-0.5 truncate max-w-full px-1">{item.label}</span>
+            </NavLink>
+          ))}
+          <button type="button" onClick={() => setMoreOpen(open => !open)} aria-expanded={moreOpen}
+            className={`flex flex-col items-center justify-center min-h-14 py-2 text-[11px] sm:text-xs ${moreOpen || isMoreRoute ? 'text-indigo-700' : 'text-gray-500'}`}>
+            <MoreHorizontal size={20} />
+            <span className="mt-0.5">More</span>
+          </button>
+        </nav>
       </div>
     </div>
   );
