@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { LoadingSpinner } from '../components/ui/LoadingSpinner';
 import { Routes, Route, NavLink, useNavigate, Navigate, useLocation } from 'react-router-dom';
 import { LogOut, LayoutDashboard, Calendar, CheckCircle, Award, BookOpen, MoreHorizontal, X, UserRound } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
@@ -16,6 +18,12 @@ export default function JudgeLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
+  const { data: judgeProfile, isLoading: profileLoading, isError: profileError } = useQuery({
+    queryKey: ['judge-my-profile'],
+    queryFn: async () => (await api.get('/judges/my/profile')).data,
+    retry: 1
+  });
+  const profileComplete = !!judgeProfile && [judgeProfile.name, judgeProfile.email, judgeProfile.phone].every(value => typeof value === 'string' && value.trim().length > 0);
 
   const handleLogout = async () => {
     try { await api.post('/auth/logout'); } catch {}
@@ -65,7 +73,7 @@ export default function JudgeLayout() {
           <span className="text-sm text-gray-500 hidden sm:block truncate max-w-40">{user?.name}</span>
         </header>
         <main className="flex-1 min-w-0 overflow-y-auto overscroll-y-contain p-3 sm:p-4 md:p-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-6">
-          <Routes>
+          {profileLoading ? <LoadingSpinner /> : profileError ? <div className="card text-center text-red-600">Unable to verify your judge profile. Please refresh or contact the administrator.</div> : !profileComplete ? <JudgeProfilePage onboarding /> : <Routes>
             <Route index element={<JudgeDashboard />} />
             <Route path="instructions" element={<InstructionsPage />} />
             <Route path="events" element={<JudgeEventsPage />} />
@@ -73,9 +81,9 @@ export default function JudgeLayout() {
             <Route path="results" element={<JudgeResultsPage />} />
             <Route path="profile" element={<JudgeProfilePage />} />
             <Route path="*" element={<Navigate to="" replace />} />
-          </Routes>
+          </Routes>}
         </main>
-        {moreOpen && (
+        {profileComplete && moreOpen && (
           <div className="md:hidden fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label="Judge menu">
             <button aria-label="Close menu" className="absolute inset-0 bg-black/40" onClick={() => setMoreOpen(false)} />
             <section className="absolute bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-3 right-3 rounded-2xl bg-white shadow-2xl border border-gray-200 p-4">
@@ -88,7 +96,7 @@ export default function JudgeLayout() {
             </section>
           </div>
         )}
-        <nav aria-label="Judge navigation" className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-gray-200 grid grid-cols-5 z-30 safe-area-bottom">
+        {profileComplete && <nav aria-label="Judge navigation" className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-gray-200 grid grid-cols-5 z-30 safe-area-bottom">
           {navItems.filter(item => item.to !== '/judge/profile').map(item => (
             <NavLink key={item.to} to={item.to} end={item.end}
               className={({ isActive }) => `flex flex-col items-center justify-center min-h-14 py-2 text-[11px] sm:text-xs ${isActive ? 'text-blue-700' : 'text-gray-500'}`}>
@@ -99,7 +107,7 @@ export default function JudgeLayout() {
             className={`flex flex-col items-center justify-center min-h-14 py-2 text-[11px] sm:text-xs ${moreOpen || location.pathname === '/judge/profile' ? 'text-blue-700' : 'text-gray-500'}`}>
             <MoreHorizontal size={20}/><span className="mt-0.5">More</span>
           </button>
-        </nav>
+        </nav>}
       </div>
     </div>
   );
