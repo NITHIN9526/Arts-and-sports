@@ -6,9 +6,11 @@ import { CertificatePreview } from '../../components/CertificatePreview';
 import { Certificate } from '../../types';
 import { X, Award, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { useAuthStore } from '../../store/authStore';
 
 function IssueCertModal({ onClose }: { onClose: () => void }) {
   const queryClient = useQueryClient();
+  const user = useAuthStore(state => state.user);
   const [form, setForm] = useState({ studentId: '', eventId: '', certType: 'participation' });
 
   const { data: students } = useQuery({ queryKey: ['students'], queryFn: async () => (await api.get('/students', { params: { limit: 1000 } })).data?.data || [] });
@@ -47,8 +49,10 @@ function IssueCertModal({ onClose }: { onClose: () => void }) {
           <div><label className="form-label">Certificate Type *</label>
             <select className="form-input" value={form.certType} onChange={e => setForm({...form, certType: e.target.value})}>
               <option value="participation">Participation</option>
-              <option value="merit">Merit (1st/2nd/3rd)</option>
-              <option value="excellence">Excellence</option>
+              <option value="first">1st Place</option>
+              <option value="second">2nd Place</option>
+              <option value="third">3rd Place</option>
+              {user?.role === 'superadmin' && <option value="special">Special Award</option>}
             </select>
           </div>
         </div>
