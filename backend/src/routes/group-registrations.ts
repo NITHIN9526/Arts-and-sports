@@ -331,7 +331,9 @@ router.get('/my-groups', authenticateToken, requireStudent, (req: any, res) => {
 // Look up a student name by PRN (for the invitation form UX)
 router.get('/lookup-prn/:prn', authenticateToken, requireStudent, (req: any, res) => {
   try {
-    const student = db.prepare('SELECT id, name, chest_number, department_code, semester FROM students WHERE prn = ?').get(req.params.prn) as any;
+    const prn = String(req.params.prn || '').trim();
+    if (!/^[A-Za-z0-9-]{4,32}$/.test(prn)) return res.status(400).json({ error: 'Invalid PRN format' });
+    const student = db.prepare('SELECT id, name FROM students WHERE prn = ?').get(prn) as any;
     if (!student) return res.status(404).json({ error: 'No student found with this PRN' });
     res.json(student);
   } catch (e: any) {
