@@ -116,7 +116,7 @@ export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) 
           <h1 className="font-semibold text-gray-800 flex-1 min-w-0 text-sm sm:text-base truncate">Sports & Arts Management System</h1>
           <span className="text-sm text-gray-500 hidden sm:block">{user?.name}</span>
         </header>
-        <main className="flex-1 min-w-0 overflow-y-auto overscroll-y-contain p-3 sm:p-4 md:p-6 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <main className="flex-1 min-w-0 overflow-y-auto overscroll-y-contain p-3 sm:p-4 md:p-6 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-6">
           <Routes>
             <Route index element={<AdminDashboard />} />
             <Route path="instructions" element={<InstructionsPage />} />
