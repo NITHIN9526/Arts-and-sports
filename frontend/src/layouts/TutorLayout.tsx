@@ -5,6 +5,7 @@ import { useAuthStore } from '../store/authStore';
 import api from '../lib/api';
 import toast from 'react-hot-toast';
 import { StudentsPage } from '../pages/admin/StudentsPage';
+import TutorAccountPage from '../pages/TutorAccountPage';
 import { StudentDetail } from '../pages/admin/StudentDetail';
 import { useQuery } from '@tanstack/react-query';
 import { LoadingSpinner } from '../components/ui/LoadingSpinner';
@@ -39,6 +40,7 @@ export default function TutorLayout() {
   const navItems = [
     { to: '/tutor', label: 'Overview', icon: LayoutDashboard, end: true },
     { to: '/tutor/students', label: 'Students', icon: Users },
+    { to: '/tutor/account', label: 'My Account', icon: MoreHorizontal },
   ];
 
   const Sidebar = () => (
@@ -63,7 +65,7 @@ export default function TutorLayout() {
         <span className="hidden sm:block text-sm text-gray-500 truncate max-w-48">{user?.name}</span>
       </header>
       <main className="flex-1 min-w-0 overflow-y-auto overscroll-y-contain p-3 sm:p-4 md:p-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-6">
-        <Routes><Route index element={<TutorHome/>}/><Route path="students" element={<StudentsPage/>}/><Route path="students/:id" element={<StudentDetail/>}/><Route path="*" element={<Navigate to="/tutor" replace/>}/></Routes>
+        <Routes><Route index element={<TutorHome/>}/><Route path="students" element={<StudentsPage/>}/><Route path="students/:id" element={<StudentDetail/>}/><Route path="account" element={<TutorAccountPage/>}/><Route path="*" element={<Navigate to="/tutor" replace/>}/></Routes>
       </main>
       {moreOpen && (
         <div className="md:hidden fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label="Tutor menu">
@@ -73,7 +75,7 @@ export default function TutorLayout() {
               <div><h2 className="font-semibold text-gray-900">Account</h2><p className="text-sm text-gray-500">{user?.name} · {user?.departmentName || user?.departmentCode || 'Department Tutor'}</p></div>
               <button onClick={() => setMoreOpen(false)} aria-label="Close menu" className="p-2 rounded-lg text-gray-500 hover:bg-gray-100"><X size={20} /></button>
             </div>
-            <button onClick={handleLogout} className="w-full flex items-center gap-3 rounded-xl p-3 text-sm font-medium bg-gray-50 text-gray-700 hover:bg-gray-100"><LogOut size={19}/><span>Sign out</span></button>
+            <button onClick={() => { setMoreOpen(false); navigate("/tutor/account"); }} className="w-full flex items-center gap-3 rounded-xl p-3 text-sm font-medium bg-gray-50 text-gray-700 hover:bg-gray-100"><MoreHorizontal size={19}/><span>My Profile · Change Password · Approvals</span></button><button onClick={handleLogout} className="w-full mt-2 flex items-center gap-3 rounded-xl p-3 text-sm font-medium bg-gray-50 text-gray-700 hover:bg-gray-100"><LogOut size={19}/><span>Sign out</span></button>
           </section>
         </div>
       )}
