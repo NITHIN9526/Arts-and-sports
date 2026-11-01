@@ -37,10 +37,10 @@ export default function TutorLayout() {
 
   const navItems = [
     { to: '/tutor', label: 'Overview', icon: LayoutDashboard, end: true },
+    { to: '/tutor/student-approvals', label: 'Approve / Reject', icon: UserCheck },
     { to: '/tutor/students', label: 'Students', icon: Users },
     { to: '/tutor/profile', label: 'My Profile', icon: UserRound },
     { to: '/tutor/change-password', label: 'Change Password', icon: KeyRound },
-    { to: '/tutor/student-approvals', label: 'Approve / Reject', icon: UserCheck },
   ];
 
   const Sidebar = () => (
