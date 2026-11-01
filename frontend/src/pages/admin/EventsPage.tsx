@@ -169,9 +169,7 @@ export function EventsPage() {
     queryFn: async () => (await api.get('/events', { params: queryParams })).data
   });
 
-  if (isLoading) return <LoadingSpinner />;
-
-  const filtered = events || [];
+  const filtered: Event[] = Array.isArray(events) ? events : [];
 
   const bulkDeleteMut = useMutation({
     mutationFn: (ids: number[]) => api.post('/events/bulk-delete', { eventIds: ids }),
@@ -182,6 +180,8 @@ export function EventsPage() {
     },
     onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to delete events')
   });
+
+  if (isLoading) return <LoadingSpinner />;
 
   const toggleSelectAll = () => {
     if (filtered) {

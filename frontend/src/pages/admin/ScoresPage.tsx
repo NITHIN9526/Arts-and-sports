@@ -6,50 +6,70 @@ import { Event, ScoreEntry } from '../../types';
 
 export function ScoresPage() {
   const [selectedEvent, setSelectedEvent] = useState('');
-  
-  const { data: events } = useQuery({ queryKey: ['events-minimal'], queryFn: async () => (await api.get('/events')).data });
-  const { data: scores, isLoading } = useQuery({
+
+  const { data: events, isLoading: eventsLoading, isError: eventsError } = useQuery({
+    queryKey: ['events-minimal'],
+    queryFn: async () => (await api.get('/events')).data
+  });
+
+  const { data: scores, isLoading, isError } = useQuery({
     queryKey: ['scores', selectedEvent],
-    queryFn: async () => selectedEvent ? (await api.get(`/scores/event/${selectedEvent}`)).data : null,
+    queryFn: async () => selectedEvent ? (await api.get(`/scores/event/${selectedEvent}`)).data : [],
     enabled: !!selectedEvent
   });
+
+  const eventList: Event[] = Array.isArray(events) ? events : [];
+  // The API returns the participant score rows directly as an array, not { matrix: [...] }.
+  const scoreRows: ScoreEntry[] = Array.isArray(scores) ? scores : [];
+  const judges = scoreRows[0]?.judge_scores ?? [];
 
   return (
     <div className="space-y-6">
       <h2 className="text-2xl font-bold">Scores Overview</h2>
       <div className="card p-4">
         <label className="form-label">Select Event</label>
-        <select value={selectedEvent} onChange={e => setSelectedEvent(e.target.value)} className="form-input max-w-md">
-          <option value="">-- Choose Event --</option>
-          {events?.map((e: Event) => <option key={e.id} value={e.id}>{e.name}</option>)}
-        </select>
+        {eventsLoading ? <LoadingSpinner /> : (
+          <select value={selectedEvent} onChange={e => setSelectedEvent(e.target.value)} className="form-input max-w-md">
+            <option value="">-- Choose Event --</option>
+            {eventList.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
+          </select>
+        )}
+        {eventsError && <p className="text-sm text-red-600 mt-2">Unable to load events. Please refresh and try again.</p>}
       </div>
 
       {selectedEvent && (
         <div className="card !p-0">
-          {isLoading ? <LoadingSpinner /> : (
+          {isLoading ? <LoadingSpinner /> : isError ? (
+            <p className="text-center py-6 text-red-600">Unable to load scores for this event. Please try again.</p>
+          ) : (
             <div className="table-container border-0 rounded-none">
               <table className="table">
                 <thead>
                   <tr>
                     <th>Chest #</th><th>Student</th>
-                    {scores?.matrix?.[0]?.judge_scores?.map((j: any) => <th key={j.judge_id}>{j.judge_name}</th>)}
+                    {judges.map(j => <th key={j.judge_id}>{j.judge_name}</th>)}
                     <th className="bg-indigo-50 font-bold text-indigo-900">Average</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {scores?.matrix?.map((row: ScoreEntry) => (
+                  {scoreRows.map(row => (
                     <tr key={row.student_id}>
-                      <td>{row.chest_number}</td><td className="font-medium">{row.student_name}</td>
-                      {row.judge_scores.map(js => (
-                        <td key={js.judge_id} className={js.submitted ? 'text-green-600 font-medium' : 'text-gray-400'}>
-                          {js.submitted ? js.score : 'Pending'}
-                        </td>
-                      ))}
-                      <td className="bg-indigo-50/50 font-bold text-indigo-600">{row.avg_score !== null ? row.avg_score.toFixed(2) : '-'}</td>
+                      <td>{row.chest_number || '-'}</td>
+                      <td className="font-medium">{row.student_name}</td>
+                      {judges.map(judge => {
+                        const judgeScore = row.judge_scores?.find(score => score.judge_id === judge.judge_id);
+                        return (
+                          <td key={judge.judge_id} className={judgeScore?.submitted ? 'text-green-600 font-medium' : 'text-gray-400'}>
+                            {judgeScore?.submitted && judgeScore.score !== null ? judgeScore.score : 'Pending'}
+                          </td>
+                        );
+                      })}
+                      <td className="bg-indigo-50/50 font-bold text-indigo-600">
+                        {row.avg_score !== null ? row.avg_score.toFixed(2) : '-'}
+                      </td>
                     </tr>
                   ))}
-                  {!scores?.matrix?.length && <tr><td colSpan={10} className="text-center py-4">No scores found</td></tr>}
+                  {!scoreRows.length && <tr><td colSpan={Math.max(3, judges.length + 3)} className="text-center py-4">No participants or scores found for this event.</td></tr>}
                 </tbody>
               </table>
             </div>
