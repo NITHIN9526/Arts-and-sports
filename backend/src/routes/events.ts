@@ -95,7 +95,7 @@ router.get('/', authenticateToken, (req: any, res) => {
   }
 });
 
-router.get('/:id', authenticateToken, (req, res) => {
+router.get('/:id', authenticateToken, (req: any, res) => {
   try {
     const event = db.prepare(`
       SELECT e.*, c.name as category_name
