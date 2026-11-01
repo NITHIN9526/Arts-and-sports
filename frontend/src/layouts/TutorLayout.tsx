@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Routes, Route, NavLink, useNavigate, Navigate, useLocation } from 'react-router-dom';
+import React from 'react';
+import { Routes, Route, NavLink, useNavigate, Navigate } from 'react-router-dom';
 import { LayoutDashboard, Users, LogOut, Award, UserRound, KeyRound, UserCheck } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import api from '../lib/api';
@@ -30,7 +30,6 @@ function TutorHome() {
 export default function TutorLayout() {
   const { user, logout } = useAuthStore();
   const navigate = useNavigate();
-  const location = useLocation();
   const handleLogout = async () => {
     try { await api.post('/auth/logout'); } catch {}
     logout(); toast.success('Logged out successfully'); navigate('/login');
@@ -68,7 +67,7 @@ export default function TutorLayout() {
       <main className="flex-1 min-w-0 overflow-y-auto overscroll-y-contain p-3 sm:p-4 md:p-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-6">
         <Routes><Route index element={<TutorHome/>}/><Route path="students" element={<StudentsPage/>}/><Route path="students/:id" element={<StudentDetail/>}/><Route path="profile" element={<TutorAccountPage section="profile"/>}/><Route path="change-password" element={<TutorAccountPage section="password"/>}/><Route path="student-approvals" element={<TutorAccountPage section="approvals"/>}/><Route path="*" element={<Navigate to="/tutor" replace/>}/></Routes>
       </main>
-      <nav aria-label="Tutor navigation" className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-gray-200 grid grid-cols-3 z-30 safe-area-bottom">
+      <nav aria-label="Tutor navigation" className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-gray-200 grid grid-cols-5 z-30 safe-area-bottom">
         {navItems.map(item => (
           <NavLink key={item.to} to={item.to} end={item.end}
             className={({ isActive }) => `flex flex-col items-center justify-center min-h-14 py-2 text-[11px] sm:text-xs ${isActive ? 'text-indigo-700' : 'text-gray-500'}`}>
@@ -76,10 +75,6 @@ export default function TutorLayout() {
             <span className="mt-0.5">{item.label}</span>
           </NavLink>
         ))}
-        <button type="button" onClick={() => setMoreOpen(open => !open)} aria-expanded={moreOpen}
-          className={`flex flex-col items-center justify-center min-h-14 py-2 text-[11px] sm:text-xs ${moreOpen ? 'text-indigo-700' : 'text-gray-500'}`}>
-          <MoreHorizontal size={20}/><span className="mt-0.5">More</span>
-        </button>
       </nav>
     </div>
   </div>;
