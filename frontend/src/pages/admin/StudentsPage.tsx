@@ -250,7 +250,7 @@ export function StudentsPage() {
         {user?.role === 'tutor' && (
           <div className="md:hidden divide-y divide-gray-100">
             {data?.data?.map((s: Student) => (
-              <article key={s.id} className="p-4 space-y-3">
+              <article key={s.id} className="p-4 space-y-3 touch-manipulation">
                 <div className="flex items-start gap-3">
                   <input type="checkbox" aria-label={`Select ${s.name}`} className="mt-1 rounded border-gray-300" checked={selectedIds.has(s.id)} onChange={() => toggleSelect(s.id)} />
                   <div className="min-w-0 flex-1">
