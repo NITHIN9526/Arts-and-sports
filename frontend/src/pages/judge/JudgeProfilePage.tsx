@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Save, UserRound } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -8,7 +9,8 @@ import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 
 type JudgeProfile = { name: string; email: string | null; phone: string | null; username: string };
 
-export function JudgeProfilePage() {
+export function JudgeProfilePage({ onboarding = false }: { onboarding?: boolean }) {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const updateUser = useAuthStore(state => state.updateUser);
   const { data, isLoading, isError } = useQuery<JudgeProfile>({
@@ -27,6 +29,7 @@ export function JudgeProfilePage() {
       updateUser({ name: result.profile.name });
       queryClient.setQueryData(['judge-my-profile'], (current: JudgeProfile | undefined) => current ? { ...current, ...result.profile } : current);
       toast.success('Profile updated successfully');
+      if (onboarding) navigate('/judge', { replace: true });
     },
     onError: (error: any) => toast.error(error.response?.data?.error || 'Could not update profile')
   });
@@ -37,9 +40,10 @@ export function JudgeProfilePage() {
   return (
     <div className="max-w-2xl space-y-5">
       <div>
-        <h2 className="text-2xl font-bold text-gray-900">My Profile</h2>
-        <p className="text-sm text-gray-500 mt-1">Keep your contact details up to date.</p>
+        <h2 className="text-2xl font-bold text-gray-900">{onboarding ? 'Complete Your Judge Profile' : 'My Profile'}</h2>
+        <p className="text-sm text-gray-500 mt-1">{onboarding ? 'Before accessing judge features, please provide your full name, email address and phone number. All three fields are required.' : 'Keep your contact details up to date.'}</p>
       </div>
+      {onboarding && <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">Your judge account setup is not complete yet. Dashboard, events, scoring and results will become available after you save these details.</div>}
       <form className="card space-y-4" onSubmit={e => { e.preventDefault(); mutation.mutate(); }}>
         <div className="flex items-center gap-3 pb-3 border-b">
           <div className="w-11 h-11 rounded-full bg-blue-50 text-blue-700 flex items-center justify-center"><UserRound size={22}/></div>
@@ -50,16 +54,16 @@ export function JudgeProfilePage() {
           <input id="judge-name" required maxLength={100} className="form-input" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
         </div>
         <div>
-          <label htmlFor="judge-email" className="form-label">Email address</label>
-          <input id="judge-email" type="email" maxLength={254} className="form-input" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
+          <label htmlFor="judge-email" className="form-label">Email address *</label>
+          <input id="judge-email" type="email" required maxLength={254} className="form-input" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} />
         </div>
         <div>
-          <label htmlFor="judge-phone" className="form-label">Phone number</label>
-          <input id="judge-phone" type="tel" maxLength={20} autoComplete="tel" className="form-input" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} />
+          <label htmlFor="judge-phone" className="form-label">Phone number *</label>
+          <input id="judge-phone" type="tel" required maxLength={20} autoComplete="tel" className="form-input" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} />
         </div>
         <div className="flex justify-end pt-2">
-          <button type="submit" disabled={mutation.isPending || !form.name.trim()} className="btn-primary inline-flex items-center justify-center gap-2 w-full sm:w-auto">
-            <Save size={16}/>{mutation.isPending ? 'Saving...' : 'Save changes'}
+          <button type="submit" disabled={mutation.isPending || !form.name.trim() || !form.email.trim() || !form.phone.trim()} className="btn-primary inline-flex items-center justify-center gap-2 w-full sm:w-auto">
+            <Save size={16}/>{mutation.isPending ? 'Saving...' : onboarding ? 'Complete Profile & Continue' : 'Save changes'}
           </button>
         </div>
       </form>
