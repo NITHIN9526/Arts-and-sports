@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../lib/api';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { Event, Category } from '../../types';
@@ -9,14 +9,50 @@ import { Pagination } from '../../components/ui/Pagination';
 import { exportToExcel, exportToPDF } from '../../lib/exportUtils';
 import { Download, FileSpreadsheet, FileText as PdfIcon } from 'lucide-react';
 import { DEPARTMENTS, SEMESTERS } from '../../lib/constants';
+import toast from 'react-hot-toast';
 
 export function ResultsPage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [activeFilters, setActiveFilters] = useState<Record<string, string>>({});
+  const [selectedFinalizeEvent, setSelectedFinalizeEvent] = useState('');
+  const queryClient = useQueryClient();
 
   const { data: events } = useQuery({ queryKey: ['events-minimal'], queryFn: async () => (await api.get('/events')).data });
   const { data: categories } = useQuery({ queryKey: ['categories'], queryFn: async () => (await api.get('/categories')).data });
+  const eventList: Event[] = Array.isArray(events) ? events : [];
+  const pendingEvents = eventList.filter(event => !event.results_finalized && event.status !== 'cancelled');
+
+  const { data: judgeStatuses, isLoading: judgeStatusesLoading, isError: judgeStatusesError } = useQuery({
+    queryKey: ['judge-status', selectedFinalizeEvent],
+    queryFn: async () => (await api.get(`/scores/event/${selectedFinalizeEvent}/judge-status`)).data as { judge_name: string; submitted_count: number; total_participants: number; is_all_submitted: boolean }[],
+    enabled: !!selectedFinalizeEvent
+  });
+
+  const finalizeMutation = useMutation({
+    mutationFn: () => api.post(`/results/event/${selectedFinalizeEvent}/finalize`),
+    onSuccess: () => {
+      toast.success('Results finalized successfully. Certificates can now be issued.');
+      setSelectedFinalizeEvent('');
+      queryClient.invalidateQueries({ queryKey: ['events-minimal'] });
+      queryClient.invalidateQueries({ queryKey: ['results-global'] });
+      queryClient.invalidateQueries({ queryKey: ['scores'] });
+      queryClient.invalidateQueries({ queryKey: ['judge-status'] });
+    },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Unable to finalize results. Check judge submissions and try again.')
+  });
+
+  const handleFinalize = () => {
+    if (!selectedFinalizeEvent || finalizeMutation.isPending) return;
+    const incomplete = (judgeStatuses || []).filter(judge => !judge.is_all_submitted);
+    if (!judgeStatuses?.length || incomplete.length) {
+      toast.error('All assigned judges must submit scores for every eligible participant.');
+      return;
+    }
+    if (window.confirm('Finalize results for this event? This permanently locks score changes for the event. Please verify all scores and rankings before continuing.')) {
+      finalizeMutation.mutate();
+    }
+  };
 
   const filterConfig: FilterConfig[] = [
     { key: 'event_id', label: 'Event', options: events?.filter((e: Event) => e.results_finalized).map((e: Event) => ({ label: e.name, value: e.id.toString() })) || [] },
@@ -86,6 +122,58 @@ export function ResultsPage() {
           </div>
         </div>
       </div>
+
+      <section className="card space-y-4">
+        <div>
+          <h3 className="text-lg font-semibold">Finalize Event Results</h3>
+          <p className="text-sm text-gray-500 mt-1">Review every assigned judge's submission before publishing results. Finalization locks further score changes.</p>
+        </div>
+        {pendingEvents.length === 0 ? (
+          <p className="text-sm text-gray-500">There are no events awaiting result finalization.</p>
+        ) : (
+          <div className="flex flex-col sm:flex-row gap-3">
+            <select className="form-input max-w-xl" value={selectedFinalizeEvent} onChange={e => setSelectedFinalizeEvent(e.target.value)}>
+              <option value="">-- Select an event with pending results --</option>
+              {pendingEvents.map(event => <option key={event.id} value={event.id}>{event.name}</option>)}
+            </select>
+            <button type="button" className="btn-secondary" disabled={!selectedFinalizeEvent || judgeStatusesLoading} onClick={() => queryClient.invalidateQueries({ queryKey: ['judge-status', selectedFinalizeEvent] })}>
+              {judgeStatusesLoading ? 'Checking...' : 'Refresh Submission Status'}
+            </button>
+          </div>
+        )}
+        {selectedFinalizeEvent && (
+          <div className="space-y-3">
+            {judgeStatusesLoading ? <LoadingSpinner /> : judgeStatusesError ? (
+              <p className="text-sm text-red-600">Could not load judge submission status. Refresh and try again.</p>
+            ) : (
+              <>
+                {!judgeStatuses?.length ? <p className="text-sm text-red-600">No judges are assigned to this event. Assign judges before finalizing.</p> : (
+                  <div className="overflow-x-auto">
+                    <table className="table">
+                      <thead><tr><th>Judge</th><th>Submitted</th><th>Status</th></tr></thead>
+                      <tbody>
+                        {judgeStatuses.map((judge, index) => (
+                          <tr key={index}>
+                            <td>{judge.judge_name}</td>
+                            <td>{judge.submitted_count} / {judge.total_participants}</td>
+                            <td className={judge.is_all_submitted ? 'text-green-600 font-medium' : 'text-amber-600 font-medium'}>{judge.is_all_submitted ? 'Complete' : 'Pending'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <p className="text-sm text-gray-600">Finalization is available only when every assigned judge has submitted a valid score for every eligible participant.</p>
+                  <button type="button" className="btn-primary shrink-0" disabled={finalizeMutation.isPending || !judgeStatuses?.length || judgeStatuses.some(judge => !judge.is_all_submitted)} onClick={handleFinalize}>
+                    {finalizeMutation.isPending ? 'Finalizing...' : 'Finalize Results'}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </section>
 
       <FilterPanel 
         search={search}
