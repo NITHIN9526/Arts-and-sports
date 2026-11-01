@@ -27,10 +27,17 @@ export function CertificatePreview({ isOpen, onClose, cert, institutionName = 'S
 
   const handlePrint = () => {
     if (!certRef.current) return;
-    const content = certRef.current.innerHTML;
-    const w = window.open('', '_blank')!;
-    w.document.write(`<html><head><title>Certificate</title><style>body{margin:0;display:flex;justify-content:center;align-items:center;min-height:100vh;background:#fff;}</style></head><body>${content}</body></html>`);
-    w.document.close();
+    const w = window.open('', '_blank');
+    if (!w) return;
+    // Clone the rendered DOM rather than interpolating certificate values into HTML.
+    // This keeps untrusted values as text nodes and avoids document.write-based XSS.
+    w.opener = null;
+    const style = w.document.createElement('style');
+    style.textContent = 'body{margin:0;display:flex;justify-content:center;align-items:center;min-height:100vh;background:#fff;}';
+    w.document.head.appendChild(style);
+    w.document.title = 'Certificate';
+    w.document.body.appendChild(certRef.current.cloneNode(true));
+    w.focus();
     w.print();
   };
 
