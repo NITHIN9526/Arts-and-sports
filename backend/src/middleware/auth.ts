@@ -19,8 +19,8 @@ export function authenticateToken(req: any, res: Response, next: NextFunction) {
     const user = db.prepare('SELECT id, username, role, is_active, must_change_password FROM users WHERE id = ?').get(decoded.id) as any;
     const tutor = db.prepare('SELECT department_code, department_name, name FROM tutors WHERE user_id = ?').get(decoded.id) as any;
     if (!session || session.user_id !== decoded.id || !user?.is_active) return res.status(401).json({ error: 'Session expired or account disabled' });
-    req.user = { ...decoded, ...user, role: tutor ? 'tutor' : user.role, departmentCode: tutor?.department_code, departmentName: tutor?.department_name, mustChangePassword: !!user.must_change_password };
-    if (user.role !== 'student' && user.must_change_password && !['/change-password', '/logout'].includes(req.path)) {
+    req.user = { ...decoded, ...user, role: tutor ? 'tutor' : user.role, departmentCode: tutor?.department_code, departmentName: tutor?.department_name, mustChangePassword: tutor ? false : !!user.must_change_password };
+    if (!tutor && user.role !== 'student' && user.must_change_password && !['/change-password', '/logout'].includes(req.path)) {
       return res.status(403).json({ error: 'Change your password before continuing' });
     }
     next();
