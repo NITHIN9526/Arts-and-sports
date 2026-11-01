@@ -163,6 +163,9 @@ router.get('/me', authenticateToken, requireStudent, (req: any, res) => {
 
 router.get('/student/:studentId', authenticateToken, (req: any, res) => {
   try {
+    if (!['student', 'tutor', 'admin', 'superadmin'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     if (req.user.role === 'student') {
       const student = db.prepare('SELECT id FROM students WHERE user_id = ?').get(req.user.id) as { id: number };
       if (!student || student.id.toString() !== req.params.studentId) return res.status(403).json({ error: 'Forbidden' });
