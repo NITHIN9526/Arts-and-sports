@@ -7,7 +7,7 @@ import api from '../../lib/api';
 import { Student } from '../../types';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { X, Download, UserPlus, RotateCcw, Trash2, FileText as PdfIcon, FileSpreadsheet } from 'lucide-react';
+import { X, Download, UserPlus, RotateCcw, Trash2, FileText as PdfIcon, FileSpreadsheet, Eye } from 'lucide-react';
 import { DEPARTMENTS, SEMESTERS } from '../../lib/constants';
 import { exportToExcel, exportToPDF } from '../../lib/exportUtils';
 import { FilterPanel, FilterConfig } from '../../components/ui/FilterPanel';
@@ -247,7 +247,33 @@ export function StudentsPage() {
           )}
         </div>
 
-        <div className="table-container border-0 rounded-none">
+        {user?.role === 'tutor' && (
+          <div className="md:hidden divide-y divide-gray-100">
+            {data?.data?.map((s: Student) => (
+              <article key={s.id} className="p-4 space-y-3 touch-manipulation">
+                <div className="flex items-start gap-3">
+                  <input type="checkbox" aria-label={`Select ${s.name}`} className="mt-1 rounded border-gray-300" checked={selectedIds.has(s.id)} onChange={() => toggleSelect(s.id)} />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-gray-900 break-words">{s.name}</p>
+                    <p className="text-xs text-gray-500">{s.username}</p>
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-1 mt-2 text-xs text-gray-600">
+                      <span>Chest: <strong>{s.chest_number || '-'}</strong></span><span>PRN: <strong>{s.prn || '-'}</strong></span>
+                      <span>Semester: <strong>{s.semester || 1}</strong></span><span>Points: <strong>{(s as any).total_points || 0}</strong></span>
+                      <span className="col-span-2">Class: <strong>{s.department_code}{s.branch_code ? ` (${s.branch_code})` : ''} {s.division || ''}</strong></span>
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <button onClick={() => navigate(s.id.toString())} className="min-h-11 rounded-lg border border-gray-200 bg-white text-gray-700 flex items-center justify-center gap-1.5 text-sm font-medium"><Eye size={16}/> View</button>
+                  <button onClick={() => { if (confirm(`Reset password for ${s.name}?`)) resetPasswordMut.mutate(s.id); }} className="min-h-11 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 flex items-center justify-center gap-1.5 text-sm font-medium"><RotateCcw size={16}/> Reset</button>
+                  <button onClick={() => { if (confirm(`Deactivate ${s.name}? They will no longer be able to log in.`)) deactivateMut.mutate(s.id); }} className="min-h-11 rounded-lg border border-red-200 bg-red-50 text-red-700 flex items-center justify-center gap-1.5 text-sm font-medium"><Trash2 size={16}/> Deactivate</button>
+                </div>
+              </article>
+            ))}
+            {!data?.data?.length && <p className="text-center py-8 text-sm text-gray-500">No students found</p>}
+          </div>
+        )}
+        <div className={user?.role === 'tutor' ? 'table-container border-0 rounded-none hidden md:block' : 'table-container border-0 rounded-none'}>
           <table className="table">
             <thead>
               <tr>

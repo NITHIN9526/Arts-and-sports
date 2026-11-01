@@ -80,7 +80,7 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[90vh]">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[90dvh]">
         {/* Header */}
         <div className="bg-gradient-to-r from-emerald-700 to-teal-600 p-6 text-white shrink-0">
           <div className="flex items-center justify-between mb-1">
@@ -114,7 +114,7 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
           ))}
         </div>
 
-        <div className="p-6 overflow-y-auto">
+        <div className="p-4 sm:p-6 flex-1 mobile-modal-scroll">
           {step === 'input' ? (
             <>
               <p className="text-sm text-gray-500 mb-5">

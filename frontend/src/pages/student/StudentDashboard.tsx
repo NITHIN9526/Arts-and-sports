@@ -14,9 +14,9 @@ export function StudentDashboard() {
 
   return (
     <div className="space-y-6">
-      <div className="bg-emerald-700 text-white rounded-xl p-8 shadow-sm flex justify-between items-center">
+      <div className="bg-emerald-700 text-white rounded-xl p-5 sm:p-8 shadow-sm flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
         <div>
-          <h2 className="text-3xl font-bold mb-2">Welcome, {data?.profile?.name}!</h2>
+          <h2 className="text-2xl sm:text-3xl font-bold mb-2 break-words">Welcome, {data?.profile?.name}!</h2>
           <p className="text-emerald-100">Here's your sports and arts summary.</p>
         </div>
         <div className="hidden sm:block text-center bg-white/20 px-6 py-4 rounded-xl">
@@ -36,9 +36,9 @@ export function StudentDashboard() {
         <h3 className="font-bold text-lg mb-4">Recent Results</h3>
         <div className="space-y-3">
           {data?.results?.slice(0, 5).map((r: Result) => (
-            <div key={r.id} className="flex justify-between items-center p-3 border rounded-lg border-gray-100 bg-gray-50/50">
-              <div>
-                <p className="font-bold text-gray-900">{r.event_name}</p>
+            <div key={r.id} className="flex justify-between items-start gap-3 p-3 border rounded-lg border-gray-100 bg-gray-50/50">
+              <div className="min-w-0 flex-1">
+                <p className="font-bold text-gray-900 break-words">{r.event_name}</p>
                 <p className="text-xs text-gray-500">{r.category_name}</p>
               </div>
               <div className="text-right">

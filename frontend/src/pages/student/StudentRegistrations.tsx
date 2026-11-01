@@ -188,7 +188,7 @@ export function StudentRegistrations() {
       <div>
         <h3 className="font-semibold text-gray-700 mb-3">Active Registrations {activeRegs.length > 0 && <span className="ml-1 text-sm text-gray-400">({activeRegs.length})</span>}</h3>
         <div className="card !p-0">
-          <div className="table-container border-0 rounded-none">
+          <div className="table-container touch-scroll border-0 rounded-none">
             <table className="table">
               <thead>
                 <tr><th>Event</th><th>Category</th><th>Date</th><th>Status</th><th>Actions</th></tr>

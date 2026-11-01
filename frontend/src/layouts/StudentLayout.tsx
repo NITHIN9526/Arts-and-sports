@@ -81,14 +81,14 @@ export default function StudentLayout() {
   );
 
   return (
-    <div className="flex min-h-[100dvh] h-screen overflow-hidden bg-gray-50">
+    <div className="flex h-[100dvh] min-h-0 overflow-hidden bg-gray-50">
       <div className="hidden md:flex md:w-64 flex-col"><Sidebar /></div>
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
         <header className="bg-white border-b px-3 sm:px-4 py-3 flex items-center gap-3 sm:gap-4 min-h-14 shrink-0">
           <h1 className="font-semibold text-gray-800 flex-1 min-w-0 text-sm sm:text-base truncate">Student Portal</h1>
           <span className="text-sm text-gray-500 hidden sm:block">{user?.name}</span>
         </header>
-        <main className="flex-1 min-w-0 overflow-y-auto overscroll-y-contain p-3 sm:p-4 md:p-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-6">
+        <main className="app-scroll flex-1 min-w-0 overscroll-y-contain touch-scroll p-3 sm:p-4 md:p-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-6">
           <Routes>
             <Route index element={<StudentDashboard />} />
             <Route path="instructions" element={<InstructionsPage />} />

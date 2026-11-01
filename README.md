@@ -18,10 +18,7 @@ A full-stack web application for managing school/college sports, arts, and track
 
 ### 1. Install dependencies
 ```bash
-# Install root concurrently
 npm install
-
-# Install backend & frontend deps
 npm run install:all
 ```
 
@@ -30,13 +27,9 @@ npm run install:all
 npm run dev
 ```
 
-This starts:
-- **Backend API**: http://localhost:3001
-- **Frontend**: http://localhost:5173
+This starts the backend API at http://localhost:3001 and the frontend at http://localhost:5173.
 
-Open http://localhost:5173 in your browser.
-
-### Or start separately:
+### Or start separately
 ```bash
 # Terminal 1 — Backend
 cd backend && npm run dev
@@ -49,16 +42,19 @@ cd frontend && npm run dev
 
 ## Default Login Credentials
 
-| Role        | Username      | Password    | Notes                              |
-|-------------|---------------|-------------|----------------------------------  |
-| Super Admin | `superadmin`  | `Admin@123` | Full system access                 |
-| Admin 1     | `admin1`      | `Admin@123` | Manage students, events, judges    |
-| Admin 2     | `admin2`      | `Admin@123` | Manage students, events, judges    |
-| Judge 1     | `judge1`      | `Judge@123` | Score assigned events              |
-| Judge 2     | `judge2`      | `Judge@123` | Score assigned events              |
-| Student 1   | `student001`  | `123`       | Existing student policy retained|
-| Student 2   | `student002`  | `123`       | Existing student policy retained|
-| ...         | `student015`  | `123`       | 15 sample students total           |
+| Role | Username | Password | Notes |
+|---|---|---|---|
+| Super Admin | `superadmin` | `Admin@123` | Full system access |
+| Admin 1 | `admin1` | `Admin@123` | Manage students, events, judges |
+| Admin 2 | `admin2` | `Admin@123` | Manage students, events, judges |
+| Judge 1 | `judge1` | `Judge@123` | Score assigned events |
+| Judge 2 | `judge2` | `Judge@123` | Score assigned events |
+| Tutor | Set by admin | `Tutor@123` | Default password for newly created tutors |
+| Student 1 | `student001` | `123` | Existing student policy retained |
+| Student 2 | `student002` | `123` | Existing student policy retained |
+| ... | `student015` | `123` | 15 sample students total |
+
+**Tutor login:** An admin creates each tutor account and chooses its username. Unless a different password is entered during creation, the initial password is `Tutor@123`. There is no fixed default tutor username. Change this shared default before using the system in a real deployment.
 
 ---
 
@@ -74,7 +70,7 @@ project/
 │   │   ├── middleware/
 │   │   │   ├── auth.ts       # JWT middleware + role guards
 │   │   │   └── audit.ts      # Audit logging
-│   │   ├── routes/           # All API routes (16 files)
+│   │   ├── routes/           # API routes
 │   │   └── index.ts          # Express server entry
 │   ├── data/                 # SQLite DB file (auto-created)
 │   ├── uploads/              # Uploaded files
@@ -85,9 +81,9 @@ project/
 │   │   ├── pages/
 │   │   │   ├── Login.tsx
 │   │   │   ├── ForcePasswordChange.tsx
-│   │   │   ├── admin/        # 16 admin pages
-│   │   │   ├── judge/        # 4 judge pages
-│   │   │   └── student/      # 8 student pages
+│   │   │   ├── admin/
+│   │   │   ├── judge/
+│   │   │   └── student/
 │   │   ├── layouts/          # Role-specific layouts
 │   │   ├── components/       # Reusable UI components
 │   │   ├── store/            # Zustand auth store
@@ -96,7 +92,6 @@ project/
 │   └── package.json
 │
 └── package.json              # Root scripts
-
 ```
 
 ---
@@ -106,6 +101,7 @@ project/
 ### User Roles
 - **Super Admin** — Full system control, manage admins, audit logs, system settings
 - **Admin (x2)** — Manage students, events, judges, certificates, results
+- **Tutors** — Manage department student requests and view department students
 - **Judges** — Enter scores for assigned events (max 5 per event)
 - **Students** — View profile, register for events, see results & certificates
 
@@ -129,7 +125,7 @@ project/
 Base URL: `http://localhost:3001/api`
 
 | Module | Endpoints |
-|--------|-----------|
+|---|---|
 | Auth | `/auth/login`, `/auth/logout`, `/auth/change-password` |
 | Students | `/students` (CRUD + import/export) |
 | Admins | `/admins` (Super Admin only) |
@@ -153,8 +149,7 @@ Base URL: `http://localhost:3001/api`
 
 The SQLite database is automatically created at `backend/data/sports_arts.db` when the server starts for the first time. No database setup required.
 
-To reset the database (re-seed), simply delete `backend/data/sports_arts.db` and restart the server.
-
+To reset the database (re-seed), delete `backend/data/sports_arts.db` and restart the server.
 
 ## Demo branch fixes and verification
 
