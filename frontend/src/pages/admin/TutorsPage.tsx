@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { UserPlus, UserX, Pencil, X } from 'lucide-react';
+import { UserPlus, UserX, Pencil, X, UserCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../lib/api';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
@@ -42,6 +42,11 @@ export function TutorsPage() {
     setShowForm(false);
     setForm({ name: tutor.name || '', username: tutor.username || '', email: tutor.email || '', phone: tutor.phone || '', department_code: tutor.department_code || '', password: '' });
   };
+  const reactivate = useMutation({
+    mutationFn: (id: number) => api.put(`/tutors/${id}`, { is_active: true }),
+    onSuccess: () => { toast.success('Tutor reactivated'); queryClient.invalidateQueries({ queryKey: ['tutors'] }); },
+    onError: (error: any) => toast.error(error.response?.data?.error || 'Could not reactivate tutor')
+  });
   const deactivate = useMutation({
     mutationFn: (id: number) => api.delete(`/tutors/${id}`),
     onSuccess: () => { toast.success('Tutor deactivated'); queryClient.invalidateQueries({ queryKey: ['tutors'] }); },
@@ -64,7 +69,7 @@ export function TutorsPage() {
       <div className="sm:col-span-2 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => { setShowForm(false); setEditingTutor(null); }}>Cancel</button><button type="submit" className="btn-primary" disabled={create.isPending || update.isPending || !form.name.trim() || !form.username.trim() || !form.department_code}>{update.isPending ? 'Saving...' : create.isPending ? 'Creating...' : editingTutor ? 'Save Changes' : 'Create Tutor'}</button></div>
     </form>}
     <div className="card !p-0 overflow-hidden"><div className="table-container border-0 rounded-none"><table className="table"><thead><tr><th>Tutor</th><th>Username</th><th>Department</th><th>Contact</th><th>Status</th><th>Action</th></tr></thead><tbody>
-      {tutors?.map(t => <tr key={t.id}><td className="font-medium">{t.name}</td><td>{t.username}</td><td>{t.department_name} ({t.department_code})</td><td>{t.email || t.phone || '-'}</td><td><span className={`badge ${t.is_active ? 'badge-green' : 'badge-red'}`}>{t.is_active ? 'Active' : 'Inactive'}</span></td><td><div className="flex flex-wrap gap-2"><button onClick={() => startEdit(t)} className="btn-sm btn-secondary inline-flex items-center gap-1"><Pencil size={14}/> Edit</button><button disabled={!t.is_active || deactivate.isPending} onClick={() => { if (confirm(`Deactivate tutor ${t.name}?`)) deactivate.mutate(t.id); }} className="btn-sm btn-danger inline-flex items-center gap-1"><UserX size={14}/> Deactivate</button></div></td></tr>)}
+      {tutors?.map(t => <tr key={t.id}><td className="font-medium">{t.name}</td><td>{t.username}</td><td>{t.department_name} ({t.department_code})</td><td>{t.email || t.phone || '-'}</td><td><span className={`badge ${t.is_active ? 'badge-green' : 'badge-red'}`}>{t.is_active ? 'Active' : 'Inactive'}</span></td><td><div className="flex flex-wrap gap-2"><button onClick={() => startEdit(t)} className="btn-sm btn-secondary inline-flex items-center gap-1"><Pencil size={14}/> Edit</button>{t.is_active ? <button disabled={deactivate.isPending} onClick={() => { if (confirm(`Deactivate tutor ${t.name}?`)) deactivate.mutate(t.id); }} className="btn-sm btn-danger inline-flex items-center gap-1"><UserX size={14}/> Deactivate</button> : <button disabled={reactivate.isPending} onClick={() => { if (confirm(`Reactivate tutor ${t.name}?`)) reactivate.mutate(t.id); }} className="btn-sm btn-primary inline-flex items-center gap-1"><UserCheck size={14}/> Reactivate</button>}</div></td></tr>)}
       {!tutors?.length && <tr><td colSpan={6} className="text-center py-8 text-gray-500">No tutors created yet.</td></tr>}
     </tbody></table></div></div>
   </div>;
