@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Routes, Route, NavLink, useNavigate, Navigate, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Users, LogOut, Award, MoreHorizontal, X } from 'lucide-react';
+import { LayoutDashboard, Users, LogOut, Award, UserRound, KeyRound, UserCheck } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import api from '../lib/api';
 import toast from 'react-hot-toast';
@@ -28,7 +28,6 @@ function TutorHome() {
 }
 
 export default function TutorLayout() {
-  const [moreOpen, setMoreOpen] = useState(false);
   const { user, logout } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
@@ -40,7 +39,9 @@ export default function TutorLayout() {
   const navItems = [
     { to: '/tutor', label: 'Overview', icon: LayoutDashboard, end: true },
     { to: '/tutor/students', label: 'Students', icon: Users },
-    { to: '/tutor/account', label: 'My Account', icon: MoreHorizontal },
+    { to: '/tutor/profile', label: 'My Profile', icon: UserRound },
+    { to: '/tutor/change-password', label: 'Change Password', icon: KeyRound },
+    { to: '/tutor/student-approvals', label: 'Approve / Reject', icon: UserCheck },
   ];
 
   const Sidebar = () => (
@@ -65,20 +66,8 @@ export default function TutorLayout() {
         <span className="hidden sm:block text-sm text-gray-500 truncate max-w-48">{user?.name}</span>
       </header>
       <main className="flex-1 min-w-0 overflow-y-auto overscroll-y-contain p-3 sm:p-4 md:p-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-6">
-        <Routes><Route index element={<TutorHome/>}/><Route path="students" element={<StudentsPage/>}/><Route path="students/:id" element={<StudentDetail/>}/><Route path="account" element={<TutorAccountPage/>}/><Route path="*" element={<Navigate to="/tutor" replace/>}/></Routes>
+        <Routes><Route index element={<TutorHome/>}/><Route path="students" element={<StudentsPage/>}/><Route path="students/:id" element={<StudentDetail/>}/><Route path="profile" element={<TutorAccountPage section="profile"/>}/><Route path="change-password" element={<TutorAccountPage section="password"/>}/><Route path="student-approvals" element={<TutorAccountPage section="approvals"/>}/><Route path="*" element={<Navigate to="/tutor" replace/>}/></Routes>
       </main>
-      {moreOpen && (
-        <div className="md:hidden fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label="Tutor menu">
-          <button aria-label="Close menu" className="absolute inset-0 bg-black/40" onClick={() => setMoreOpen(false)} />
-          <section className="absolute bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-3 right-3 rounded-2xl bg-white shadow-2xl border border-gray-200 p-4">
-            <div className="flex items-center justify-between mb-3">
-              <div><h2 className="font-semibold text-gray-900">Account</h2><p className="text-sm text-gray-500">{user?.name} · {user?.departmentName || user?.departmentCode || 'Department Tutor'}</p></div>
-              <button onClick={() => setMoreOpen(false)} aria-label="Close menu" className="p-2 rounded-lg text-gray-500 hover:bg-gray-100"><X size={20} /></button>
-            </div>
-            <button onClick={() => { setMoreOpen(false); navigate("/tutor/account"); }} className="w-full flex items-center gap-3 rounded-xl p-3 text-sm font-medium bg-gray-50 text-gray-700 hover:bg-gray-100"><MoreHorizontal size={19}/><span>My Profile · Change Password · Approvals</span></button><button onClick={handleLogout} className="w-full mt-2 flex items-center gap-3 rounded-xl p-3 text-sm font-medium bg-gray-50 text-gray-700 hover:bg-gray-100"><LogOut size={19}/><span>Sign out</span></button>
-          </section>
-        </div>
-      )}
       <nav aria-label="Tutor navigation" className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-gray-200 grid grid-cols-3 z-30 safe-area-bottom">
         {navItems.map(item => (
           <NavLink key={item.to} to={item.to} end={item.end}
