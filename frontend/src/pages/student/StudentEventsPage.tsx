@@ -48,10 +48,10 @@ export function StudentEventsPage() {
       <h2 className="text-2xl font-bold">Upcoming Events</h2>
 
       {/* Dynamic category filter */}
-      <div className="flex gap-2 flex-wrap bg-gray-100 p-1 rounded-lg w-fit">
+      <div className="flex gap-2 flex-nowrap overflow-x-auto touch-scroll bg-gray-100 p-1 rounded-lg w-full sm:w-fit">
         {categories.map(f => (
           <button key={f} onClick={() => setFilter(f)}
-            className={`px-4 py-1.5 rounded-md text-sm font-medium transition-all ${filter === f ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}>
+            className={`shrink-0 min-h-11 px-4 py-2 rounded-md text-sm font-medium transition-all ${filter === f ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}>
             {f}
           </button>
         ))}
