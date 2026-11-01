@@ -63,14 +63,14 @@ export default function TutorLayout() {
     </aside>
   );
 
-  return <div className="flex min-h-[100dvh] h-screen overflow-hidden bg-gray-50">
+  return <div className="flex h-[100dvh] min-h-0 overflow-hidden bg-gray-50">
     <div className="hidden md:flex md:w-64 md:flex-shrink-0"><Sidebar /></div>
     <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
       <header className="bg-white border-b border-gray-200 px-3 sm:px-6 py-3 sm:py-4 flex items-center gap-3 min-h-14 shrink-0">
         <h1 className="font-semibold text-gray-800 text-sm sm:text-base truncate flex-1">Department Tutor Portal</h1>
         <span className="hidden sm:block text-sm text-gray-500 truncate max-w-48">{user?.name}</span>
       </header>
-      <main className="flex-1 min-w-0 overflow-y-auto overscroll-y-contain p-3 sm:p-4 md:p-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-6">
+      <main className="app-scroll flex-1 min-w-0 overscroll-y-contain touch-scroll p-3 sm:p-4 md:p-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-6">
         <Routes><Route index element={<TutorHome/>}/><Route path="students" element={<StudentsPage/>}/><Route path="students/:id" element={<StudentDetail/>}/><Route path="profile" element={<TutorAccountPage section="profile"/>}/><Route path="change-password" element={<TutorAccountPage section="password"/>}/><Route path="student-approvals" element={<TutorAccountPage section="approvals"/>}/><Route path="*" element={<Navigate to="/tutor" replace/>}/></Routes>
       </main>
       {moreOpen && (
