@@ -65,7 +65,7 @@ export default function TutorLayout() {
 
   return <div className="flex h-[100dvh] min-h-0 overflow-hidden bg-gray-50">
     <div className="hidden md:flex md:w-64 md:flex-shrink-0"><Sidebar /></div>
-    <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+    <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
       <header className="bg-white border-b border-gray-200 px-3 sm:px-6 py-3 sm:py-4 flex items-center gap-3 min-h-14 shrink-0">
         <h1 className="font-semibold text-gray-800 text-sm sm:text-base truncate flex-1">Department Tutor Portal</h1>
         <span className="hidden sm:block text-sm text-gray-500 truncate max-w-48">{user?.name}</span>
