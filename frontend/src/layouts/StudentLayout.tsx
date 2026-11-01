@@ -78,21 +78,21 @@ export default function StudentLayout() {
   );
 
   return (
-    <div className="flex h-screen overflow-hidden bg-gray-50">
+    <div className="flex min-h-[100dvh] h-screen overflow-hidden bg-gray-50">
       <div className="hidden md:flex md:w-64 flex-col"><Sidebar /></div>
       {sidebarOpen && (
         <div className="fixed inset-0 z-40 md:hidden">
           <div className="absolute inset-0 bg-black/50" onClick={() => setSidebarOpen(false)} />
-          <div className="absolute left-0 top-0 bottom-0 w-64 flex flex-col"><Sidebar /></div>
+          <div className="absolute left-0 top-0 bottom-0 w-[min(18rem,85vw)] flex flex-col shadow-2xl"><Sidebar /></div>
         </div>
       )}
       <div className="flex-1 flex flex-col overflow-hidden">
-        <header className="bg-white border-b px-4 py-3 flex items-center gap-4">
+        <header className="bg-white border-b px-3 sm:px-4 py-3 flex items-center gap-3 sm:gap-4 min-h-14 shrink-0">
           <button onClick={() => setSidebarOpen(true)} className="md:hidden p-2 rounded-lg text-gray-500"><Menu size={20} /></button>
-          <h1 className="font-semibold text-gray-800 flex-1">Student Portal</h1>
+          <h1 className="font-semibold text-gray-800 flex-1 min-w-0 text-sm sm:text-base truncate">Student Portal</h1>
           <span className="text-sm text-gray-500 hidden sm:block">{user?.name}</span>
         </header>
-        <main className="flex-1 overflow-y-auto p-4 md:p-6 pb-20 md:pb-6">
+        <main className="flex-1 min-w-0 overflow-y-auto overscroll-y-contain p-3 sm:p-4 md:p-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-6">
           <Routes>
             <Route index element={<StudentDashboard />} />
             <Route path="instructions" element={<InstructionsPage />} />
@@ -107,10 +107,10 @@ export default function StudentLayout() {
           </Routes>
         </main>
         {/* Mobile bottom nav */}
-        <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 flex z-30">
+        <nav aria-label="Student navigation" className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-gray-200 flex z-30 safe-area-bottom">
           {navItems.slice(0, 5).map(item => (
             <NavLink key={item.to} to={item.to} end={item.end}
-              className={({ isActive }) => `flex-1 flex flex-col items-center py-2 text-xs ${isActive ? 'text-emerald-600' : 'text-gray-400'}`}>
+              className={({ isActive }) => `flex-1 flex flex-col items-center justify-center min-h-14 py-2 text-[11px] sm:text-xs ${isActive ? 'text-emerald-700' : 'text-gray-500'}`}>
               <item.icon size={20} />
               <span className="mt-0.5 truncate max-w-full px-1">{item.label.split(' ')[0]}</span>
             </NavLink>
