@@ -4,7 +4,8 @@
 
 @layer base {
   * { @apply box-border; }
-  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; height: 100%; }\n  #root { min-height: 100%; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; min-height: 100%; }
+  body, #root { min-height: 100%; }
   body { @apply bg-gray-50 text-gray-900 font-sans antialiased; min-width: 320px; min-height: 100%; margin: 0; }
   button, input, select, textarea { font: inherit; }
   button, [role="button"], a { -webkit-tap-highlight-color: transparent; }
@@ -48,12 +49,16 @@
 
 @layer utilities {
   .safe-area-bottom { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
-  .touch-scroll { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-x pan-y; }\n  .app-scroll { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }\n  .mobile-modal-scroll { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+  .touch-scroll { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-x pan-y; }
+  .app-scroll { min-height: 0; overflow-y: auto; overscroll-behavior-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y; flex: 1 1 0%; }
+  .mobile-modal-scroll { min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 }
 
 @media (max-width: 640px) {
   .card { @apply rounded-lg p-4; }
   .table th, .table td { @apply px-3 py-3; }
-  .btn { @apply px-3; min-height: 44px; }\n  .btn-sm { min-height: 40px; }\n  .form-input { min-height: 46px; font-size: 16px; }
+  .btn { @apply px-3; min-height: 44px; }
+  .btn-sm { min-height: 40px; }
+  .form-input { min-height: 46px; font-size: 16px; }
   input, select, textarea { max-width: 100%; }
 }
