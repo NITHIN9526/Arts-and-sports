@@ -11,6 +11,9 @@ async function request(path,method='GET',body,token){const response=await fetch(
 async function login(username,password){const r=await request('/auth/login','POST',{username,password});assert.equal(r.status,200);return r.data.token;}
 test('security and complete competition workflow',async()=>{
  const admin=await login('admin1','Admin@123');const sa=await login('superadmin','Admin@123');let judge=await login('judge1','Judge@123');const judge2=await login('judge2','Judge@123');
+ // The judge middleware requires complete contact details; populate test-only fixture profiles.
+ db.prepare("UPDATE judges SET email='judge1@example.test', phone='9000000001' WHERE user_id=(SELECT id FROM users WHERE username='judge1')").run();
+ db.prepare("UPDATE judges SET email='judge2@example.test', phone='9000000002' WHERE user_id=(SELECT id FROM users WHERE username='judge2')").run();
  assert.equal((await request('/auth/admin-reset-password/1','POST',{},admin)).status,403);
  assert.equal((await request('/judges/available-users','GET',undefined,admin)).status,200);
  assert.equal((await request('/scores/event/1/judge','GET',undefined,judge)).status,200);

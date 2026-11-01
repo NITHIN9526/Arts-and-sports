@@ -1,4 +1,6 @@
 import React, { useRef } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import api from '../lib/api';
 import { Modal } from './ui/Modal';
 import { Download, Printer } from 'lucide-react';
 import { Certificate } from '../types';
@@ -13,6 +15,7 @@ interface CertificatePreviewProps {
 
 export function CertificatePreview({ isOpen, onClose, cert, institutionName = 'Springfield Academy' }: CertificatePreviewProps) {
   const certRef = useRef<HTMLDivElement>(null);
+  const { data: certificateAssets } = useQuery({ queryKey: ['certificate-assets'], queryFn: async () => (await api.get('/certificates/assets')).data as { signature: string | null; template: string | null }, enabled: isOpen });
 
   const handleDownload = async () => {
     if (!certRef.current || !cert) return;
@@ -58,7 +61,7 @@ export function CertificatePreview({ isOpen, onClose, cert, institutionName = 'S
 
         <div ref={certRef} style={{
           width: '100%', minHeight: 480,
-          background: 'linear-gradient(135deg, #fefce8 0%, #fff 50%, #eff6ff 100%)',
+          background: certificateAssets?.template ? `url(${certificateAssets.template}) center / 100% 100% no-repeat` : 'linear-gradient(135deg, #fefce8 0%, #fff 50%, #eff6ff 100%)',
           border: `8px solid ${color}`, borderRadius: 16,
           padding: '40px 60px', textAlign: 'center',
           fontFamily: 'Georgia, serif', position: 'relative'
@@ -100,6 +103,7 @@ export function CertificatePreview({ isOpen, onClose, cert, institutionName = 'S
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 32 }}>
             <div style={{ textAlign: 'center' }}>
               <div style={{ borderTop: '2px solid #9CA3AF', paddingTop: 8, width: 160 }}>
+                {certificateAssets?.signature && <img src={certificateAssets.signature} alt="Authorized signature" style={{ display: 'block', maxWidth: 140, maxHeight: 48, objectFit: 'contain', margin: '0 auto 4px' }} />}
                 <p style={{ fontSize: 12, color: '#6B7280' }}>Authorized Signature</p>
               </div>
             </div>

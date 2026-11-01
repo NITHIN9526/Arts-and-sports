@@ -80,6 +80,43 @@ router.get('/available-users', authenticateToken, requireAdmin, (req, res) => {
   }
 });
 
+// Judges can view and update only their own contact profile.
+router.get('/my/profile', authenticateToken, requireJudge, (req: any, res) => {
+  try {
+    const profile = db.prepare(`
+      SELECT j.id, j.name, j.email, j.phone, u.username
+      FROM judges j JOIN users u ON u.id = j.user_id
+      WHERE j.user_id = ?
+    `).get(req.user.id);
+    if (!profile) return res.status(404).json({ error: 'Judge profile not found' });
+    res.json(profile);
+  } catch {
+    res.status(500).json({ error: 'Failed to load judge profile' });
+  }
+});
+
+router.put('/my/profile', authenticateToken, requireJudge, (req: any, res) => {
+  const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+  const email = typeof req.body.email === 'string' ? req.body.email.trim() : '';
+  const phone = typeof req.body.phone === 'string' ? req.body.phone.trim() : '';
+  if (!name || !email || !phone) return res.status(400).json({ error: 'Name, email and phone number are required' });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address' });
+  if (!/^[+\d][\d\s().-]{5,19}$/.test(phone)) return res.status(400).json({ error: 'Enter a valid phone number' });
+  try {
+    const judge = db.prepare('SELECT id FROM judges WHERE user_id = ?').get(req.user.id) as { id: number } | undefined;
+    if (!judge) return res.status(404).json({ error: 'Judge profile not found' });
+    db.transaction(() => {
+      db.prepare('UPDATE judges SET name = ?, email = ?, phone = ? WHERE id = ?').run(name, email || null, phone || null, judge.id);
+      db.prepare('UPDATE users SET email = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(email || null, req.user.id);
+      logAction(req.user.id, 'UPDATE', 'judge_profile', String(judge.id), 'Judge updated own profile');
+    })();
+    res.json({ success: true, profile: { name, email, phone } });
+  } catch (e: any) {
+    if (String(e.code || '').includes('CONSTRAINT')) return res.status(409).json({ error: 'That email address is already in use' });
+    res.status(500).json({ error: 'Failed to update judge profile' });
+  }
+});
+
 router.get('/:id', authenticateToken, requireAdmin, (req, res) => {
   try {
     const judge = db.prepare(`

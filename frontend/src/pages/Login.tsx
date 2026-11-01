@@ -192,7 +192,7 @@ function RegisterForm({ onBackToLogin }: { onBackToLogin: () => void }) {
           ))}
         </select>
       </div>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label className="form-label">Gender</label>
           <select
@@ -216,7 +216,7 @@ function RegisterForm({ onBackToLogin }: { onBackToLogin: () => void }) {
           />
         </div>
       </div>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label className="form-label">Phone</label>
           <input

@@ -24,7 +24,7 @@ export function AdminDashboard() {
   return (
     <div className="space-y-6">
       <h2 className="text-2xl font-bold text-gray-900">Dashboard</h2>
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
         <StatCard label="Total Students" value={data.totalStudents || 0} icon={Users} color="indigo" />
         <StatCard label="Total Events" value={data.totalEvents || 0} icon={Calendar} color="blue" />
         <StatCard label="Judges" value={data.totalJudges || 0} icon={Gavel} color="purple" />

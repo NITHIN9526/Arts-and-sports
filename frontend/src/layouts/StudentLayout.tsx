@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Routes, Route, NavLink, useNavigate, Navigate } from 'react-router-dom';
-import { Menu, LogOut, LayoutDashboard, User, Calendar, ClipboardList, BarChart3, Award, FileText, KeyRound } from 'lucide-react';
+import { Routes, Route, NavLink, useNavigate, Navigate, useLocation } from 'react-router-dom';
+import { LogOut, LayoutDashboard, User, Calendar, ClipboardList, BarChart3, Award, FileText, KeyRound, MoreHorizontal, X } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useQuery } from '@tanstack/react-query';
 import api from '../lib/api';
@@ -17,14 +17,15 @@ import { InstructionsPage } from '../pages/InstructionsPage';
 import { BookOpen } from 'lucide-react';
 
 export default function StudentLayout() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const { user, logout } = useAuthStore();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const { data: invitations } = useQuery({
     queryKey: ['my-invitations'],
     queryFn: async () => (await api.get('/group-registrations/my-invitations')).data,
-    refetchInterval: 30000, // poll every 30s for new invitations
+    refetchInterval: 30000,
   });
   const pendingInviteCount: number = (invitations as any[])?.filter((i: any) => i.status === 'pending').length ?? 0;
 
@@ -44,6 +45,9 @@ export default function StudentLayout() {
     { to: '/student/certificates', label: 'Certificates', icon: FileText },
     { to: '/student/change-password', label: 'Change Password', icon: KeyRound },
   ];
+  const primaryMobileItems = [navItems[0], navItems[1], navItems[3], navItems[4]];
+  const moreMobileItems = [navItems[2], navItems[5], navItems[6], navItems[7], navItems[8]];
+  const isMoreRoute = moreMobileItems.some(item => location.pathname === item.to || location.pathname.startsWith(item.to + '/'));
 
   const Sidebar = () => (
     <div className="flex flex-col h-full bg-emerald-900 text-white">
@@ -56,8 +60,7 @@ export default function StudentLayout() {
       <nav className="flex-1 p-3 space-y-0.5 overflow-y-auto">
         {navItems.map(item => (
           <NavLink key={item.to} to={item.to} end={item.end}
-            className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
-            onClick={() => setSidebarOpen(false)}>
+            className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}>
             <item.icon size={18} /><span>{item.label}</span>
             {item.label === 'My Registrations' && pendingInviteCount > 0 && (
               <span className="ml-auto bg-red-500 text-white text-xs font-bold px-1.5 py-0.5 rounded-full min-w-[18px] text-center">
@@ -71,28 +74,21 @@ export default function StudentLayout() {
         <div className="flex items-center gap-3 px-3 py-2">
           <div className="w-8 h-8 bg-emerald-600 rounded-full flex items-center justify-center text-xs font-bold">{user?.name?.charAt(0)}</div>
           <div className="flex-1 min-w-0"><p className="text-sm font-medium truncate">{user?.name}</p><p className="text-xs text-emerald-300">Student</p></div>
-          <button onClick={handleLogout} className="p-1 text-emerald-300 hover:text-white"><LogOut size={16} /></button>
+          <button onClick={handleLogout} aria-label="Log out" className="p-2 text-emerald-300 hover:text-white"><LogOut size={18} /></button>
         </div>
       </div>
     </div>
   );
 
   return (
-    <div className="flex h-screen overflow-hidden bg-gray-50">
+    <div className="flex min-h-[100dvh] h-screen overflow-hidden bg-gray-50">
       <div className="hidden md:flex md:w-64 flex-col"><Sidebar /></div>
-      {sidebarOpen && (
-        <div className="fixed inset-0 z-40 md:hidden">
-          <div className="absolute inset-0 bg-black/50" onClick={() => setSidebarOpen(false)} />
-          <div className="absolute left-0 top-0 bottom-0 w-64 flex flex-col"><Sidebar /></div>
-        </div>
-      )}
       <div className="flex-1 flex flex-col overflow-hidden">
-        <header className="bg-white border-b px-4 py-3 flex items-center gap-4">
-          <button onClick={() => setSidebarOpen(true)} className="md:hidden p-2 rounded-lg text-gray-500"><Menu size={20} /></button>
-          <h1 className="font-semibold text-gray-800 flex-1">Student Portal</h1>
+        <header className="bg-white border-b px-3 sm:px-4 py-3 flex items-center gap-3 sm:gap-4 min-h-14 shrink-0">
+          <h1 className="font-semibold text-gray-800 flex-1 min-w-0 text-sm sm:text-base truncate">Student Portal</h1>
           <span className="text-sm text-gray-500 hidden sm:block">{user?.name}</span>
         </header>
-        <main className="flex-1 overflow-y-auto p-4 md:p-6 pb-20 md:pb-6">
+        <main className="flex-1 min-w-0 overflow-y-auto overscroll-y-contain p-3 sm:p-4 md:p-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-6">
           <Routes>
             <Route index element={<StudentDashboard />} />
             <Route path="instructions" element={<InstructionsPage />} />
@@ -106,15 +102,43 @@ export default function StudentLayout() {
             <Route path="*" element={<Navigate to="" replace />} />
           </Routes>
         </main>
-        {/* Mobile bottom nav */}
-        <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 flex z-30">
-          {navItems.slice(0, 5).map(item => (
+
+        {moreOpen && (
+          <div className="md:hidden fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label="More student pages">
+            <button aria-label="Close More menu" className="absolute inset-0 bg-black/40" onClick={() => setMoreOpen(false)} />
+            <section className="absolute bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-3 right-3 rounded-2xl bg-white shadow-2xl border border-gray-200 p-4">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="font-semibold text-gray-900">More</h2>
+                <button onClick={() => setMoreOpen(false)} aria-label="Close menu" className="p-2 rounded-lg text-gray-500 hover:bg-gray-100"><X size={20} /></button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {moreMobileItems.map(item => (
+                  <NavLink key={item.to} to={item.to} onClick={() => setMoreOpen(false)}
+                    className={({ isActive }) => `flex items-center gap-3 rounded-xl p-3 text-sm font-medium ${isActive ? 'bg-emerald-50 text-emerald-800' : 'bg-gray-50 text-gray-700 hover:bg-gray-100'}`}>
+                    <item.icon size={19} /><span>{item.label}</span>
+                  </NavLink>
+                ))}
+                <button onClick={handleLogout} className="flex items-center gap-3 rounded-xl p-3 text-sm font-medium bg-gray-50 text-gray-700 hover:bg-gray-100">
+                  <LogOut size={19} /><span>Log out</span>
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
+
+        <nav aria-label="Student navigation" className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-gray-200 grid grid-cols-5 z-30 safe-area-bottom">
+          {primaryMobileItems.map(item => (
             <NavLink key={item.to} to={item.to} end={item.end}
-              className={({ isActive }) => `flex-1 flex flex-col items-center py-2 text-xs ${isActive ? 'text-emerald-600' : 'text-gray-400'}`}>
+              className={({ isActive }) => `flex flex-col items-center justify-center min-h-14 py-2 text-[11px] sm:text-xs ${isActive ? 'text-emerald-700' : 'text-gray-500'}`}>
               <item.icon size={20} />
-              <span className="mt-0.5 truncate max-w-full px-1">{item.label.split(' ')[0]}</span>
+              <span className="mt-0.5 truncate max-w-full px-1">{item.label === 'My Registrations' ? 'Registrations' : item.label}</span>
             </NavLink>
           ))}
+          <button type="button" onClick={() => setMoreOpen(open => !open)} aria-expanded={moreOpen}
+            className={`flex flex-col items-center justify-center min-h-14 py-2 text-[11px] sm:text-xs ${moreOpen || isMoreRoute ? 'text-emerald-700' : 'text-gray-500'}`}>
+            <MoreHorizontal size={20} />
+            <span className="mt-0.5">More</span>
+          </button>
         </nav>
       </div>
     </div>

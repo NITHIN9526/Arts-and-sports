@@ -6,6 +6,48 @@ import { logAction } from '../middleware/audit';
 
 const router = express.Router();
 
+
+const CERTIFICATE_ASSET_KEYS = {
+  signature: 'certificate_signature_data',
+  template: 'certificate_template_data'
+} as const;
+
+// Certificate artwork is stored as data URLs so no public upload directory is exposed.
+router.get('/assets', authenticateToken, requireAdmin, (_req, res) => {
+  try {
+    const rows = db.prepare('SELECT key, value FROM system_settings WHERE key IN (?, ?)')
+      .all(CERTIFICATE_ASSET_KEYS.signature, CERTIFICATE_ASSET_KEYS.template) as { key: string; value: string }[];
+    const assets: Record<string, string | null> = { signature: null, template: null };
+    for (const row of rows) {
+      if (row.key === CERTIFICATE_ASSET_KEYS.signature) assets.signature = row.value;
+      if (row.key === CERTIFICATE_ASSET_KEYS.template) assets.template = row.value;
+    }
+    res.json(assets);
+  } catch {
+    res.status(500).json({ error: 'Could not load certificate assets' });
+  }
+});
+
+router.put('/assets/:assetType', authenticateToken, requireAdmin, (req: any, res) => {
+  const key = CERTIFICATE_ASSET_KEYS[req.params.assetType as keyof typeof CERTIFICATE_ASSET_KEYS];
+  const imageData = req.body?.imageData;
+  if (!key) return res.status(400).json({ error: 'Unknown certificate asset type' });
+  if (typeof imageData !== 'string' || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(imageData)) {
+    return res.status(400).json({ error: 'Upload a PNG, JPG or WebP image' });
+  }
+  if (imageData.length > 900_000) return res.status(413).json({ error: 'Image is too large. Please use an image under 650 KB.' });
+  try {
+    db.prepare(`INSERT INTO system_settings (key, value, updated_by, updated_at)
+      VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by, updated_at=CURRENT_TIMESTAMP`)
+      .run(key, imageData, req.user.id);
+    logAction(req.user.id, 'UPDATE', 'certificate_asset', req.params.assetType, `Updated certificate ${req.params.assetType}`);
+    res.json({ success: true });
+  } catch {
+    res.status(500).json({ error: 'Could not save certificate asset' });
+  }
+});
+
 router.get('/', authenticateToken, requireAdmin, (req: any, res) => {
   const studentId = req.query.student_id as string;
   const eventId = req.query.event_id as string;
