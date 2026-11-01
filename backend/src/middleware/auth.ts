@@ -40,7 +40,17 @@ export function requireRole(...roles: string[]) {
 
 export const requireAdmin = requireRole('admin', 'superadmin');
 export const requireSuperAdmin = requireRole('superadmin');
-export const requireJudge = requireRole('judge');
+export const requireJudge = (req: any, res: Response, next: NextFunction) => {
+  if (!req.user || req.user.role !== 'judge') return res.status(403).json({ error: 'Forbidden' });
+  // The judge must complete their contact details before using judge features.
+  // Keep the self-profile endpoint accessible so they can finish setup.
+  if (req.path === '/my/profile') return next();
+  const profile = db.prepare('SELECT name, email, phone FROM judges WHERE user_id = ?').get(req.user.id) as any;
+  if (!profile || !String(profile.name || '').trim() || !String(profile.email || '').trim() || !String(profile.phone || '').trim()) {
+    return res.status(403).json({ error: 'Complete your judge profile (name, email and phone number) before continuing.', code: 'JUDGE_PROFILE_INCOMPLETE' });
+  }
+  next();
+};
 export const requireStudent = requireRole('student');
 export const requireStudentManager = requireRole('admin', 'superadmin', 'tutor');
 
