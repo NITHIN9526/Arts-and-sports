@@ -112,17 +112,28 @@ router.get('/:id', authenticateToken, (req, res) => {
       try { event.allowed_departments = JSON.parse(event.allowed_departments); } catch { event.allowed_departments = []; }
     }
 
-    event.judges = db.prepare(`
-      SELECT j.id, j.name 
-      FROM judge_assignments ja JOIN judges j ON ja.judge_id = j.id 
-      WHERE ja.event_id = ?
-    `).all(event.id);
+    const canViewRoster = ['admin', 'superadmin'].includes(req.user.role) ||
+      (req.user.role === 'judge' && !!db.prepare(`
+        SELECT 1 FROM judge_assignments ja
+        JOIN judges j ON j.id = ja.judge_id
+        WHERE ja.event_id = ? AND j.user_id = ?
+      `).get(event.id, req.user.id));
 
-    event.participants = db.prepare(`
-      SELECT s.id, s.name, s.chest_number, er.status as registration_status, er.approval_status
-      FROM event_registrations er JOIN students s ON er.student_id = s.id
-      WHERE er.event_id = ?
-    `).all(event.id);
+    if (canViewRoster) {
+      event.judges = db.prepare(`
+        SELECT j.id, j.name
+        FROM judge_assignments ja JOIN judges j ON ja.judge_id = j.id
+        WHERE ja.event_id = ?
+      `).all(event.id);
+      event.participants = db.prepare(`
+        SELECT s.id, s.name, s.chest_number, er.status as registration_status, er.approval_status
+        FROM event_registrations er JOIN students s ON er.student_id = s.id
+        WHERE er.event_id = ?
+      `).all(event.id);
+    } else {
+      event.judges = [];
+      event.participants = [];
+    }
 
     if (event.results_finalized) {
       event.results_summary = db.prepare(`
