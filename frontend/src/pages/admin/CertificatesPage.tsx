@@ -4,7 +4,7 @@ import api from '../../lib/api';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { CertificatePreview } from '../../components/CertificatePreview';
 import { Certificate } from '../../types';
-import { X, Award, Search } from 'lucide-react';
+import { X, Award, Search, Upload, Image as ImageIcon, PenLine } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '../../store/authStore';
 
@@ -65,6 +65,50 @@ function IssueCertModal({ onClose }: { onClose: () => void }) {
   );
 }
 
+
+function CertificateAssetUploads() {
+  const [saving, setSaving] = useState<'signature' | 'template' | null>(null);
+  const { data, refetch } = useQuery({
+    queryKey: ['certificate-assets'],
+    queryFn: async () => (await api.get('/certificates/assets')).data as { signature: string | null; template: string | null }
+  });
+
+  const upload = async (type: 'signature' | 'template', file?: File) => {
+    if (!file) return;
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) return toast.error('Choose a PNG, JPG or WebP image');
+    if (file.size > 650 * 1024) return toast.error('Image must be smaller than 650 KB');
+    const reader = new FileReader();
+    reader.onload = async () => {
+      setSaving(type);
+      try {
+        await api.put('/certificates/assets/' + type, { imageData: reader.result });
+        toast.success(type === 'signature' ? 'Digital signature uploaded' : 'Certificate template uploaded');
+        await refetch();
+      } catch (error: any) {
+        toast.error(error.response?.data?.error || 'Upload failed');
+      } finally { setSaving(null); }
+    };
+    reader.onerror = () => toast.error('Could not read the selected image');
+    reader.readAsDataURL(file);
+  };
+
+  return <section className="card space-y-4">
+    <div><h3 className="font-semibold text-gray-900">Certificate Design Assets</h3><p className="text-sm text-gray-500 mt-1">Upload the authorized signature and certificate background. PNG, JPG or WebP · max 650 KB each.</p></div>
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className="rounded-xl border border-gray-200 p-4 space-y-3">
+        <div className="flex items-center gap-2 font-medium"><PenLine size={18}/> Digital Signature</div>
+        {data?.signature && <img src={data.signature} alt="Current digital signature" className="h-20 max-w-full object-contain border rounded-lg p-2 bg-white"/>}
+        <label className="btn-secondary inline-flex items-center gap-2 cursor-pointer"><Upload size={16}/>{saving === 'signature' ? 'Uploading...' : 'Upload Signature'}<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" disabled={!!saving} onChange={e => { void upload('signature', e.target.files?.[0]); e.currentTarget.value = ''; }}/></label>
+      </div>
+      <div className="rounded-xl border border-gray-200 p-4 space-y-3">
+        <div className="flex items-center gap-2 font-medium"><ImageIcon size={18}/> Certificate Template</div>
+        {data?.template && <img src={data.template} alt="Current certificate template" className="w-full h-28 object-contain border rounded-lg p-2 bg-white"/>}
+        <label className="btn-secondary inline-flex items-center gap-2 cursor-pointer"><Upload size={16}/>{saving === 'template' ? 'Uploading...' : 'Upload Template'}<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" disabled={!!saving} onChange={e => { void upload('template', e.target.files?.[0]); e.currentTarget.value = ''; }}/></label>
+      </div>
+    </div>
+  </section>;
+}
+
 export function CertificatesPage() {
   const [selectedCert, setSelectedCert] = useState<Certificate | null>(null);
   const [showIssue, setShowIssue] = useState(false);
@@ -81,7 +125,7 @@ export function CertificatesPage() {
         <button onClick={() => setShowIssue(true)} className="btn-primary flex items-center gap-2"><Award size={16} /> Issue Certificate</button>
       </div>
 
-      <div className="card !p-0">
+      <CertificateAssetUploads />\n\n      <div className="card !p-0">
         {isLoading ? <LoadingSpinner /> : (
           <div className="table-container border-0 rounded-none">
             <table className="table">
