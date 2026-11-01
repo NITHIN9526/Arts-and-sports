@@ -99,9 +99,9 @@ router.put('/my/profile', authenticateToken, requireJudge, (req: any, res) => {
   const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
   const email = typeof req.body.email === 'string' ? req.body.email.trim() : '';
   const phone = typeof req.body.phone === 'string' ? req.body.phone.trim() : '';
-  if (!name) return res.status(400).json({ error: 'Name is required' });
-  if (email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address' });
-  if (phone && !/^[+\\d][\\d\\s().-]{5,19}$/.test(phone)) return res.status(400).json({ error: 'Enter a valid phone number' });
+  if (!name || !email || !phone) return res.status(400).json({ error: 'Name, email and phone number are required' });
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address' });
+  if (!/^[+\d][\d\s().-]{5,19}$/.test(phone)) return res.status(400).json({ error: 'Enter a valid phone number' });
   try {
     const judge = db.prepare('SELECT id FROM judges WHERE user_id = ?').get(req.user.id) as { id: number } | undefined;
     if (!judge) return res.status(404).json({ error: 'Judge profile not found' });
