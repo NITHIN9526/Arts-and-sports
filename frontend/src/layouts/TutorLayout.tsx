@@ -67,7 +67,7 @@ export default function TutorLayout() {
       <main className="flex-1 min-w-0 overflow-y-auto overscroll-y-contain p-3 sm:p-4 md:p-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-6">
         <Routes><Route index element={<TutorHome/>}/><Route path="students" element={<StudentsPage/>}/><Route path="students/:id" element={<StudentDetail/>}/><Route path="profile" element={<TutorAccountPage section="profile"/>}/><Route path="change-password" element={<TutorAccountPage section="password"/>}/><Route path="student-approvals" element={<TutorAccountPage section="approvals"/>}/><Route path="*" element={<Navigate to="/tutor" replace/>}/></Routes>
       </main>
-      <nav aria-label="Tutor navigation" className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-gray-200 grid grid-cols-5 z-30 safe-area-bottom">
+      <nav aria-label="Tutor navigation" className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-gray-200 grid grid-cols-6 z-30 safe-area-bottom">
         {navItems.map(item => (
           <NavLink key={item.to} to={item.to} end={item.end}
             className={({ isActive }) => `flex flex-col items-center justify-center min-h-14 py-2 text-[11px] sm:text-xs ${isActive ? 'text-indigo-700' : 'text-gray-500'}`}>
@@ -75,6 +75,11 @@ export default function TutorLayout() {
             <span className="mt-0.5">{item.label}</span>
           </NavLink>
         ))}
+        <button type="button" onClick={handleLogout}
+          className="flex flex-col items-center justify-center min-h-14 py-2 text-[11px] sm:text-xs text-gray-500 hover:text-red-600">
+          <LogOut size={20}/>
+          <span className="mt-0.5">Logout</span>
+        </button>
       </nav>
     </div>
   </div>;
