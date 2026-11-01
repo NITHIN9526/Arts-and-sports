@@ -1,8 +1,6 @@
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import { rateLimit } from 'express-rate-limit';
-import path from 'path';
-import fs from 'fs';
 import { initDB } from './db/database';
 
 import authRoutes from './routes/auth';
@@ -25,15 +23,48 @@ import groupRegistrationRoutes from './routes/group-registrations';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
+app.disable('x-powered-by');
+
+const configuredOrigins = process.env.APP_ORIGINS;
+if (process.env.NODE_ENV === 'production' && !configuredOrigins?.trim()) {
+  throw new Error('APP_ORIGINS must be configured in production');
+}
+const allowedOrigins = (configuredOrigins || 'http://localhost:5173,http://127.0.0.1:5173')
+  .split(',')
+  .map(origin => origin.trim())
+  .filter(Boolean);
+if (allowedOrigins.length === 0) throw new Error('APP_ORIGINS must contain at least one valid origin');
 
 app.use(cors({
-  origin: (process.env.APP_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173').split(',')
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+    return callback(new Error('Origin not allowed by CORS'));
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization']
 }));
-app.use(express.json({ limit: '10mb' }));
 
-const uploadsDir = path.join(__dirname, '../uploads');
-if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
-app.use('/uploads', express.static(uploadsDir));
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  if (process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
+
+app.use(express.json({ limit: '1mb' }));
+app.use('/api', rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many requests; try again later' }
+}));
 
 app.use('/api/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 50, skipSuccessfulRequests: true, message: { error: 'Too many login attempts; try again later' } }));
 app.use('/api/auth/register', rateLimit({ windowMs: 60 * 60 * 1000, limit: 30, message: { error: 'Too many registrations; try again later' } }));
@@ -59,15 +90,17 @@ app.use((req: Request, res: Response) => {
   res.status(404).json({ error: 'Route not found' });
 });
 
-app.use((err: any, req: Request, res: Response, next: NextFunction) => {
-  console.error(err.stack);
-  res.status(500).json({ error: err.message || 'Internal server error' });
+app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
+  if (process.env.NODE_ENV !== 'production') console.error(err);
+  if (err?.message === 'Origin not allowed by CORS') return res.status(403).json({ error: 'Origin not allowed' });
+  if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Request body is too large' });
+  res.status(500).json({ error: 'Internal server error' });
 });
 
 initDB();
 
 export { app };
 if (require.main === module) app.listen(PORT, process.env.HOST || '127.0.0.1', () => {
-  console.log(`🚀 Server running on http://0.0.0.0:${PORT}`);
+  console.log(`🚀 Server listening on port ${PORT}`);
 });
 
