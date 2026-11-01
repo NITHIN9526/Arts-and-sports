@@ -8,10 +8,10 @@ import { LoadingSpinner } from '../components/ui/LoadingSpinner';
 
 type PendingStudent = { user_id: number; username: string; student_id: number; student_code: string; prn: string; name: string; department_code: string; department_name: string; semester: number; phone?: string; email?: string };
 
-export default function TutorAccountPage() {
+export default function TutorAccountPage({ section = 'profile' }: { section?: 'profile' | 'password' | 'approvals' }) {
   const queryClient = useQueryClient();
   const { updateUser } = useAuthStore();
-  const [tab, setTab] = useState<'profile' | 'password' | 'approvals'>('profile');
+  const tab = section;
   const [profile, setProfile] = useState({ name: '', email: '', phone: '' });
   const [passwords, setPasswords] = useState({ currentPassword: '', newPassword: '', confirm: '' });
   const { isLoading: profileLoading } = useQuery({
@@ -45,11 +45,6 @@ export default function TutorAccountPage() {
   if (profileLoading) return <LoadingSpinner />;
   return <div className="space-y-5 max-w-4xl">
     <div><h2 className="text-2xl font-bold">Tutor Account</h2><p className="text-sm text-gray-500 mt-1">Manage your profile, password and department student registrations.</p></div>
-    <div className="flex flex-wrap gap-2">
-      <button onClick={() => setTab('profile')} className={`btn-sm ${tab === 'profile' ? 'btn-primary' : 'btn-secondary'}`}><UserRound size={14} className="inline mr-1"/> My Profile</button>
-      <button onClick={() => setTab('password')} className={`btn-sm ${tab === 'password' ? 'btn-primary' : 'btn-secondary'}`}><KeyRound size={14} className="inline mr-1"/> Change Password</button>
-      <button onClick={() => setTab('approvals')} className={`btn-sm ${tab === 'approvals' ? 'btn-primary' : 'btn-secondary'}`}>Approve / Reject Students</button>
-    </div>
     {tab === 'profile' && <form className="card space-y-4" onSubmit={e => { e.preventDefault(); saveProfile.mutate(); }}>
       <h3 className="font-semibold">My Profile</h3>
       <div><label className="form-label">Full name *</label><input className="form-input" required value={profile.name} onChange={e => setProfile({ ...profile, name: e.target.value })}/></div>
