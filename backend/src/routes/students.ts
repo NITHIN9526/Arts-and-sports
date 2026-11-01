@@ -127,8 +127,9 @@ router.get('/:id', authenticateToken, (req: any, res) => {
     `).get(req.params.id) as any;
 
     if (!student) return res.status(404).json({ error: 'Student not found' });
+    if (!['student', 'tutor', 'admin', 'superadmin'].includes(req.user.role)) return res.status(403).json({ error: 'Forbidden' });
 
-    if (req.user.role === 'tutor' && student.department_code !== req.user.departmentCode) return res.status(403).json({ error: 'You can only access students in your assigned department' });
+    if (req.user.role === 'tutor' && (!req.user.departmentCode || student.department_code !== req.user.departmentCode)) return res.status(403).json({ error: 'You can only access students in your assigned department' });
 
     if (req.user.role === 'student') {
       const myStudent = db.prepare('SELECT id FROM students WHERE user_id = ?').get(req.user.id) as any;
@@ -186,7 +187,10 @@ router.get('/', authenticateToken, requireStudentManager, (req: any, res) => {
     if (gender) { where += ` AND s.gender = ?`; params.push(gender); }
     const department = req.query.department as string;
     if (department) { where += ` AND s.department_code = ?`; params.push(department); }
-    if (req.user.role === 'tutor') { where += ` AND s.department_code = ?`; params.push(req.user.departmentCode); }
+    if (req.user.role === 'tutor') {
+      if (!req.user.departmentCode) return res.status(403).json({ error: 'Tutor department is not configured' });
+      where += ` AND s.department_code = ?`; params.push(req.user.departmentCode);
+    }
     if (req.query.status === 'active') { where += ` AND u.is_active = 1`; }
     if (req.query.status === 'inactive') { where += ` AND u.is_active = 0`; }
 
