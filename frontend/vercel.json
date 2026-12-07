@@ -1,5 +1,1 @@
-{
-  "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
-  ]
-}
+{"rewrites":[{"source":"/api/:path*","destination":"https://arts-and-sports-api.onrender.com/api/:path*"},{"source":"/(.*)","destination":"/index.html"}]}
