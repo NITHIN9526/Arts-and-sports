@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../lib/api';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
@@ -6,6 +6,7 @@ import { StatusBadge } from '../../components/ui/StatusBadge';
 import { formatDateTime } from '../../lib/utils';
 import { Event } from '../../types';
 import { GroupRegistrationModal } from '../../components/GroupRegistrationModal';
+import { useProgressiveList } from '../../hooks/useProgressiveList';
 import toast from 'react-hot-toast';
 import { Users, CalendarX } from 'lucide-react';
 
@@ -33,15 +34,16 @@ export function StudentEventsPage() {
 
   if (isLoading) return <LoadingSpinner />;
 
-  // Build dynamic category list from actual data
-  const categories = ['All', ...Array.from(new Set(
+  const categories = useMemo(() => ['All', ...Array.from(new Set(
     events?.map((e: Event) => e.category_name).filter((n): n is string => !!n) || []
-  ))];
+  ))], [events]);
 
-  const upcoming = events?.filter((e: Event) =>
+  const upcoming = useMemo(() => events?.filter((e: Event) =>
     e.status === 'upcoming' &&
     (filter === 'All' || e.category_name === filter)
-  );
+  ) || [], [events, filter]);
+
+  const progressive = useProgressiveList(upcoming, 24, 24);
 
   return (
     <div className="space-y-6">
@@ -58,7 +60,7 @@ export function StudentEventsPage() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {upcoming?.map((e: Event) => {
+        {progressive.visibleItems.map((e: Event) => {
           const isGroup = (e.group_size || 1) > 1;
           const isFull = (e.participant_count || 0) >= e.max_participants;
           const isPendingGroup = e.registration_status === 'pending_group';
@@ -140,13 +142,21 @@ export function StudentEventsPage() {
           );
         })}
 
-        {!upcoming?.length && (
+        {!upcoming.length && (
           <div className="col-span-full card text-center py-12 text-gray-400 flex flex-col items-center gap-3">
             <CalendarX size={40} className="opacity-40" />
             <p className="font-medium">{filter === 'All' ? 'No upcoming events at the moment.' : `No upcoming ${filter} events found.`}</p>
           </div>
         )}
       </div>
+
+      {progressive.hasMore && (
+        <div ref={progressive.sentinelRef} className="flex justify-center pt-2">
+          <button type="button" onClick={progressive.showMore} className="btn-secondary">
+            Load more events ({progressive.remainingCount} remaining)
+          </button>
+        </div>
+      )}
 
       {groupModalEvent && (
         <GroupRegistrationModal

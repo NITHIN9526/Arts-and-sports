@@ -12,6 +12,7 @@ const databasePath = process.env.DATABASE_PATH || path.join(dataDir, 'sports_art
 if (databasePath !== ':memory:') {
   fs.mkdirSync(path.dirname(path.resolve(databasePath)), { recursive: true, mode: 0o700 });
 }
+
 export const db = new Database(databasePath);
 // Enforce referential integrity and safer concurrent access for the local SQLite store.
 db.pragma('foreign_keys = ON');
@@ -19,6 +20,19 @@ db.pragma('busy_timeout = 5000');
 if (databasePath !== ':memory:') db.pragma('journal_mode = WAL');
 if (databasePath !== ':memory:' && fs.existsSync(databasePath)) {
   try { fs.chmodSync(databasePath, 0o600); } catch { /* Windows ACLs are managed by the host OS. */ }
+}
+
+export async function createDatabaseBackup(targetPath?: string): Promise<string> {
+  if (databasePath === ':memory:') {
+    throw new Error('Cannot backup an in-memory database');
+  }
+  const backupDir = path.join(dataDir, 'backups');
+  fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const dest = targetPath || path.join(backupDir, `sports_arts_${stamp}.db`);
+  await db.backup(dest);
+  try { fs.chmodSync(dest, 0o600); } catch { /* ignore */ }
+  return dest;
 }
 
 export function initDB() {
@@ -309,6 +323,198 @@ export function initDB() {
         BEGIN SELECT RAISE(ABORT, 'Competition roster is locked after scoring begins'); END;`);
     }
   }
+
+  // ── Upgrade tables: Sports Teams, Tournaments, Notifications ──
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sports_teams (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      sport TEXT NOT NULL,
+      department_code TEXT NOT NULL,
+      department_name TEXT NOT NULL,
+      captain_student_id INTEGER NOT NULL REFERENCES students(id),
+      max_members INTEGER NOT NULL DEFAULT 15,
+      allow_member_leave INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','inactive')),
+      created_by INTEGER REFERENCES users(id),
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(department_code, sport, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS sports_team_members (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      team_id INTEGER NOT NULL REFERENCES sports_teams(id) ON DELETE CASCADE,
+      student_id INTEGER NOT NULL REFERENCES students(id),
+      role TEXT NOT NULL DEFAULT 'member' CHECK(role IN ('captain','member')),
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','accepted','rejected','removed','left')),
+      invited_by INTEGER REFERENCES users(id),
+      invited_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      responded_at DATETIME,
+      UNIQUE(team_id, student_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS tournaments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      sport TEXT NOT NULL,
+      format TEXT NOT NULL CHECK(format IN ('knockout','league')),
+      department_scope TEXT,
+      start_date DATE,
+      end_date DATE,
+      venue TEXT,
+      status TEXT NOT NULL DEFAULT 'registration_open' CHECK(status IN ('draft','registration_open','ongoing','completed','cancelled')),
+      max_teams INTEGER NOT NULL DEFAULT 16,
+      win_points INTEGER NOT NULL DEFAULT 3,
+      draw_points INTEGER NOT NULL DEFAULT 1,
+      loss_points INTEGER NOT NULL DEFAULT 0,
+      winner_team_id INTEGER REFERENCES sports_teams(id),
+      runner_up_team_id INTEGER REFERENCES sports_teams(id),
+      created_by INTEGER REFERENCES users(id),
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS tournament_teams (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tournament_id INTEGER NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
+      team_id INTEGER NOT NULL REFERENCES sports_teams(id),
+      seed INTEGER,
+      status TEXT NOT NULL DEFAULT 'registered' CHECK(status IN ('registered','withdrawn')),
+      matches_played INTEGER NOT NULL DEFAULT 0,
+      wins INTEGER NOT NULL DEFAULT 0,
+      draws INTEGER NOT NULL DEFAULT 0,
+      losses INTEGER NOT NULL DEFAULT 0,
+      goals_for INTEGER NOT NULL DEFAULT 0,
+      goals_against INTEGER NOT NULL DEFAULT 0,
+      points INTEGER NOT NULL DEFAULT 0,
+      registered_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(tournament_id, team_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS tournament_matches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tournament_id INTEGER NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
+      round_number INTEGER NOT NULL DEFAULT 1,
+      round_name TEXT,
+      match_number INTEGER NOT NULL DEFAULT 1,
+      team_a_id INTEGER REFERENCES sports_teams(id),
+      team_b_id INTEGER REFERENCES sports_teams(id),
+      score_a INTEGER,
+      score_b INTEGER,
+      winner_team_id INTEGER REFERENCES sports_teams(id),
+      is_draw INTEGER NOT NULL DEFAULT 0,
+      match_date DATE,
+      match_time TEXT,
+      venue TEXT,
+      official_id INTEGER REFERENCES judges(id),
+      official_name TEXT,
+      status TEXT NOT NULL DEFAULT 'scheduled' CHECK(status IN ('scheduled','live','completed','bye','cancelled')),
+      next_match_id INTEGER REFERENCES tournament_matches(id),
+      next_slot TEXT CHECK(next_slot IN ('A','B')),
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      link TEXT,
+      entity_type TEXT,
+      entity_id TEXT,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS calendar_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL,
+      event_type TEXT NOT NULL CHECK(event_type IN ('arts','sports','track','tournament','deadline','general')),
+      department_code TEXT,
+      event_date DATE NOT NULL,
+      end_date DATE,
+      start_time TEXT,
+      end_time TEXT,
+      venue TEXT,
+      description TEXT,
+      academic_year TEXT,
+      linked_event_id INTEGER REFERENCES events(id) ON DELETE SET NULL,
+      linked_tournament_id INTEGER REFERENCES tournaments(id) ON DELETE SET NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_by INTEGER REFERENCES users(id),
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS certificate_verifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      certificate_id INTEGER NOT NULL REFERENCES certificates(id) ON DELETE CASCADE,
+      cert_id TEXT NOT NULL,
+      verification_code TEXT NOT NULL,
+      checked_by_user_id INTEGER REFERENCES users(id),
+      action TEXT NOT NULL CHECK(action IN ('issued','verified','public_lookup','revoked','restored')),
+      status_snapshot TEXT NOT NULL CHECK(status_snapshot IN ('valid','revoked')),
+      notes TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    -- Performance and uniqueness indexes
+    CREATE INDEX IF NOT EXISTS idx_students_dept ON students(department_code);
+    CREATE INDEX IF NOT EXISTS idx_students_prn ON students(prn);
+    CREATE INDEX IF NOT EXISTS idx_event_regs_event_approval ON event_registrations(event_id, approval_status, status);
+    CREATE INDEX IF NOT EXISTS idx_scores_event_judge ON scores(event_id, judge_id);
+    CREATE INDEX IF NOT EXISTS idx_results_event_final ON results(event_id, finalized);
+    CREATE INDEX IF NOT EXISTS idx_results_student_final ON results(student_id, finalized);
+    CREATE INDEX IF NOT EXISTS idx_teams_dept_sport ON sports_teams(department_code, sport, status);
+    CREATE INDEX IF NOT EXISTS idx_team_members_student ON sports_team_members(student_id, status);
+    CREATE INDEX IF NOT EXISTS idx_tournaments_sport_status ON tournaments(sport, status);
+    CREATE INDEX IF NOT EXISTS idx_tournament_matches_tid ON tournament_matches(tournament_id, round_number, match_number);
+    CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read, created_at);
+    CREATE INDEX IF NOT EXISTS idx_calendar_events_date ON calendar_events(event_date, is_active);
+    CREATE INDEX IF NOT EXISTS idx_cert_verifications_cert ON certificate_verifications(certificate_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_created_action ON audit_logs(created_at, action, entity_type);
+  `);
+
+  // Safe column additions for existing databases
+  runMigration(`ALTER TABLE events ADD COLUMN academic_year TEXT`);
+  runMigration(`ALTER TABLE events ADD COLUMN registration_deadline DATE`);
+  runMigration(`ALTER TABLE tournaments ADD COLUMN academic_year TEXT`);
+  runMigration(`ALTER TABLE certificates ADD COLUMN verification_code TEXT`);
+  runMigration(`ALTER TABLE certificates ADD COLUMN status TEXT NOT NULL DEFAULT 'valid'`);
+  runMigration(`ALTER TABLE certificates ADD COLUMN revoked_at DATETIME`);
+  runMigration(`ALTER TABLE certificates ADD COLUMN revoked_by INTEGER REFERENCES users(id)`);
+  runMigration(`ALTER TABLE certificates ADD COLUMN revoke_reason TEXT`);
+
+  // Ensure existing certificates receive deterministic unique verification codes
+  db.exec(`
+    UPDATE certificates
+    SET verification_code = 'VER-' || REPLACE(cert_id, 'CERT-', '')
+    WHERE verification_code IS NULL OR TRIM(verification_code) = '';
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_cert_verification_code ON certificates(verification_code);
+    CREATE INDEX IF NOT EXISTS idx_events_date_year ON events(date, academic_year, is_active);
+    CREATE INDEX IF NOT EXISTS idx_events_active_status ON events(is_active, status, category_id);
+    CREATE INDEX IF NOT EXISTS idx_tournaments_dates_year ON tournaments(start_date, academic_year, status);
+    CREATE INDEX IF NOT EXISTS idx_event_regs_student_status ON event_registrations(student_id, status, approval_status);
+    CREATE INDEX IF NOT EXISTS idx_judge_assign_judge ON judge_assignments(judge_id, event_id);
+    CREATE INDEX IF NOT EXISTS idx_cert_student ON certificates(student_id, status);
+    CREATE INDEX IF NOT EXISTS idx_group_members_student ON group_members(student_id, status);
+  `);
+
+  // Safe cleanup migration for removed QR attendance tables
+  db.exec(`
+    DROP TABLE IF EXISTS attendance_records;
+    DROP TABLE IF EXISTS qr_passes;
+  `);
+
+  // Safe default settings for new modules (never overwrites existing settings)
+  const insertIgnoreSetting = db.prepare('INSERT OR IGNORE INTO system_settings (key, value) VALUES (?, ?)');
+  insertIgnoreSetting.run('default_team_max_members', '15');
+  insertIgnoreSetting.run('allow_team_leave', 'true');
+  insertIgnoreSetting.run('supported_sports', JSON.stringify(['Football', 'Cricket', 'Volleyball', 'Basketball', 'Badminton', 'Table Tennis', 'Kabaddi', 'Throwball', 'Chess', 'Athletics Relay']));
+  insertIgnoreSetting.run('academic_year', '2026-2027');
 
 }
 

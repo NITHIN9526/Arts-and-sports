@@ -118,7 +118,44 @@ export function RegistrationsPage() {
       <div className="card !p-0">
         {isLoading ? <LoadingSpinner /> : (
           <>
-            <div className="table-container border-0 rounded-none">
+            <div className="md:hidden divide-y divide-gray-100">
+              {data?.data?.map((r: any) => (
+                <article key={r.id} className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-gray-900">{r.student_name}</p>
+                      <p className="text-xs text-gray-500 font-mono">Chest: {r.chest_number || '-'} · {r.prn}</p>
+                      <p className="text-xs text-gray-500">{r.department} (Sem {r.semester})</p>
+                    </div>
+                    <StatusBadge status={r.status} />
+                  </div>
+                  <div className="text-xs bg-gray-50 rounded-lg p-2.5 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-medium text-gray-900">{r.event_name}</p>
+                      <p className="text-gray-500">{r.category_name}</p>
+                    </div>
+                    <span className={`font-semibold shrink-0 ${r.approval_status === 'approved' ? 'text-emerald-700' : r.approval_status === 'rejected' ? 'text-red-700' : 'text-amber-700'}`}>
+                      {r.approval_status || 'approved'}
+                    </span>
+                  </div>
+                  {r.approval_status === 'pending' && r.status === 'registered' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button onClick={() => approveRegistrationMut.mutate(r)} className="btn-sm btn-primary flex items-center justify-center gap-1"><CheckCircle size={14}/> Approve</button>
+                      <button onClick={() => rejectRegistrationMut.mutate(r)} className="btn-sm btn-secondary flex items-center justify-center gap-1"><XCircle size={14}/> Reject</button>
+                    </div>
+                  )}
+                  {r.status === 'withdrawal_pending' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button onClick={() => approveWithdrawMut.mutate(r)} className="btn-sm btn-primary flex items-center justify-center gap-1"><CheckCircle size={14}/> Approve Withdraw</button>
+                      <button onClick={() => rejectWithdrawMut.mutate(r)} className="btn-sm btn-secondary flex items-center justify-center gap-1"><XCircle size={14}/> Reject Withdraw</button>
+                    </div>
+                  )}
+                </article>
+              ))}
+              {!data?.data?.length && <p className="text-center py-8 text-sm text-gray-500">No registrations found</p>}
+            </div>
+
+            <div className="hidden md:block table-container border-0 rounded-none">
               <table className="table">
                 <thead><tr><th>Student</th><th>PRN / Dept</th><th>Event</th><th>Status</th><th>Date</th><th>Actions</th></tr></thead>
                 <tbody>

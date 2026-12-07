@@ -26,8 +26,8 @@ function CategoryModal({ onClose, existing }: { onClose: () => void; existing?: 
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label={existing ? 'Edit Category' : 'Add Category'}>
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md flex flex-col max-h-[90dvh]">
         <div className="flex items-center justify-between p-6 border-b">
           <h2 className="text-xl font-bold">{existing ? 'Edit Category' : 'Add Category'}</h2>
           <button onClick={onClose} className="p-1 hover:bg-gray-100 rounded-lg"><X size={20} /></button>

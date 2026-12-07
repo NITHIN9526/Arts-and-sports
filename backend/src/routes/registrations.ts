@@ -2,6 +2,8 @@ import express from 'express';
 import { db } from '../db/database';
 import { authenticateToken, requireAdmin, requireStudent } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
+import { createNotification, getStudentUserId } from '../lib/notifications';
+import { invalidateCachePrefix } from '../lib/cache';
 
 const router = express.Router();
 
@@ -198,7 +200,21 @@ router.put('/event/:eventId/student/:studentId', authenticateToken, requireAdmin
       const result = db.prepare("UPDATE event_registrations SET approval_status = ? WHERE event_id = ? AND student_id = ? AND status NOT IN ('withdrawn','withdrawal_pending','pending_group')")
         .run(approval_status, req.params.eventId, req.params.studentId);
       if (!result.changes) return res.status(404).json({ error: 'Registration not found or not ready for approval' });
+      const studentUserId = getStudentUserId(Number(req.params.studentId));
+      const ev = db.prepare('SELECT name FROM events WHERE id = ?').get(req.params.eventId) as { name: string } | undefined;
+      if (studentUserId) {
+        createNotification({
+          userId: studentUserId,
+          type: approval_status === 'approved' ? 'registration_approved' : 'registration_rejected',
+          title: `Event Registration ${approval_status === 'approved' ? 'Approved' : 'Rejected'}`,
+          message: `Your registration for ${ev?.name || 'an event'} was ${approval_status}.`,
+          link: '/student/registrations',
+          entityType: 'event_registration',
+          entityId: `${req.params.eventId}-${req.params.studentId}`,
+        });
+      }
       logAction(req.user.id, 'UPDATE', 'event_registrations', `${req.params.studentId}-${req.params.eventId}`, `Participation registration ${approval_status}`);
+      invalidateCachePrefix('points:');
       return res.json({ success: true, approval_status });
     } catch (e: any) {
       return res.status(500).json({ error: e.message });
@@ -208,6 +224,7 @@ router.put('/event/:eventId/student/:studentId', authenticateToken, requireAdmin
   try {
     db.prepare('UPDATE event_registrations SET status = ? WHERE event_id = ? AND student_id = ?')
       .run(status, req.params.eventId, req.params.studentId);
+    invalidateCachePrefix('points:');
     res.json({ success: true });
   } catch (e: any) {
     res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });

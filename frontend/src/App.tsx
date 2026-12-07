@@ -1,12 +1,32 @@
-import React from 'react';
-import { Routes, Route, Navigate } from 'react-router-dom';
-import Login from './pages/Login';
-import ForcePasswordChange from './pages/ForcePasswordChange';
-import AdminLayout from './layouts/AdminLayout';
-import JudgeLayout from './layouts/JudgeLayout';
-import StudentLayout from './layouts/StudentLayout';
-import TutorLayout from './layouts/TutorLayout';
+import React, { Suspense, lazy, useEffect } from 'react';
+import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from './store/authStore';
+import { LoadingSpinner } from './components/ui/LoadingSpinner';
+import { lazyNamed } from './lib/lazyNamed';
+
+const Login = lazy(() => import('./pages/Login'));
+const ForcePasswordChange = lazy(() => import('./pages/ForcePasswordChange'));
+const AdminLayout = lazy(() => import('./layouts/AdminLayout'));
+const JudgeLayout = lazy(() => import('./layouts/JudgeLayout'));
+const StudentLayout = lazy(() => import('./layouts/StudentLayout'));
+const TutorLayout = lazy(() => import('./layouts/TutorLayout'));
+const VerifyCertificatePage = lazyNamed(() => import('./pages/VerifyCertificatePage'), 'VerifyCertificatePage');
+
+function RouteFallback() {
+  return (
+    <div className="min-h-[50vh] flex items-center justify-center">
+      <LoadingSpinner />
+    </div>
+  );
+}
+
+function ScrollToTopOnNavigate() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [pathname]);
+  return null;
+}
 
 function PrivateRoute({ children, allowedRoles }: { children: React.ReactNode, allowedRoles: string[] }) {
   const { token, user } = useAuthStore();
@@ -22,10 +42,15 @@ function PrivateRoute({ children, allowedRoles }: { children: React.ReactNode, a
 
 export default function App() {
   const { user } = useAuthStore();
-  
+
   return (
-    <Routes>
+    <>
+      <ScrollToTopOnNavigate />
+      <Suspense fallback={<RouteFallback />}>
+        <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/verify-certificate" element={<VerifyCertificatePage />} />
+      <Route path="/verify-certificate/:code" element={<VerifyCertificatePage />} />
       <Route path="/change-password" element={<ForcePasswordChange />} />
       
       <Route path="/superadmin/*" element={
@@ -65,6 +90,8 @@ export default function App() {
           <Navigate to="/login" replace />
         )
       } />
-    </Routes>
+        </Routes>
+      </Suspense>
+    </>
   );
 }

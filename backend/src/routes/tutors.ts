@@ -65,7 +65,7 @@ router.get('/my/profile', ...requireTutor, (req: any, res) => {
 router.put('/my/profile', ...requireTutor, (req: any, res) => {
   const { name, email, phone } = req.body || {};
   if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'Name is required' });
-  if (email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address' });
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address' });
   try {
     db.prepare('UPDATE tutors SET name = ?, email = ?, phone = ? WHERE user_id = ?')
       .run(name.trim(), email || null, phone || null, req.user.id);

@@ -1,7 +1,9 @@
 import express from 'express';
-import { db } from '../db/database';
+import path from 'path';
+import { db, createDatabaseBackup } from '../db/database';
 import { authenticateToken, requireAdmin, requireSuperAdmin } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
+import { invalidateCachePrefix } from '../lib/cache';
 
 const router = express.Router();
 
@@ -27,10 +29,22 @@ router.put('/', authenticateToken, requireSuperAdmin, (req: any, res) => {
         stmt.run(key, String(value), req.user.id);
       }
     })();
+    invalidateCachePrefix('teams:', 'points:');
     logAction(req.user.id, 'UPDATE', 'system_settings', 'ALL', 'Updated settings');
     res.json({ success: true });
   } catch (e: any) {
     res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+  }
+});
+
+router.post('/backup', authenticateToken, requireSuperAdmin, async (req: any, res) => {
+  try {
+    const backupPath = await createDatabaseBackup();
+    const filename = path.basename(backupPath);
+    logAction(req.user.id, 'BACKUP', 'database', filename, `Created database backup ${filename}`);
+    res.status(201).json({ success: true, filename });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message || 'Database backup failed' });
   }
 });
 

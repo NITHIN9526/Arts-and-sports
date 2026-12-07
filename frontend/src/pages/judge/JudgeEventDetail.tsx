@@ -1,16 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../lib/api';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, CheckCircle } from 'lucide-react';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import toast from 'react-hot-toast';
 
 export function JudgeEventDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [scores, setScores] = useState<Record<number, {score: string, remarks: string}>>({});
+  const [scores, setScores] = useState<Record<number, { score: string; remarks: string }>>({});
+  const [confirmSubmit, setConfirmSubmit] = useState(false);
 
   const { data: event } = useQuery({ queryKey: ['event', id], queryFn: async () => (await api.get(`/events/${id}`)).data });
   const { data: participants, isLoading } = useQuery({
@@ -26,17 +28,29 @@ export function JudgeEventDetail() {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const payload = Object.entries(scores).map(([student_id, val]) => ({ student_id: Number(student_id), score: val.score === '' ? null : Number(val.score), remarks: val.remarks }));
+      const payload = Object.entries(scores).map(([student_id, val]) => ({
+        student_id: Number(student_id),
+        score: val.score === '' ? null : Number(val.score),
+        remarks: val.remarks,
+      }));
       await api.put(`/scores/event/${id}/judge`, { scores: payload });
     },
-    onSuccess: () => { toast.success('Scores saved'); queryClient.invalidateQueries({ queryKey: ['judge-scores', id] }); },
-    onError: () => toast.error('Failed to save scores')
+    onSuccess: () => { toast.success('Draft scores saved'); queryClient.invalidateQueries({ queryKey: ['judge-scores', id] }); },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to save scores')
   });
 
   const submitMutation = useMutation({
-    mutationFn: async () => { await saveMutation.mutateAsync(); return api.post(`/scores/event/${id}/submit`); },
-    onSuccess: () => { toast.success('Scores submitted successfully!'); queryClient.invalidateQueries({ queryKey: ['judge-scores', id] }); },
-    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to submit')
+    mutationFn: async () => {
+      await saveMutation.mutateAsync();
+      return api.post(`/scores/event/${id}/submit`);
+    },
+    onSuccess: () => {
+      setConfirmSubmit(false);
+      toast.success('Final scores submitted and locked!');
+      queryClient.invalidateQueries({ queryKey: ['judge-scores', id] });
+      queryClient.invalidateQueries({ queryKey: ['judge-dashboard'] });
+    },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to submit scores')
   });
 
   if (isLoading) return <LoadingSpinner />;
@@ -47,27 +61,68 @@ export function JudgeEventDetail() {
     <div className="space-y-6">
       <div className="flex items-center gap-4">
         <button onClick={() => navigate('..')} className="p-2 bg-white rounded-lg border shadow-sm hover:bg-gray-50"><ArrowLeft size={20} /></button>
-        <h2 className="text-2xl font-bold flex-1">{event?.name} - Scoring</h2>
+        <div className="flex-1 min-w-0">
+          <h2 className="text-xl sm:text-2xl font-bold truncate">{event?.name} - Scoring</h2>
+          <p className="text-xs text-gray-500">{event?.date || 'Date TBD'} {event?.time || ''} {event?.venue ? `· ${event.venue}` : ''}</p>
+        </div>
       </div>
 
-      <div className="card !p-0">
+      {/* Mobile card scoring layout */}
+      <div className="md:hidden space-y-3">
+        {participants?.map((p: any) => (
+          <div key={p.student_id} className="card space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="font-bold text-gray-900">{p.student_name}</p>
+              <span className="badge badge-indigo font-mono">{p.chest_number || '-'}</span>
+            </div>
+            <div>
+              <label className="form-label">Score (0 - 100)</label>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.1"
+                disabled={isSubmitted}
+                value={scores[p.student_id]?.score ?? ''}
+                onChange={e => setScores(s => ({ ...s, [p.student_id]: { ...s[p.student_id], score: e.target.value } }))}
+                className="form-input"
+              />
+            </div>
+            <div>
+              <label className="form-label">Remarks</label>
+              <input
+                type="text"
+                disabled={isSubmitted}
+                value={scores[p.student_id]?.remarks ?? ''}
+                onChange={e => setScores(s => ({ ...s, [p.student_id]: { ...s[p.student_id], remarks: e.target.value } }))}
+                className="form-input"
+                placeholder="Optional remarks"
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Desktop table scoring layout */}
+      <div className="hidden md:block card !p-0">
         <div className="table-container border-0 rounded-none">
           <table className="table">
             <thead><tr><th>Chest #</th><th>Student</th><th>Score (0-100)</th><th>Remarks</th></tr></thead>
             <tbody>
               {participants?.map((p: any) => (
                 <tr key={p.student_id}>
-                  <td>{p.chest_number}</td><td className="font-medium">{p.student_name}</td>
+                  <td className="font-mono">{p.chest_number}</td>
+                  <td className="font-medium">{p.student_name}</td>
                   <td>
                     <input type="number" min="0" max="100" step="0.1" disabled={isSubmitted}
                       value={scores[p.student_id]?.score ?? ''}
-                      onChange={e => setScores(s => ({...s, [p.student_id]: {...s[p.student_id], score: e.target.value}}))}
+                      onChange={e => setScores(s => ({ ...s, [p.student_id]: { ...s[p.student_id], score: e.target.value } }))}
                       className="form-input max-w-[120px]" />
                   </td>
                   <td>
                     <input type="text" disabled={isSubmitted}
                       value={scores[p.student_id]?.remarks ?? ''}
-                      onChange={e => setScores(s => ({...s, [p.student_id]: {...s[p.student_id], remarks: e.target.value}}))}
+                      onChange={e => setScores(s => ({ ...s, [p.student_id]: { ...s[p.student_id], remarks: e.target.value } }))}
                       className="form-input" placeholder="Optional" />
                   </td>
                 </tr>
@@ -75,19 +130,37 @@ export function JudgeEventDetail() {
             </tbody>
           </table>
         </div>
-        <div className="p-4 border-t bg-gray-50 flex justify-end gap-3">
-          {!isSubmitted ? (
-            <>
-              <button onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending} className="btn-secondary">Save Draft</button>
-              <button onClick={() => { if(confirm('Submit final scores? You cannot edit them after.')) submitMutation.mutate(); }}
-                disabled={submitMutation.isPending || saveMutation.isPending || !participants?.length} className="btn-primary">Submit Final Scores</button>
-            </>
-          ) : (
-            <span className="text-green-600 font-bold flex items-center gap-2">✓ Scores Submitted</span>
-          )}
-        </div>
       </div>
+
+      <div className="card flex flex-col sm:flex-row sm:items-center justify-end gap-3">
+        {!isSubmitted ? (
+          <>
+            <button onClick={() => saveMutation.mutate()} disabled={saveMutation.isPending} className="btn-secondary">Save Draft</button>
+            <button
+              onClick={() => setConfirmSubmit(true)}
+              disabled={submitMutation.isPending || saveMutation.isPending || !participants?.length}
+              className="btn-primary"
+            >
+              Submit Final Scores
+            </button>
+          </>
+        ) : (
+          <span className="text-emerald-600 font-bold flex items-center gap-2">
+            <CheckCircle size={18} /> Scores Submitted & Locked
+          </span>
+        )}
+      </div>
+
+      <ConfirmDialog
+        isOpen={confirmSubmit}
+        onClose={() => setConfirmSubmit(false)}
+        onConfirm={() => submitMutation.mutate()}
+        title="Submit Final Scores"
+        message="Submit final scores for all participants? Scores cannot be edited once submitted."
+        confirmLabel="Submit Final Scores"
+        variant="warning"
+        isLoading={submitMutation.isPending}
+      />
     </div>
   );
 }
-

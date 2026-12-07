@@ -1,23 +1,33 @@
-import React, { useState } from 'react';
+import React, { Suspense, useState } from 'react';
 import { Routes, Route, NavLink, useNavigate, Navigate, useLocation } from 'react-router-dom';
-import { LogOut, LayoutDashboard, User, Calendar, ClipboardList, BarChart3, Award, FileText, KeyRound, MoreHorizontal, X } from 'lucide-react';
+import { LogOut, LayoutDashboard, User, Calendar, ClipboardList, BarChart3, Award, FileText, KeyRound, MoreHorizontal, X, Users, Trophy, Bell, BookOpen, CalendarDays, Medal } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useQuery } from '@tanstack/react-query';
 import api from '../lib/api';
 import toast from 'react-hot-toast';
-import { StudentDashboard } from '../pages/student/StudentDashboard';
-import { StudentProfile } from '../pages/student/StudentProfile';
-import { StudentEventsPage } from '../pages/student/StudentEventsPage';
-import { StudentRegistrations } from '../pages/student/StudentRegistrations';
-import { StudentResults } from '../pages/student/StudentResults';
-import { StudentPoints } from '../pages/student/StudentPoints';
-import { StudentCertificates } from '../pages/student/StudentCertificates';
-import { ChangePassword } from '../pages/student/ChangePassword';
-import { InstructionsPage } from '../pages/InstructionsPage';
-import { BookOpen } from 'lucide-react';
+import { lazyNamed } from '../lib/lazyNamed';
+import { LoadingSpinner } from '../components/ui/LoadingSpinner';
+import { useScrollLock } from '../hooks/useScrollLock';
+import { NotificationBell } from '../components/NotificationBell';
+
+const StudentDashboard = lazyNamed(() => import('../pages/student/StudentDashboard'), 'StudentDashboard');
+const StudentProfile = lazyNamed(() => import('../pages/student/StudentProfile'), 'StudentProfile');
+const StudentEventsPage = lazyNamed(() => import('../pages/student/StudentEventsPage'), 'StudentEventsPage');
+const StudentRegistrations = lazyNamed(() => import('../pages/student/StudentRegistrations'), 'StudentRegistrations');
+const StudentResults = lazyNamed(() => import('../pages/student/StudentResults'), 'StudentResults');
+const StudentPoints = lazyNamed(() => import('../pages/student/StudentPoints'), 'StudentPoints');
+const StudentCertificates = lazyNamed(() => import('../pages/student/StudentCertificates'), 'StudentCertificates');
+const ChangePassword = lazyNamed(() => import('../pages/student/ChangePassword'), 'ChangePassword');
+const InstructionsPage = lazyNamed(() => import('../pages/InstructionsPage'), 'InstructionsPage');
+const SportsTeamsPage = lazyNamed(() => import('../pages/SportsTeamsPage'), 'SportsTeamsPage');
+const TournamentsPage = lazyNamed(() => import('../pages/TournamentsPage'), 'TournamentsPage');
+const NotificationsPage = lazyNamed(() => import('../pages/NotificationsPage'), 'NotificationsPage');
+const DepartmentLeaderboardPage = lazyNamed(() => import('../pages/DepartmentLeaderboardPage'), 'DepartmentLeaderboardPage');
+const EventCalendarPage = lazyNamed(() => import('../pages/EventCalendarPage'), 'EventCalendarPage');
 
 export default function StudentLayout() {
   const [moreOpen, setMoreOpen] = useState(false);
+  useScrollLock(moreOpen);
   const { user, logout } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
@@ -27,7 +37,13 @@ export default function StudentLayout() {
     queryFn: async () => (await api.get('/group-registrations/my-invitations')).data,
     refetchInterval: 30000,
   });
+  const { data: teamInvitations } = useQuery({
+    queryKey: ['my-team-invitations'],
+    queryFn: async () => (await api.get('/teams/my-invitations')).data,
+    refetchInterval: 30000,
+  });
   const pendingInviteCount: number = (invitations as any[])?.filter((i: any) => i.status === 'pending').length ?? 0;
+  const pendingTeamInviteCount: number = (teamInvitations as any[])?.length ?? 0;
 
   const handleLogout = async () => {
     try { await api.post('/auth/logout'); } catch {}
@@ -39,14 +55,19 @@ export default function StudentLayout() {
     { to: '/student/instructions', label: 'Instructions', icon: BookOpen },
     { to: '/student/profile', label: 'My Profile', icon: User },
     { to: '/student/events', label: 'Events', icon: Calendar },
+    { to: '/student/calendar', label: 'Calendar', icon: CalendarDays },
     { to: '/student/registrations', label: 'My Registrations', icon: ClipboardList },
+    { to: '/student/teams', label: 'Sports Teams', icon: Users },
+    { to: '/student/tournaments', label: 'Tournaments', icon: Trophy },
+    { to: '/student/leaderboard', label: 'Dept Leaderboard', icon: Medal },
     { to: '/student/results', label: 'My Results', icon: BarChart3 },
     { to: '/student/points', label: 'My Points', icon: Award },
     { to: '/student/certificates', label: 'Certificates', icon: FileText },
+    { to: '/student/notifications', label: 'Notifications', icon: Bell },
     { to: '/student/change-password', label: 'Change Password', icon: KeyRound },
   ];
-  const primaryMobileItems = [navItems[0], navItems[1], navItems[3], navItems[4]];
-  const moreMobileItems = [navItems[2], navItems[5], navItems[6], navItems[7], navItems[8]];
+  const primaryMobileItems = [navItems[0], navItems[3], navItems[5], navItems[6]];
+  const moreMobileItems = navItems.filter(item => !primaryMobileItems.includes(item));
   const isMoreRoute = moreMobileItems.some(item => location.pathname === item.to || location.pathname.startsWith(item.to + '/'));
 
   const Sidebar = () => (
@@ -67,6 +88,11 @@ export default function StudentLayout() {
                 {pendingInviteCount}
               </span>
             )}
+            {item.label === 'Sports Teams' && pendingTeamInviteCount > 0 && (
+              <span className="ml-auto bg-amber-500 text-white text-xs font-bold px-1.5 py-0.5 rounded-full min-w-[18px] text-center">
+                {pendingTeamInviteCount}
+              </span>
+            )}
           </NavLink>
         ))}
       </nav>
@@ -81,32 +107,40 @@ export default function StudentLayout() {
   );
 
   return (
-    <div className="flex h-[100dvh] min-h-0 overflow-hidden bg-gray-50">
-      <div className="hidden md:flex md:w-64 flex-col"><Sidebar /></div>
-      <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
-        <header className="bg-white border-b px-3 sm:px-4 py-3 flex items-center gap-3 sm:gap-4 min-h-14 shrink-0">
+    <div className="flex min-h-[100dvh] bg-gray-50">
+      <div className="hidden md:flex md:w-64 md:flex-shrink-0 md:sticky md:top-0 md:h-[100dvh] flex-col"><Sidebar /></div>
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="sticky top-0 z-20 bg-white border-b px-3 sm:px-4 py-3 flex items-center gap-3 sm:gap-4 min-h-14">
           <h1 className="font-semibold text-gray-800 flex-1 min-w-0 text-sm sm:text-base truncate">Student Portal</h1>
+          <NotificationBell notificationsPath="/student/notifications" />
           <span className="text-sm text-gray-500 hidden sm:block">{user?.name}</span>
         </header>
-        <main className="app-scroll flex-1 min-w-0 overscroll-y-contain touch-scroll p-3 sm:p-4 md:p-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-6">
-          <Routes>
+        <main className="flex-1 min-w-0 p-3 sm:p-4 md:p-6 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-6">
+          <Suspense fallback={<LoadingSpinner />}>
+            <Routes>
             <Route index element={<StudentDashboard />} />
             <Route path="instructions" element={<InstructionsPage />} />
             <Route path="profile" element={<StudentProfile />} />
             <Route path="events" element={<StudentEventsPage />} />
+            <Route path="calendar" element={<EventCalendarPage />} />
             <Route path="registrations" element={<StudentRegistrations />} />
+            <Route path="teams" element={<SportsTeamsPage />} />
+            <Route path="tournaments" element={<TournamentsPage />} />
+            <Route path="leaderboard" element={<DepartmentLeaderboardPage />} />
             <Route path="results" element={<StudentResults />} />
             <Route path="points" element={<StudentPoints />} />
             <Route path="certificates" element={<StudentCertificates />} />
+            <Route path="notifications" element={<NotificationsPage />} />
             <Route path="change-password" element={<ChangePassword />} />
             <Route path="*" element={<Navigate to="" replace />} />
-          </Routes>
+            </Routes>
+          </Suspense>
         </main>
 
         {moreOpen && (
           <div className="md:hidden fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label="More student pages">
             <button aria-label="Close More menu" className="absolute inset-0 bg-black/40" onClick={() => setMoreOpen(false)} />
-            <section className="absolute bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-3 right-3 rounded-2xl bg-white shadow-2xl border border-gray-200 p-4">
+            <section className="absolute bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-3 right-3 max-h-[70dvh] overflow-y-auto overscroll-contain touch-scroll rounded-2xl bg-white shadow-xl border border-gray-200 p-4">
               <div className="flex items-center justify-between mb-3">
                 <h2 className="font-semibold text-gray-900">More</h2>
                 <button onClick={() => setMoreOpen(false)} aria-label="Close menu" className="p-2 rounded-lg text-gray-500 hover:bg-gray-100"><X size={20} /></button>
@@ -126,7 +160,7 @@ export default function StudentLayout() {
           </div>
         )}
 
-        <nav aria-label="Student navigation" className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-gray-200 grid grid-cols-5 z-30 safe-area-bottom">
+        <nav aria-label="Student navigation" className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-sm grid grid-cols-5 z-30 safe-area-bottom">
           {primaryMobileItems.map(item => (
             <NavLink key={item.to} to={item.to} end={item.end}
               className={({ isActive }) => `flex flex-col items-center justify-center min-h-14 py-2 text-[11px] sm:text-xs ${isActive ? 'text-emerald-700' : 'text-gray-500'}`}>

@@ -1,45 +1,110 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api from '../../lib/api';
+import { useAuthStore } from '../../store/authStore';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { exportToCSV } from '../../lib/utils';
-import { FileText, Download, Printer } from 'lucide-react';
+import { exportToExcel, exportToPDF } from '../../lib/exportUtils';
+import { Download, Printer, FileSpreadsheet, FileText, Search } from 'lucide-react';
+import { VirtualTableBody } from '../../components/ui/VirtualTableBody';
 
-const reportTypes = [
-  { id: 'students', label: 'Students' },
-  { id: 'events', label: 'Events' },
-  { id: 'results', label: 'Results' },
-  { id: 'points', label: 'Points' }
+const allReportTypes = [
+  { id: 'department-participation', label: 'Department Participation', roles: ['superadmin', 'admin', 'tutor'] },
+  { id: 'team-stats', label: 'Sports Team Stats', roles: ['superadmin', 'admin', 'tutor'] },
+  { id: 'tournament-results', label: 'Tournament Results', roles: ['superadmin', 'admin', 'tutor'] },
+  { id: 'student-performance', label: 'Student Performance', roles: ['superadmin', 'admin', 'tutor'] },
+  { id: 'points', label: 'Points Leaderboard', roles: ['superadmin', 'admin', 'tutor'] },
+  { id: 'students', label: 'Students', roles: ['superadmin', 'admin'] },
+  { id: 'events', label: 'Events', roles: ['superadmin', 'admin'] },
+  { id: 'results', label: 'Event Results', roles: ['superadmin', 'admin'] },
+  { id: 'certificates', label: 'Certificates', roles: ['superadmin', 'admin'] },
+  { id: 'judges', label: 'Judges', roles: ['superadmin', 'admin'] },
 ];
 
 export function ReportsPage() {
-  const [activeTab, setActiveTab] = useState('students');
-  
+  const { user } = useAuthStore();
+  const availableReports = useMemo(
+    () => allReportTypes.filter(r => r.roles.includes(user?.role || '')),
+    [user?.role]
+  );
+
+  const [activeTab, setActiveTab] = useState(availableReports[0]?.id || 'department-participation');
+  const [search, setSearch] = useState('');
+
   const { data, isLoading } = useQuery({
     queryKey: ['report', activeTab],
-    queryFn: async () => (await api.get(`/reports/${activeTab}`)).data
+    queryFn: async () => (await api.get(`/reports/${activeTab}`)).data,
   });
 
-  const handleExport = () => { if (data?.length) exportToCSV(data, `${activeTab}_report.csv`); };
-  const handlePrint = () => window.print();
+  const filteredData = useMemo(() => {
+    const rows = Array.isArray(data) ? data : [];
+    if (!search.trim()) return rows;
+    const q = search.trim().toLowerCase();
+    return rows.filter(row =>
+      Object.values(row).some(v => String(v ?? '').toLowerCase().includes(q))
+    );
+  }, [data, search]);
+
+  const columns = useMemo(() => {
+    if (!filteredData.length) return [];
+    return Object.keys(filteredData[0]).map(k => ({
+      header: k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
+      key: k,
+    }));
+  }, [filteredData]);
+
+  const activeTitle = availableReports.find(r => r.id === activeTab)?.label || 'Report';
+
+  const handleExportExcel = async () => {
+    if (!filteredData.length) return;
+    await exportToExcel(filteredData, columns, `${activeTab}_report`);
+  };
+
+  const handleExportPDF = () => {
+    if (!filteredData.length) return;
+    exportToPDF(filteredData, columns, `${activeTab}_report`, activeTitle, search ? `Search: ${search}` : '');
+  };
+
+  const handleExportCSV = () => {
+    if (filteredData.length) exportToCSV(filteredData, `${activeTab}_report.csv`);
+  };
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <h2 className="text-2xl font-bold">Reports</h2>
-        <div className="flex gap-2">
-          <button onClick={handlePrint} className="btn-secondary"><Printer size={16} /> Print</button>
-          <button onClick={handleExport} className="btn-primary" disabled={!data?.length}><Download size={16} /> Export CSV</button>
+        <div>
+          <h2 className="text-2xl font-bold text-gray-900">Reports & Analytics</h2>
+          <p className="text-sm text-gray-500 mt-0.5">Export participation, team, tournament, and leaderboard analytics.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => window.print()} className="btn-secondary btn-sm"><Printer size={15} /> Print</button>
+          <button type="button" onClick={handleExportCSV} className="btn-secondary btn-sm" disabled={!filteredData.length}><Download size={15} /> CSV</button>
+          <button type="button" onClick={handleExportExcel} className="btn-secondary btn-sm" disabled={!filteredData.length}><FileSpreadsheet size={15} /> Excel</button>
+          <button type="button" onClick={handleExportPDF} className="btn-primary btn-sm" disabled={!filteredData.length}><FileText size={15} /> PDF</button>
         </div>
       </div>
 
       <div className="flex gap-2 border-b border-gray-200 overflow-x-auto pb-px">
-        {reportTypes.map(t => (
-          <button key={t.id} onClick={() => setActiveTab(t.id)}
-            className={`px-4 py-2 border-b-2 font-medium text-sm whitespace-nowrap transition-colors ${activeTab === t.id ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
+        {availableReports.map(t => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => { setActiveTab(t.id); setSearch(''); }}
+            className={`px-4 py-2 border-b-2 font-medium text-sm whitespace-nowrap transition-colors ${
+              activeTab === t.id ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-500 hover:text-gray-700'
+            }`}
+          >
             {t.label}
           </button>
         ))}
+      </div>
+
+      <div className="card !p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="relative max-w-sm w-full">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder={`Filter ${activeTitle.toLowerCase()}...`} className="form-input pl-9" />
+        </div>
+        <span className="text-xs font-medium text-gray-500">{filteredData.length} record(s)</span>
       </div>
 
       <div className="card !p-0">
@@ -48,19 +113,20 @@ export function ReportsPage() {
             <table className="table print:text-xs">
               <thead>
                 <tr>
-                  {data?.length > 0 && Object.keys(data[0]).map(k => (
-                    <th key={k} className="capitalize">{k.replace(/_/g, ' ')}</th>
-                  ))}
+                  {columns.map(c => <th key={c.key}>{c.header}</th>)}
                 </tr>
               </thead>
-              <tbody>
-                {data?.map((row: any, i: number) => (
+              <VirtualTableBody
+                items={filteredData}
+                colSpan={Math.max(1, columns.length)}
+                rowHeight={48}
+                emptyState={<tr><td colSpan={Math.max(1, columns.length)} className="text-center py-8 text-gray-500">No data available</td></tr>}
+                renderRow={(row: any, i: number) => (
                   <tr key={i}>
-                    {Object.values(row).map((v: any, j) => <td key={j}>{String(v ?? '-')}</td>)}
+                    {columns.map(c => <td key={c.key}>{String(row[c.key] ?? '-')}</td>)}
                   </tr>
-                ))}
-                {!data?.length && <tr><td className="text-center py-8">No data available</td></tr>}
-              </tbody>
+                )}
+              />
             </table>
           </div>
         )}

@@ -38,6 +38,8 @@ export function ResultsPage() {
       queryClient.invalidateQueries({ queryKey: ['results-global'] });
       queryClient.invalidateQueries({ queryKey: ['scores'] });
       queryClient.invalidateQueries({ queryKey: ['judge-status'] });
+      queryClient.invalidateQueries({ queryKey: ['dept-leaderboard'] });
+      queryClient.invalidateQueries({ queryKey: ['dept-detail'] });
     },
     onError: (err: any) => toast.error(err.response?.data?.error || 'Unable to finalize results. Check judge submissions and try again.')
   });
@@ -189,7 +191,33 @@ export function ResultsPage() {
       <div className="card !p-0">
         {isLoading ? <LoadingSpinner /> : (
           <>
-            <div className="table-container border-0 rounded-none">
+            <div className="md:hidden divide-y divide-gray-100">
+              {data?.data?.map((r: any) => (
+                <article key={r.id} className={`p-4 space-y-2 ${r.position && r.position <= 3 ? 'bg-amber-50/40' : ''}`}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-gray-900">{r.student_name}</p>
+                      <p className="text-xs text-gray-500 font-mono">Chest: {r.chest_number || '-'} · {r.prn}</p>
+                      <p className="text-xs text-gray-500">{r.department} (Sem {r.semester})</p>
+                    </div>
+                    <span className="font-bold text-lg shrink-0">{r.position} {getMedalEmoji(r.position)}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs bg-gray-50 rounded-lg p-2.5">
+                    <div>
+                      <p className="font-medium text-gray-900">{r.event_name}</p>
+                      <p className="text-gray-500">{r.category_name}</p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <p className="text-gray-600">Score: <strong>{r.final_score != null ? Number(r.final_score).toFixed(2) : '-'}</strong></p>
+                      <p className="font-bold text-indigo-600">+{r.points_awarded} pts</p>
+                    </div>
+                  </div>
+                </article>
+              ))}
+              {!data?.data?.length && <p className="text-center py-8 text-sm text-gray-500">No results found</p>}
+            </div>
+
+            <div className="hidden md:block table-container border-0 rounded-none">
               <table className="table">
                 <thead><tr><th>Position</th><th>Event</th><th>Student</th><th>PRN / Dept</th><th>Score</th><th>Points</th></tr></thead>
                 <tbody>

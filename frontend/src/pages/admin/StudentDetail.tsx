@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, RotateCcw, Edit2, X } from 'lucide-react';
+import { ArrowLeft, RotateCcw, Edit2, X, Trash2 } from 'lucide-react';
 import api from '../../lib/api';
 import { Student } from '../../types';
 import { DEPARTMENTS, SEMESTERS } from '../../lib/constants';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { StatusBadge } from '../../components/ui/StatusBadge';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { getMedalEmoji } from '../../lib/utils';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '../../store/authStore';
@@ -32,8 +33,8 @@ function EditStudentModal({ student, onClose }: { student: Student; onClose: () 
   const f = (key: string) => ({ value: (form as any)[key], onChange: (e: any) => setForm({ ...form, [key]: e.target.value }) });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Edit Student">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[90dvh] flex flex-col">
         <div className="flex items-center justify-between p-6 border-b">
           <h2 className="text-xl font-bold">Edit Student</h2>
           <button onClick={onClose} className="p-1 hover:bg-gray-100 rounded-lg"><X size={20} /></button>
@@ -84,6 +85,7 @@ export function StudentDetail() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [showEdit, setShowEdit] = useState(false);
+  const [confirmDeactivate, setConfirmDeactivate] = useState(false);
 
   const { data: student, isLoading } = useQuery({
     queryKey: ['student', id],
@@ -101,6 +103,23 @@ export function StudentDetail() {
     onError: (err: any) => toast.error(err.response?.data?.error || 'Failed')
   });
 
+  const deactivateMut = useMutation({
+    mutationFn: () => api.delete(`/students/${id}`),
+    onSuccess: (res) => {
+      toast.success(res.data?.message || 'Student deactivated');
+      setConfirmDeactivate(false);
+      queryClient.invalidateQueries({ queryKey: ['students'] });
+      queryClient.invalidateQueries({ queryKey: ['student', id] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['tutor-dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['dept-leaderboard'] });
+    },
+    onError: (err: any) => {
+      toast.error(err.response?.data?.error || 'Failed to deactivate student');
+      setConfirmDeactivate(false);
+    }
+  });
+
   if (isLoading) return <LoadingSpinner />;
   if (!student) return <div className="p-8 text-center text-red-500">Student not found</div>;
 
@@ -111,12 +130,24 @@ export function StudentDetail() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-3 sm:gap-4">
         <button onClick={() => navigate('..')} className="p-2 bg-white rounded-lg border shadow-sm hover:bg-gray-50"><ArrowLeft size={20} /></button>
-        <h2 className="text-2xl font-bold flex-1">Student Profile</h2>
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2 flex-1 min-w-0">
+          <h2 className="text-2xl font-bold truncate">Student Profile</h2>
+          {!student.is_active && <span className="badge badge-red">Inactive</span>}
+        </div>
+        <div className="flex flex-wrap gap-2">
           <button onClick={() => { if (confirm(`Reset password for ${student.name}?`)) resetPasswordMut.mutate(); }} className="btn-secondary flex items-center gap-2"><RotateCcw size={16} /> Reset Password</button>
           <button onClick={() => setShowEdit(true)} className="btn-primary flex items-center gap-2"><Edit2 size={16} /> Edit</button>
+          {Boolean(student.is_active) && (
+            <button
+              onClick={() => setConfirmDeactivate(true)}
+              disabled={deactivateMut.isPending}
+              className="btn-danger flex items-center gap-2"
+            >
+              <Trash2 size={16} /> Deactivate
+            </button>
+          )}
         </div>
       </div>
 
@@ -211,6 +242,16 @@ export function StudentDetail() {
       </div>
 
       {showEdit && <EditStudentModal student={student} onClose={() => setShowEdit(false)} />}
+
+      <ConfirmDialog
+        isOpen={confirmDeactivate}
+        onClose={() => setConfirmDeactivate(false)}
+        onConfirm={() => { if (!deactivateMut.isPending) deactivateMut.mutate(); }}
+        title="Deactivate Student"
+        message={`Deactivate ${student.name} (PRN: ${student.prn || '-'})? Their login access will be revoked while preserving all historical registrations, results, points, and certificates.`}
+        confirmLabel="Deactivate"
+        isLoading={deactivateMut.isPending}
+      />
     </div>
   );
 }

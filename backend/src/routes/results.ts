@@ -2,6 +2,8 @@ import express from 'express';
 import { db } from '../db/database';
 import { authenticateToken, requireAdmin, requireStudent } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
+import { notifyUsers, getStudentUserId } from '../lib/notifications';
+import { invalidateCachePrefix } from '../lib/cache';
 
 import { participants, assignedJudge, completeScores, rankScores } from '../lib/competition';
 const router = express.Router();
@@ -129,6 +131,19 @@ router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, (req: a
       db.prepare("UPDATE events SET results_finalized = 1, status = 'completed' WHERE id = ?").run(event.id);
       logAction(req.user.id, 'UPDATE', 'events', event.id.toString(), `Finalized results for event ${event.id}`);
     })();
+    invalidateCachePrefix('points:');
+
+    const notifiedUserIds = participants(event.id)
+      .map(p => getStudentUserId(p.student_id))
+      .filter((id): id is number => id !== null);
+    notifyUsers(notifiedUserIds, {
+      type: 'results_announced',
+      title: 'Event Results Announced',
+      message: `Official results for ${event.name} have been finalized.`,
+      link: '/student/results',
+      entityType: 'event',
+      entityId: event.id,
+    });
 
     const results = db.prepare('SELECT * FROM results WHERE event_id = ? ORDER BY position ASC').all(event.id);
     res.json(results);

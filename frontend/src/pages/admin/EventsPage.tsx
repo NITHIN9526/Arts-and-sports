@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { SearchInput } from '../../components/ui/SearchInput';
@@ -12,6 +12,7 @@ import { MapPin, Users, Plus, X, Trash2, Download, FileText as PdfIcon, FileSpre
 import toast from 'react-hot-toast';
 import { exportToExcel, exportToPDF } from '../../lib/exportUtils';
 import { FilterPanel, FilterConfig } from '../../components/ui/FilterPanel';
+import { useProgressiveList } from '../../hooks/useProgressiveList';
 
 interface EventForm {
   name: string; category_id: string; date: string; time: string; venue: string;
@@ -53,8 +54,8 @@ function EventModal({ onClose, existing }: { onClose: () => void; existing?: Eve
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label={existing ? 'Edit Event' : 'Create Event'}>
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[90dvh] flex flex-col">
         <div className="flex items-center justify-between p-6 border-b">
           <h2 className="text-xl font-bold">{existing ? 'Edit Event' : 'Create Event'}</h2>
           <button onClick={onClose} className="p-1 hover:bg-gray-100 rounded-lg"><X size={20} /></button>
@@ -139,6 +140,54 @@ function EventModal({ onClose, existing }: { onClose: () => void; existing?: Eve
   );
 }
 
+const EventCard = React.memo(function EventCard({
+  event: e,
+  selected,
+  onToggleSelect,
+  onOpen,
+}: {
+  event: Event;
+  selected: boolean;
+  onToggleSelect: (id: number) => void;
+  onOpen: (id: number) => void;
+}) {
+  return (
+    <div
+      className={`card relative flex flex-col transition-shadow duration-150 ${selected ? 'ring-2 ring-emerald-500 bg-emerald-50/20' : ''}`}
+      style={{ borderLeftWidth: 4, borderLeftColor: e.category_color || '#CBD5E1' }}
+    >
+      <div className="absolute top-4 right-4 z-10">
+        <input
+          type="checkbox"
+          className="w-5 h-5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+          checked={selected}
+          onChange={() => onToggleSelect(e.id)}
+        />
+      </div>
+      <div className="flex justify-between items-start mb-2 pr-8">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">{e.category_name}</span>
+          {(e.group_size || 1) > 1 && (
+            <span className="inline-flex items-center gap-1 text-xs bg-violet-100 text-violet-700 font-semibold px-2 py-0.5 rounded-full">
+              <Users size={11} /> Group of {e.group_size}
+            </span>
+          )}
+        </div>
+        <StatusBadge status={e.status} />
+      </div>
+      <h3 className="text-lg font-bold mb-2">{e.name}</h3>
+      <div className="space-y-2 mb-6 flex-1">
+        <div className="flex items-center gap-2 text-sm text-gray-600"><MapPin size={14} />{e.venue || 'TBA'}</div>
+        <div className="flex items-center gap-2 text-sm text-gray-600"><Users size={14} />{e.participant_count || 0} / {e.max_participants} Participants</div>
+        <div className="text-sm text-gray-600 font-medium">{formatDateTime(e.date + 'T' + (e.time || '00:00'))}</div>
+      </div>
+      <div className="flex gap-2 mt-auto">
+        <button onClick={() => onOpen(e.id)} className="flex-1 btn-secondary">View Details</button>
+      </div>
+    </div>
+  );
+});
+
 export function EventsPage() {
   const [search, setSearch] = useState('');
   const [activeFilters, setActiveFilters] = useState<Record<string, string>>({});
@@ -149,7 +198,7 @@ export function EventsPage() {
 
   const { data: categories } = useQuery({ queryKey: ['categories'], queryFn: async () => (await api.get('/categories')).data as Category[] });
 
-  const filterConfig: FilterConfig[] = [
+  const filterConfig: FilterConfig[] = useMemo(() => [
     { key: 'category_id', label: 'Category', options: categories?.map(c => ({ label: c.name, value: c.id.toString() })) || [] },
     { key: 'status', label: 'Status', options: [
       { label: 'Upcoming', value: 'upcoming' }, { label: 'Ongoing', value: 'ongoing' }, 
@@ -160,16 +209,17 @@ export function EventsPage() {
     ]},
     { key: 'department', label: 'Department Eligibility', options: DEPARTMENTS.map(d => ({ label: d.name, value: d.code })) },
     { key: 'semester', label: 'Semester Eligibility', options: SEMESTERS.map(s => ({ label: `Semester ${s}`, value: s.toString() })) }
-  ];
+  ], [categories]);
 
-  const queryParams = { search, ...activeFilters };
+  const queryParams = useMemo(() => ({ search, ...activeFilters }), [search, activeFilters]);
 
   const { data: events, isLoading } = useQuery({
     queryKey: ['events', queryParams],
     queryFn: async () => (await api.get('/events', { params: queryParams })).data
   });
 
-  const filtered: Event[] = Array.isArray(events) ? events : [];
+  const filtered: Event[] = useMemo(() => (Array.isArray(events) ? events : []), [events]);
+  const progressive = useProgressiveList(filtered, 24, 24);
 
   const bulkDeleteMut = useMutation({
     mutationFn: (ids: number[]) => api.post('/events/bulk-delete', { eventIds: ids }),
@@ -181,27 +231,27 @@ export function EventsPage() {
     onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to delete events')
   });
 
+  const toggleSelect = useCallback((id: number) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const openEvent = useCallback((id: number) => {
+    navigate(id.toString());
+  }, [navigate]);
+
   if (isLoading) return <LoadingSpinner />;
 
   const toggleSelectAll = () => {
-    if (filtered) {
-      const pageIds = filtered.map((e: Event) => e.id);
-      const allSelected = pageIds.length > 0 && pageIds.every((id: number) => selectedIds.has(id));
-      
-      const newSelected = new Set(selectedIds);
-      if (allSelected) {
-        pageIds.forEach((id: number) => newSelected.delete(id));
-      } else {
-        pageIds.forEach((id: number) => newSelected.add(id));
-      }
-      setSelectedIds(newSelected);
-    }
-  };
-
-  const toggleSelect = (id: number) => {
+    const pageIds = filtered.map((e: Event) => e.id);
+    const allSelected = pageIds.length > 0 && pageIds.every((id: number) => selectedIds.has(id));
     const newSelected = new Set(selectedIds);
-    if (newSelected.has(id)) newSelected.delete(id);
-    else newSelected.add(id);
+    if (allSelected) pageIds.forEach((id: number) => newSelected.delete(id));
+    else pageIds.forEach((id: number) => newSelected.add(id));
     setSelectedIds(newSelected);
   };
 
@@ -307,40 +357,25 @@ export function EventsPage() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {filtered?.map((e: Event) => (
-          <div key={e.id} className={`card relative flex flex-col transition-all ${selectedIds.has(e.id) ? 'ring-2 ring-emerald-500 bg-emerald-50/20' : ''}`} style={{ borderLeftWidth: 4, borderLeftColor: e.category_color || '#CBD5E1' }}>
-            <div className="absolute top-4 right-4 z-10">
-              <input
-                type="checkbox"
-                className="w-5 h-5 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
-                checked={selectedIds.has(e.id)}
-                onChange={() => toggleSelect(e.id)}
-              />
-            </div>
-            <div className="flex justify-between items-start mb-2 pr-8">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">{e.category_name}</span>
-                {(e.group_size || 1) > 1 && (
-                  <span className="inline-flex items-center gap-1 text-xs bg-violet-100 text-violet-700 font-semibold px-2 py-0.5 rounded-full">
-                    <Users size={11} /> Group of {e.group_size}
-                  </span>
-                )}
-              </div>
-              <StatusBadge status={e.status} />
-            </div>
-            <h3 className="text-lg font-bold mb-2">{e.name}</h3>
-            <div className="space-y-2 mb-6 flex-1">
-              <div className="flex items-center gap-2 text-sm text-gray-600"><MapPin size={14} />{e.venue || 'TBA'}</div>
-              <div className="flex items-center gap-2 text-sm text-gray-600"><Users size={14} />{e.participant_count || 0} / {e.max_participants} Participants</div>
-              <div className="text-sm text-gray-600 font-medium">{formatDateTime(e.date + 'T' + (e.time || '00:00'))}</div>
-            </div>
-            <div className="flex gap-2 mt-auto">
-              <button onClick={() => navigate(e.id.toString())} className="flex-1 btn-secondary">View Details</button>
-            </div>
-          </div>
+        {progressive.visibleItems.map((e: Event) => (
+          <EventCard
+            key={e.id}
+            event={e}
+            selected={selectedIds.has(e.id)}
+            onToggleSelect={toggleSelect}
+            onOpen={openEvent}
+          />
         ))}
-        {!filtered?.length && <div className="col-span-full card text-center py-12 text-gray-500">No events found.</div>}
+        {!filtered.length && <div className="col-span-full card text-center py-12 text-gray-500">No events found.</div>}
       </div>
+
+      {progressive.hasMore && (
+        <div ref={progressive.sentinelRef} className="flex justify-center pt-2">
+          <button type="button" onClick={progressive.showMore} className="btn-secondary">
+            Load more events ({progressive.remainingCount} remaining)
+          </button>
+        </div>
+      )}
 
       {showCreate && <EventModal onClose={() => setShowCreate(false)} />}
     </div>

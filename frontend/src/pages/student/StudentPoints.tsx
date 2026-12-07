@@ -18,7 +18,7 @@ export function StudentPoints() {
       <div className="card text-center bg-gradient-to-br from-indigo-900 to-emerald-900 text-white border-0 py-12">
         <p className="text-indigo-200 mb-2 font-medium uppercase tracking-widest">Total Points Earned</p>
         <h1 className="text-5xl sm:text-7xl font-bold mb-4 break-words">{data?.totalPoints || 0}</h1>
-        <div className="inline-block max-w-full px-4 sm:px-6 py-2 bg-white/10 rounded-full backdrop-blur-sm border border-white/20 text-sm sm:text-base">
+        <div className="inline-block max-w-full px-4 sm:px-6 py-2 bg-white/15 rounded-full border border-white/20 text-sm sm:text-base">
           Current Rank: <strong className="text-xl">#{data?.rank || '-'}</strong>
         </div>
       </div>

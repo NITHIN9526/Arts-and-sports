@@ -79,8 +79,8 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[90dvh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label="Group Registration">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg overflow-hidden flex flex-col max-h-[90dvh]">
         {/* Header */}
         <div className="bg-gradient-to-r from-emerald-700 to-teal-600 p-6 text-white shrink-0">
           <div className="flex items-center justify-between mb-1">

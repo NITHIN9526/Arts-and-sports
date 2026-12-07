@@ -20,6 +20,10 @@ import reportRoutes from './routes/reports';
 import auditRoutes from './routes/audit';
 import settingsRoutes from './routes/settings';
 import groupRegistrationRoutes from './routes/group-registrations';
+import teamRoutes from './routes/teams';
+import tournamentRoutes from './routes/tournaments';
+import notificationRoutes from './routes/notifications';
+import calendarRoutes from './routes/calendar';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -88,6 +92,10 @@ app.use('/api/reports', reportRoutes);
 app.use('/api/audit', auditRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/group-registrations', groupRegistrationRoutes);
+app.use('/api/teams', teamRoutes);
+app.use('/api/tournaments', tournamentRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/api/calendar', calendarRoutes);
 
 app.use((req: Request, res: Response) => {
   res.status(404).json({ error: 'Route not found' });

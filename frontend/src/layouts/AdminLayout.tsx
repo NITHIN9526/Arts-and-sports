@@ -1,33 +1,42 @@
-import React, { useState } from 'react';
+import React, { Suspense, useState } from 'react';
 import { Routes, Route, NavLink, useNavigate, Navigate, useLocation } from 'react-router-dom';
-import { LogOut, LayoutDashboard, Users, UserCog, Gavel, BookOpen, Calendar, ClipboardList, Star, BarChart3, Award, FileText, Settings, Shield, MoreHorizontal, X } from 'lucide-react';
+import { LogOut, LayoutDashboard, Users, UserCog, Gavel, BookOpen, Calendar, ClipboardList, Star, BarChart3, Award, FileText, Settings, Shield, MoreHorizontal, X, Trophy, Bell, CalendarDays, Medal } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import toast from 'react-hot-toast';
 import api from '../lib/api';
+import { lazyNamed } from '../lib/lazyNamed';
+import { LoadingSpinner } from '../components/ui/LoadingSpinner';
+import { useScrollLock } from '../hooks/useScrollLock';
+import { NotificationBell } from '../components/NotificationBell';
 
-// Lazy-loaded page imports
-import { AdminDashboard } from '../pages/admin/Dashboard';
-import { StudentsPage } from '../pages/admin/StudentsPage';
-import { StudentDetail } from '../pages/admin/StudentDetail';
-import { AdminsPage } from '../pages/admin/AdminsPage';
-import { TutorsPage } from '../pages/admin/TutorsPage';
-import { JudgesPage } from '../pages/admin/JudgesPage';
-import { CategoriesPage } from '../pages/admin/CategoriesPage';
-import { EventsPage } from '../pages/admin/EventsPage';
-import { EventDetail } from '../pages/admin/EventDetail';
-import { RegistrationsPage } from '../pages/admin/RegistrationsPage';
-import { ScoresPage } from '../pages/admin/ScoresPage';
-import { ResultsPage } from '../pages/admin/ResultsPage';
-import { PointsTablePage } from '../pages/admin/PointsTablePage';
-import { CertificatesPage } from '../pages/admin/CertificatesPage';
-import { ReportsPage } from '../pages/admin/ReportsPage';
-import { AuditLogPage } from '../pages/admin/AuditLogPage';
-import { SettingsPage } from '../pages/admin/SettingsPage';
-import { InstructionsPage } from '../pages/InstructionsPage';
-import { StudentAccountApprovalsPage } from '../pages/admin/StudentAccountApprovalsPage';
+const AdminDashboard = lazyNamed(() => import('../pages/admin/Dashboard'), 'AdminDashboard');
+const StudentsPage = lazyNamed(() => import('../pages/admin/StudentsPage'), 'StudentsPage');
+const StudentDetail = lazyNamed(() => import('../pages/admin/StudentDetail'), 'StudentDetail');
+const AdminsPage = lazyNamed(() => import('../pages/admin/AdminsPage'), 'AdminsPage');
+const TutorsPage = lazyNamed(() => import('../pages/admin/TutorsPage'), 'TutorsPage');
+const JudgesPage = lazyNamed(() => import('../pages/admin/JudgesPage'), 'JudgesPage');
+const CategoriesPage = lazyNamed(() => import('../pages/admin/CategoriesPage'), 'CategoriesPage');
+const EventsPage = lazyNamed(() => import('../pages/admin/EventsPage'), 'EventsPage');
+const EventDetail = lazyNamed(() => import('../pages/admin/EventDetail'), 'EventDetail');
+const RegistrationsPage = lazyNamed(() => import('../pages/admin/RegistrationsPage'), 'RegistrationsPage');
+const ScoresPage = lazyNamed(() => import('../pages/admin/ScoresPage'), 'ScoresPage');
+const ResultsPage = lazyNamed(() => import('../pages/admin/ResultsPage'), 'ResultsPage');
+const PointsTablePage = lazyNamed(() => import('../pages/admin/PointsTablePage'), 'PointsTablePage');
+const CertificatesPage = lazyNamed(() => import('../pages/admin/CertificatesPage'), 'CertificatesPage');
+const ReportsPage = lazyNamed(() => import('../pages/admin/ReportsPage'), 'ReportsPage');
+const AuditLogPage = lazyNamed(() => import('../pages/admin/AuditLogPage'), 'AuditLogPage');
+const SettingsPage = lazyNamed(() => import('../pages/admin/SettingsPage'), 'SettingsPage');
+const InstructionsPage = lazyNamed(() => import('../pages/InstructionsPage'), 'InstructionsPage');
+const StudentAccountApprovalsPage = lazyNamed(() => import('../pages/admin/StudentAccountApprovalsPage'), 'StudentAccountApprovalsPage');
+const SportsTeamsPage = lazyNamed(() => import('../pages/SportsTeamsPage'), 'SportsTeamsPage');
+const TournamentsPage = lazyNamed(() => import('../pages/TournamentsPage'), 'TournamentsPage');
+const NotificationsPage = lazyNamed(() => import('../pages/NotificationsPage'), 'NotificationsPage');
+const DepartmentLeaderboardPage = lazyNamed(() => import('../pages/DepartmentLeaderboardPage'), 'DepartmentLeaderboardPage');
+const EventCalendarPage = lazyNamed(() => import('../pages/EventCalendarPage'), 'EventCalendarPage');
 
 export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) {
   const [moreOpen, setMoreOpen] = useState(false);
+  useScrollLock(moreOpen);
   const { user, logout } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
@@ -51,14 +60,19 @@ export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) 
     { to: `${base}/judges`, label: 'Judges', icon: Gavel },
     { to: `${base}/categories`, label: 'Categories', icon: BookOpen },
     { to: `${base}/events`, label: 'Events', icon: Calendar },
+    { to: `${base}/calendar`, label: 'Event Calendar', icon: CalendarDays },
     { to: `${base}/registrations`, label: 'Registrations', icon: ClipboardList },
+    { to: `${base}/teams`, label: 'Sports Teams', icon: Users },
+    { to: `${base}/tournaments`, label: 'Tournaments', icon: Trophy },
     { to: `${base}/scores`, label: 'Scores', icon: Star },
     { to: `${base}/results`, label: 'Results', icon: BarChart3 },
     { to: `${base}/points`, label: 'Points Table', icon: Award },
+    { to: `${base}/dept-leaderboard`, label: 'Dept Leaderboard', icon: Medal },
     { to: `${base}/certificates`, label: 'Certificates', icon: FileText },
     { to: `${base}/reports`, label: 'Reports', icon: ClipboardList },
+    { to: `${base}/notifications`, label: 'Notifications', icon: Bell },
+    { to: `${base}/audit`, label: 'Audit Log', icon: Shield },
     ...(isSuperAdmin ? [
-      { to: `${base}/audit`, label: 'Audit Log', icon: Shield },
       { to: `${base}/settings`, label: 'Settings', icon: Settings },
     ] : []),
   ];
@@ -107,17 +121,19 @@ export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) 
   );
 
   return (
-    <div className="flex h-[100dvh] min-h-0 overflow-hidden bg-gray-50">
-      <div className="hidden md:flex md:w-64 md:flex-shrink-0 flex-col">
+    <div className="flex min-h-[100dvh] bg-gray-50">
+      <div className="hidden md:flex md:w-64 md:flex-shrink-0 md:sticky md:top-0 md:h-[100dvh] flex-col">
         <Sidebar />
       </div>
-      <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
-        <header className="bg-white border-b border-gray-200 px-3 sm:px-4 py-3 flex items-center gap-3 sm:gap-4 min-h-14 shrink-0">
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="sticky top-0 z-20 bg-white border-b border-gray-200 px-3 sm:px-4 py-3 flex items-center gap-3 sm:gap-4 min-h-14">
           <h1 className="font-semibold text-gray-800 flex-1 min-w-0 text-sm sm:text-base truncate">Sports & Arts Management System</h1>
+          <NotificationBell notificationsPath={`${base}/notifications`} />
           <span className="text-sm text-gray-500 hidden sm:block">{user?.name}</span>
         </header>
-        <main className="app-scroll flex-1 min-w-0 overscroll-y-contain touch-scroll p-3 sm:p-4 md:p-6 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-6">
-          <Routes>
+        <main className="flex-1 min-w-0 p-3 sm:p-4 md:p-6 pb-[calc(6rem+env(safe-area-inset-bottom))] md:pb-6">
+          <Suspense fallback={<LoadingSpinner />}>
+            <Routes>
             <Route index element={<AdminDashboard />} />
             <Route path="instructions" element={<InstructionsPage />} />
             <Route path="students" element={<StudentsPage />} />
@@ -129,21 +145,27 @@ export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) 
             <Route path="categories" element={<CategoriesPage />} />
             <Route path="events" element={<EventsPage />} />
             <Route path="events/:id" element={<EventDetail />} />
+            <Route path="calendar" element={<EventCalendarPage />} />
             <Route path="registrations" element={<RegistrationsPage />} />
+            <Route path="teams" element={<SportsTeamsPage />} />
+            <Route path="tournaments" element={<TournamentsPage />} />
             <Route path="scores" element={<ScoresPage />} />
             <Route path="results" element={<ResultsPage />} />
             <Route path="points" element={<PointsTablePage />} />
+            <Route path="dept-leaderboard" element={<DepartmentLeaderboardPage />} />
             <Route path="certificates" element={<CertificatesPage />} />
             <Route path="reports" element={<ReportsPage />} />
-            {isSuperAdmin && <Route path="audit" element={<AuditLogPage />} />}
+            <Route path="notifications" element={<NotificationsPage />} />
+            <Route path="audit" element={<AuditLogPage />} />
             {isSuperAdmin && <Route path="settings" element={<SettingsPage />} />}
             <Route path="*" element={<Navigate to="" replace />} />
-          </Routes>
+            </Routes>
+          </Suspense>
         </main>
         {moreOpen && (
           <div className="md:hidden fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label="More admin pages">
             <button aria-label="Close More menu" className="absolute inset-0 bg-black/40" onClick={() => setMoreOpen(false)} />
-            <section className="absolute bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-3 right-3 max-h-[70vh] overflow-y-auto rounded-2xl bg-white shadow-2xl border border-gray-200 p-4">
+            <section className="absolute bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-3 right-3 max-h-[70dvh] overflow-y-auto overscroll-contain touch-scroll rounded-2xl bg-white shadow-xl border border-gray-200 p-4">
               <div className="flex items-center justify-between mb-3">
                 <h2 className="font-semibold text-gray-900">More</h2>
                 <button onClick={() => setMoreOpen(false)} aria-label="Close menu" className="p-2 rounded-lg text-gray-500 hover:bg-gray-100"><X size={20} /></button>
@@ -162,7 +184,7 @@ export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) 
             </section>
           </div>
         )}
-        <nav aria-label="Admin navigation" className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur border-t border-gray-200 grid grid-cols-5 z-30 safe-area-bottom">
+        <nav aria-label="Admin navigation" className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-sm grid grid-cols-5 z-30 safe-area-bottom">
           {primaryMobileItems.map(item => (
             <NavLink key={item.to} to={item.to} end={item.end}
               className={({ isActive }) => `flex flex-col items-center justify-center min-h-14 py-2 text-[11px] sm:text-xs ${isActive ? 'text-indigo-700' : 'text-gray-500'}`}>

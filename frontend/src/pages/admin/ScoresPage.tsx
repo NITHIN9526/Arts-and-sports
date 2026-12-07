@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import api from '../../lib/api';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { Event, ScoreEntry } from '../../types';
+import { VirtualTableBody } from '../../components/ui/VirtualTableBody';
 
 export function ScoresPage() {
   const [selectedEvent, setSelectedEvent] = useState('');
@@ -18,9 +19,9 @@ export function ScoresPage() {
     enabled: !!selectedEvent
   });
 
-  const eventList: Event[] = Array.isArray(events) ? events : [];
+  const eventList: Event[] = useMemo(() => (Array.isArray(events) ? events : []), [events]);
   // The API returns the participant score rows directly as an array, not { matrix: [...] }.
-  const scoreRows: ScoreEntry[] = Array.isArray(scores) ? scores : [];
+  const scoreRows: ScoreEntry[] = useMemo(() => (Array.isArray(scores) ? scores : []), [scores]);
   const judges = scoreRows[0]?.judge_scores ?? [];
 
   return (
@@ -51,26 +52,32 @@ export function ScoresPage() {
                     <th className="bg-indigo-50 font-bold text-indigo-900">Average</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {scoreRows.map(row => (
-                    <tr key={row.student_id}>
-                      <td>{row.chest_number || '-'}</td>
-                      <td className="font-medium">{row.student_name}</td>
-                      {judges.map(judge => {
-                        const judgeScore = row.judge_scores?.find(score => score.judge_id === judge.judge_id);
-                        return (
-                          <td key={judge.judge_id} className={judgeScore?.submitted ? 'text-green-600 font-medium' : 'text-gray-400'}>
-                            {judgeScore?.submitted && judgeScore.score !== null ? judgeScore.score : 'Pending'}
-                          </td>
-                        );
-                      })}
-                      <td className="bg-indigo-50/50 font-bold text-indigo-600">
-                        {row.avg_score !== null ? row.avg_score.toFixed(2) : '-'}
-                      </td>
-                    </tr>
-                  ))}
-                  {!scoreRows.length && <tr><td colSpan={Math.max(3, judges.length + 3)} className="text-center py-4">No participants or scores found for this event.</td></tr>}
-                </tbody>
+                <VirtualTableBody
+                  items={scoreRows}
+                  colSpan={Math.max(3, judges.length + 3)}
+                  rowHeight={48}
+                  emptyState={<tr><td colSpan={Math.max(3, judges.length + 3)} className="text-center py-4">No participants or scores found for this event.</td></tr>}
+                  renderRow={(row: ScoreEntry) => {
+                    const scoreMap = new Map((row.judge_scores || []).map(js => [js.judge_id, js]));
+                    return (
+                      <tr key={row.student_id}>
+                        <td>{row.chest_number || '-'}</td>
+                        <td className="font-medium">{row.student_name}</td>
+                        {judges.map(judge => {
+                          const judgeScore = scoreMap.get(judge.judge_id);
+                          return (
+                            <td key={judge.judge_id} className={judgeScore?.submitted ? 'text-green-600 font-medium' : 'text-gray-400'}>
+                              {judgeScore?.submitted && judgeScore.score !== null ? judgeScore.score : 'Pending'}
+                            </td>
+                          );
+                        })}
+                        <td className="bg-indigo-50/50 font-bold text-indigo-600">
+                          {row.avg_score !== null ? row.avg_score.toFixed(2) : '-'}
+                        </td>
+                      </tr>
+                    );
+                  }}
+                />
               </table>
             </div>
           )}

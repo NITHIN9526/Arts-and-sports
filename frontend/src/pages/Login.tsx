@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import {
   Award, Eye, EyeOff, Loader, GraduationCap, ChevronDown,
   Shield, Lock, Mail, Phone, Calendar, User, UserPlus, Trophy, Music, Zap, UserCog
@@ -282,15 +282,15 @@ export default function Login() {
 
         {/* Background decorative blobs */}
         <div className="absolute inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute -top-40 -right-40 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl" />
-          <div className="absolute -bottom-40 -left-40 w-96 h-96 bg-teal-500/10 rounded-full blur-3xl" />
+          <div className="absolute -top-40 -right-40 w-96 h-96 bg-emerald-500/10 rounded-full" />
+          <div className="absolute -bottom-40 -left-40 w-96 h-96 bg-teal-500/10 rounded-full" />
         </div>
 
         <div className="relative w-full max-w-md">
 
           {/* Brand header */}
           <div className="text-center mb-8">
-            <div className="inline-flex items-center justify-center w-20 h-20 bg-white/10 backdrop-blur rounded-3xl mb-5 ring-1 ring-white/20">
+            <div className="inline-flex items-center justify-center w-20 h-20 bg-white/10 rounded-3xl mb-5 ring-1 ring-white/20">
               <Award size={40} className="text-emerald-400" />
             </div>
             <h1 className="text-4xl font-extrabold text-white tracking-tight">
@@ -313,7 +313,7 @@ export default function Login() {
           </div>
 
           {/* Student login/register card */}
-          <div className="bg-white rounded-2xl shadow-2xl overflow-hidden">
+          <div className="bg-white rounded-2xl shadow-xl overflow-hidden">
             {/* Tabs */}
             <div className="flex border-b border-gray-100">
               <button
@@ -467,7 +467,13 @@ export default function Login() {
             </p>
           </div>
 
-          <p className="text-center text-gray-600 text-xs mt-8">
+          <div className="mt-6 text-center">
+            <Link to="/verify-certificate" className="inline-flex items-center gap-2 text-xs font-semibold text-indigo-300 hover:text-indigo-200 underline underline-offset-4">
+              <Award size={14} /> Public Certificate Verification Portal
+            </Link>
+          </div>
+
+          <p className="text-center text-gray-600 text-xs mt-4">
             © {new Date().getFullYear()} Sports &amp; Arts Management System. All rights reserved.
           </p>
         </div>

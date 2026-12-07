@@ -32,8 +32,6 @@ export interface Judge {
   assigned_events?: { id: number; name: string }[];
 }
 
-
-
 export interface Category {
   id: number; name: string; description?: string;
   color: string; icon: string; is_active: number;
@@ -53,6 +51,7 @@ export interface Event {
   judge_count?: number; participant_count?: number;
   is_registered?: boolean; registration_status?: string; approval_status?: 'pending' | 'approved' | 'rejected' | null; is_active: number;
   group_size?: number;
+  is_submitted?: number | boolean;
 }
 
 export interface Registration {
@@ -126,13 +125,16 @@ export interface Result {
 export interface PointsEntry {
   student_id: number; student_name: string;
   chest_number?: string; class_course?: string;
+  prn?: string; department_name?: string;
   arts_points: number; sports_points: number;
   track_points: number; total_points: number;
   rank?: number;
 }
 
 export interface Certificate {
-  id: number; cert_id: string; student_id: number;
+  id: number; cert_id: string; verification_code?: string;
+  status?: 'valid' | 'revoked'; revoked_at?: string | null; revoke_reason?: string | null;
+  student_id: number;
   student_name?: string; chest_number?: string;
   event_id: number; event_name?: string;
   category_name?: string;
@@ -146,24 +148,183 @@ export interface AuditLog {
   entity_id?: string; details?: string; created_at: string;
 }
 
+export interface SportsTeamMember {
+  id: number;
+  team_id: number;
+  student_id: number;
+  role: 'captain' | 'member';
+  status: 'pending' | 'accepted' | 'rejected' | 'removed' | 'left';
+  student_name: string;
+  prn: string;
+  chest_number?: string;
+  department_code?: string;
+  semester?: number;
+  invited_at: string;
+  responded_at?: string;
+}
+
+export interface SportsTeam {
+  id: number;
+  name: string;
+  sport: string;
+  department_code: string;
+  department_name: string;
+  captain_student_id: number;
+  captain_name: string;
+  captain_prn: string;
+  captain_chest?: string;
+  max_members: number;
+  allow_member_leave: boolean;
+  status: 'active' | 'inactive';
+  member_count: number;
+  pending_count: number;
+  my_role?: 'captain' | 'member';
+  members: SportsTeamMember[];
+  created_at: string;
+}
+
+export interface TeamInvitation {
+  member_id: number;
+  team_id: number;
+  team_name: string;
+  sport: string;
+  department_code: string;
+  department_name: string;
+  max_members: number;
+  member_count: number;
+  captain_name: string;
+  captain_prn: string;
+  captain_chest?: string;
+  invited_at: string;
+  status: 'pending';
+}
+
+export interface TournamentTeamStanding {
+  id: number;
+  tournament_id: number;
+  team_id: number;
+  team_name: string;
+  department_code: string;
+  captain_name?: string;
+  seed?: number;
+  matches_played: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  goals_for: number;
+  goals_against: number;
+  goal_difference: number;
+  points: number;
+}
+
+export interface TournamentMatch {
+  id: number;
+  tournament_id: number;
+  tournament_name?: string;
+  sport?: string;
+  format?: string;
+  round_number: number;
+  round_name: string;
+  match_number: number;
+  team_a_id?: number | null;
+  team_b_id?: number | null;
+  team_a_name?: string | null;
+  team_a_dept?: string | null;
+  team_b_name?: string | null;
+  team_b_dept?: string | null;
+  score_a?: number | null;
+  score_b?: number | null;
+  winner_team_id?: number | null;
+  winner_name?: string | null;
+  is_draw: number;
+  match_date?: string | null;
+  match_time?: string | null;
+  venue?: string | null;
+  official_id?: number | null;
+  official_name?: string | null;
+  resolved_official_name?: string | null;
+  status: 'scheduled' | 'live' | 'completed' | 'bye' | 'cancelled';
+  next_match_id?: number | null;
+  next_slot?: 'A' | 'B' | null;
+}
+
+export interface Tournament {
+  id: number;
+  name: string;
+  sport: string;
+  format: 'knockout' | 'league';
+  department_scope: string[];
+  start_date?: string | null;
+  end_date?: string | null;
+  venue?: string | null;
+  status: 'draft' | 'registration_open' | 'ongoing' | 'completed' | 'cancelled';
+  max_teams: number;
+  win_points: number;
+  draw_points: number;
+  loss_points: number;
+  winner_team_id?: number | null;
+  winner_team_name?: string | null;
+  winner_department?: string | null;
+  runner_up_team_id?: number | null;
+  runner_up_team_name?: string | null;
+  team_count?: number;
+  match_count?: number;
+  completed_match_count?: number;
+  teams?: TournamentTeamStanding[];
+  standings?: TournamentTeamStanding[];
+  matches?: TournamentMatch[];
+  created_at: string;
+}
+
+export interface AppNotification {
+  id: number;
+  user_id: number;
+  type: string;
+  title: string;
+  message: string;
+  link?: string | null;
+  entity_type?: string | null;
+  entity_id?: string | null;
+  is_read: number;
+  created_at: string;
+}
+
 export interface DashboardData {
-  totalStudents?: number; totalAdmins?: number;
+  totalStudents?: number; totalDepartments?: number; totalAdmins?: number;
   totalJudges?: number; totalEvents?: number;
-  artEvents?: number; sportsEvents?: number;
-  trackEvents?: number; upcomingEvents?: number;
-  completedEvents?: number; certificatesIssued?: number;
+  artEvents?: number; sportsEvents?: number; trackEvents?: number;
+  upcomingEvents?: any; completedEvents?: number; certificatesIssued?: number;
+  totalTournaments?: number; ongoingTournaments?: number; completedTournaments?: number;
+  totalTeams?: number; totalTeamMembers?: number;
   recentActivity?: AuditLog[];
   topStudents?: PointsEntry[];
-  eventsByCategory?: {name: string; count: number}[];
+  eventsByCategory?: { name: string; count: number }[];
   assignedEvents?: Event[];
+  assignedMatches?: TournamentMatch[];
   pendingScores?: number;
   submittedCount?: number;
   profile?: Student;
   registeredEventsCount?: number;
+  registrationsSummary?: { approved: number; pending: number; rejected: number; total: number };
   results?: Result[];
   totalPoints?: number;
   rank?: number;
   certificatesCount?: number;
   studentsByDepartment?: { name: string; count: number }[];
   studentsBySemester?: { name: string; count: number }[];
+  departmentParticipation?: any[];
+  teamStats?: any[];
+  tournamentStandings?: any[];
+  upcomingMatches?: any[];
+  myTeams?: any[];
+  pendingTeamInvitations?: any[];
+  personalActivity?: { kind: string; title: string; detail: string; timestamp: string }[];
+  departmentCode?: string;
+  departmentName?: string;
+  pendingStudentApprovals?: number;
+  departmentRegistrations?: number;
+  departmentPoints?: number;
+  departmentTeams?: any[];
+  departmentTournaments?: any[];
+  participatingStudents?: any[];
 }

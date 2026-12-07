@@ -103,13 +103,15 @@ export function CertificatePreview({ isOpen, onClose, cert, institutionName = 'S
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 32 }}>
             <div style={{ textAlign: 'center' }}>
               <div style={{ borderTop: '2px solid #9CA3AF', paddingTop: 8, width: 160 }}>
-                {certificateAssets?.signature && <img src={certificateAssets.signature} alt="Authorized signature" style={{ display: 'block', maxWidth: 140, maxHeight: 48, objectFit: 'contain', margin: '0 auto 4px' }} />}
+                {certificateAssets?.signature && <img src={certificateAssets.signature} alt="Authorized signature" width={140} height={48} loading="lazy" decoding="async" style={{ display: 'block', maxWidth: 140, maxHeight: 48, objectFit: 'contain', margin: '0 auto 4px' }} />}
                 <p style={{ fontSize: 12, color: '#6B7280' }}>Authorized Signature</p>
               </div>
             </div>
             <div style={{ textAlign: 'center' }}>
               <p style={{ fontSize: 12, color: '#6B7280' }}>Date: {formatDate(cert.issued_at)}</p>
               <p style={{ fontSize: 11, color: '#9CA3AF', marginTop: 4 }}>Cert ID: {cert.cert_id}</p>
+              {cert.verification_code && <p style={{ fontSize: 10, color: '#6B7280', marginTop: 2 }}>Verify: {cert.verification_code}</p>}
+              {cert.status === 'revoked' && <p style={{ fontSize: 11, color: '#DC2626', fontWeight: 'bold', marginTop: 4 }}>REVOKED</p>}
             </div>
           </div>
         </div>
