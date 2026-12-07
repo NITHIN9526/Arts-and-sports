@@ -149,14 +149,16 @@ router.post('/logout', authenticateToken, (req: any, res: Response) => {
 
 router.post('/change-password', authenticateToken, (req: any, res: Response) => {
   const { currentPassword, newPassword } = req.body;
-  if (!currentPassword || !newPassword) return res.status(400).json({ error: 'Missing fields' });
+  if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') return res.status(400).json({ error: 'Current and new passwords are required' });
+  if (newPassword.length < 12 || newPassword.length > 128) return res.status(400).json({ error: 'New password must be between 12 and 128 characters' });
+  if (newPassword === currentPassword) return res.status(400).json({ error: 'Choose a password different from your current password' });
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id) as any;
   if (!user || !bcrypt.compareSync(currentPassword, user.password_hash)) {
     return res.status(401).json({ error: 'Invalid current password' });
   }
 
-  const hash = bcrypt.hashSync(newPassword, 10);
+  const hash = bcrypt.hashSync(newPassword, 12);
   db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(hash, req.user.id);
 
   db.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(req.user.id, req.user.jti);

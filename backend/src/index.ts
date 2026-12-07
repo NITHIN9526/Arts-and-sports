@@ -51,13 +51,16 @@ app.use((_req, res, next) => {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  // This service serves JSON/API responses only; disallow browser execution and embedding.
+  res.setHeader('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
   if (process.env.NODE_ENV === 'production') {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
   next();
 });
 
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '1mb', strict: true }));
+app.use(express.urlencoded({ extended: false, limit: '32kb', parameterLimit: 100 }));
 app.use('/api', rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 300,
@@ -66,7 +69,7 @@ app.use('/api', rateLimit({
   message: { error: 'Too many requests; try again later' }
 }));
 
-app.use('/api/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 50, skipSuccessfulRequests: true, message: { error: 'Too many login attempts; try again later' } }));
+app.use('/api/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, skipSuccessfulRequests: true, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Too many login attempts; try again later' } }));
 app.use('/api/auth/register', rateLimit({ windowMs: 60 * 60 * 1000, limit: 30, message: { error: 'Too many registrations; try again later' } }));
 app.use('/api/auth', authRoutes);
 app.use('/api/students', studentRoutes);

@@ -8,7 +8,18 @@ if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
 
-export const db = new Database(process.env.DATABASE_PATH || path.join(dataDir, 'sports_arts.db'));
+const databasePath = process.env.DATABASE_PATH || path.join(dataDir, 'sports_arts.db');
+if (databasePath !== ':memory:') {
+  fs.mkdirSync(path.dirname(path.resolve(databasePath)), { recursive: true, mode: 0o700 });
+}
+export const db = new Database(databasePath);
+// Enforce referential integrity and safer concurrent access for the local SQLite store.
+db.pragma('foreign_keys = ON');
+db.pragma('busy_timeout = 5000');
+if (databasePath !== ':memory:') db.pragma('journal_mode = WAL');
+if (databasePath !== ':memory:' && fs.existsSync(databasePath)) {
+  try { fs.chmodSync(databasePath, 0o600); } catch { /* Windows ACLs are managed by the host OS. */ }
+}
 
 export function initDB() {
   db.exec(`

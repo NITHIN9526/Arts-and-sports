@@ -1,10 +1,10 @@
 import express from 'express';
 import { db } from '../db/database';
-import { authenticateToken } from '../middleware/auth';
+import { authenticateToken, requireAdmin } from '../middleware/auth';
 
 const router = express.Router();
 
-router.get('/', authenticateToken, (req: any, res) => {
+router.get('/', authenticateToken, requireAdmin, (req: any, res) => {
   const categoryId = req.query.category_id as string;
   const classCourse = req.query.department_code as string;
 
@@ -78,9 +78,14 @@ router.get('/leaderboard', authenticateToken, (req, res) => {
 
 router.get('/student/:studentId', authenticateToken, (req: any, res) => {
   try {
+    if (!['student', 'tutor', 'admin', 'superadmin'].includes(req.user.role)) return res.status(403).json({ error: 'Forbidden' });
     if (req.user.role === 'student') {
       const student = db.prepare('SELECT id FROM students WHERE user_id = ?').get(req.user.id) as { id: number };
       if (!student || student.id.toString() !== req.params.studentId) return res.status(403).json({ error: 'Forbidden' });
+    }
+    if (req.user.role === 'tutor') {
+      const target = db.prepare('SELECT department_code FROM students WHERE id = ?').get(req.params.studentId) as any;
+      if (!target || !req.user.departmentCode || target.department_code !== req.user.departmentCode) return res.status(403).json({ error: 'You can only access students in your assigned department' });
     }
 
     const breakdown = db.prepare(`

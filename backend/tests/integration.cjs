@@ -49,7 +49,8 @@ test('security and complete competition workflow',async()=>{
  assert.ok(await login(reg.data.username,'123'));
  const oldSession=await login('admin2','Admin@123');
  const before=await login('admin2','Admin@123');
- assert.equal((await request('/auth/change-password','POST',{currentPassword:'Admin@123',newPassword:'Updated@123'},before)).status,200);
+ assert.equal((await request('/auth/change-password','POST',{currentPassword:'Admin@123',newPassword:'Short@123'},before)).status,400);
+ assert.equal((await request('/auth/change-password','POST',{currentPassword:'Admin@123',newPassword:'Updated@1234'},before)).status,200);
  assert.equal((await request('/events','GET',undefined,before)).status,200);
  assert.equal((await request('/events','GET',undefined,oldSession)).status,401);
  assert.deepEqual(rankScores([{student_id:1,avg_score:0},{student_id:2,avg_score:0}]).map(x=>x.position),[1,1]);
