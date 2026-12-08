@@ -4,7 +4,87 @@ import { prisma, OFFICIAL_DEPARTMENTS } from './database';
 export async function seed(): Promise<void> {
   console.log('Seeding PostgreSQL database...');
 
-  const hash = (pw: string) => bcrypt.hashSync(pw, 10);
+  const hash = (pw: string) => bcrypt.hashSync(pw, process.env.NODE_ENV === 'production' ? 12 : 10);
+
+  // Production bootstrap must never create publicly documented demo credentials or records.
+  if (process.env.NODE_ENV === 'production') {
+    const username = (process.env.INITIAL_SUPERADMIN_USERNAME || '').trim();
+    const password = process.env.INITIAL_SUPERADMIN_PASSWORD || '';
+    const name = (process.env.INITIAL_SUPERADMIN_NAME || 'Super Administrator').trim();
+
+    if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username)) {
+      throw new Error('INITIAL_SUPERADMIN_USERNAME is required and must be 3-32 characters (letters, numbers, dot, underscore or hyphen)');
+    }
+    if (password.length < 16 || Buffer.byteLength(password, 'utf8') > 72) {
+      throw new Error('INITIAL_SUPERADMIN_PASSWORD is required and must be 16-72 UTF-8 bytes');
+    }
+    if (name.length < 2 || name.length > 100) {
+      throw new Error('INITIAL_SUPERADMIN_NAME must be between 2 and 100 characters');
+    }
+
+    const currentYear = new Date().getFullYear();
+    const academicStart = new Date().getMonth() >= 5 ? currentYear : currentYear - 1;
+    const academicYear = (process.env.ACADEMIC_YEAR || `${academicStart}-${academicStart + 1}`).trim();
+    const institutionName = (process.env.INSTITUTION_NAME || 'Institution').trim();
+
+    await prisma.$transaction(async (tx) => {
+      for (const dept of OFFICIAL_DEPARTMENTS) {
+        await tx.department.upsert({
+          where: { code: dept.code },
+          update: {},
+          create: { code: dept.code, name: dept.name, is_active: true },
+        });
+      }
+
+      const settings = [
+        { key: 'institution_name', value: institutionName },
+        { key: 'institution_logo', value: '' },
+        { key: 'academic_year', value: academicYear },
+        { key: 'first_place_points', value: '5' },
+        { key: 'second_place_points', value: '3' },
+        { key: 'third_place_points', value: '1' },
+        { key: 'participation_points', value: '0' },
+        { key: 'max_judges_per_event', value: '5' },
+        { key: 'allow_student_self_register', value: 'true' },
+      ];
+      for (const setting of settings) {
+        await tx.systemSetting.upsert({
+          where: { key: setting.key },
+          update: {},
+          create: { key: setting.key, value: setting.value },
+        });
+      }
+
+      const existing = await tx.user.findUnique({ where: { username }, select: { id: true } });
+      if (existing) throw new Error('Initial superadmin username already exists; refusing to overwrite it');
+
+      const user = await tx.user.create({
+        data: {
+          username,
+          password_hash: hash(password),
+          role: 'superadmin',
+          must_change_password: false,
+        },
+      });
+      await tx.admin.create({ data: { user_id: user.id, name } });
+
+      const categories = [
+        { name: 'Arts', color: '#8B5CF6', icon: 'palette' },
+        { name: 'Sports', color: '#10B981', icon: 'trophy' },
+        { name: 'Track & Field', color: '#F59E0B', icon: 'zap' },
+      ];
+      for (const category of categories) {
+        await tx.category.upsert({
+          where: { name: category.name },
+          update: {},
+          create: category,
+        });
+      }
+    }, { timeout: 30000 });
+
+    console.log('Production bootstrap completed without demo users, students, judges, events or registrations.');
+    return;
+  }
 
   await prisma.$transaction(async (tx) => {
     // Departments
