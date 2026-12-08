@@ -49,10 +49,10 @@ export async function authenticateToken(req: any, res: Response, next: NextFunct
       role: tutor ? 'tutor' : user.role,
       departmentCode: tutor?.department_code,
       departmentName: tutor?.department_name,
-      mustChangePassword: tutor ? false : Boolean(user.must_change_password),
+      mustChangePassword: Boolean(user.must_change_password),
     };
 
-    if (!tutor && user.role !== 'student' && user.must_change_password && !['/change-password', '/logout'].includes(req.path)) {
+    if (user.role !== 'student' && user.must_change_password && !['/change-password', '/logout'].includes(req.path)) {
       return res.status(403).json({ error: 'Change your password before continuing' });
     }
     next();

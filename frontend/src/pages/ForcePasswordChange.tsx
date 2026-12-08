@@ -6,7 +6,7 @@ import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
 
 export default function ForcePasswordChange() {
-  const [current, setCurrent] = useState('123');
+  const [current, setCurrent] = useState('');
   const [newPw, setNewPw] = useState('');
   const [confirm, setConfirm] = useState('');
   const [loading, setLoading] = useState(false);
@@ -17,7 +17,7 @@ export default function ForcePasswordChange() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (newPw.length < 6) { setError('Password must be at least 6 characters'); return; }
+    if (newPw.length < 12) { setError('Password must be at least 12 characters'); return; }
     if (newPw !== confirm) { setError('Passwords do not match'); return; }
     setLoading(true);
     try {
@@ -46,11 +46,11 @@ export default function ForcePasswordChange() {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="form-label">Current Password</label>
-            <input type="password" value={current} onChange={e => setCurrent(e.target.value)} className="form-input" placeholder="Current password (default: 123)" />
+            <input type="password" value={current} onChange={e => setCurrent(e.target.value)} className="form-input" placeholder="Enter your current password" />
           </div>
           <div>
             <label className="form-label">New Password</label>
-            <input type="password" value={newPw} onChange={e => setNewPw(e.target.value)} className="form-input" placeholder="Minimum 6 characters" />
+            <input type="password" value={newPw} onChange={e => setNewPw(e.target.value)} className="form-input" placeholder="Minimum 12 characters" />
           </div>
           <div>
             <label className="form-label">Confirm New Password</label>

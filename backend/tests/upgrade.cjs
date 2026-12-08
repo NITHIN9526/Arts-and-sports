@@ -39,6 +39,15 @@ test('department sports teams, PRN invites, tournaments, event registrations, no
     return r.data.token;
   }
 
+  async function completeTutorPasswordChange(token) {
+    const r = await request('/auth/change-password', 'POST', {
+      currentPassword: 'Tutor@123',
+      newPassword: 'TutorTest@12345',
+    }, token);
+    assert.equal(r.status, 200, `Tutor password change failed: ${JSON.stringify(r.data)}`);
+    return token;
+  }
+
   const admin = await login('admin1', 'Admin@123');
   const sa = await login('superadmin', 'Admin@123');
   const judge1 = await login('judge1', 'Judge@123');
@@ -47,7 +56,7 @@ test('department sports teams, PRN invites, tournaments, event registrations, no
 
   const tCheRes = await request('/tutors', 'POST', { name: 'CHE Tutor', username: 'tutor_che', department_code: 'CHE' }, admin);
   assert.equal(tCheRes.status, 201);
-  const tutorChe = await login('tutor_che', 'Tutor@123');
+  const tutorChe = await completeTutorPasswordChange(await login('tutor_che', 'Tutor@123'));
 
   const createStu = async (name, prn, dept, sem = 1) => {
     const r = await request('/students', 'POST', { name, prn, class_course: dept, semester: sem, gender: 'male' }, admin);

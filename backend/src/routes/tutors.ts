@@ -80,7 +80,7 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
           email: email || null,
           password_hash: hash,
           role: 'admin',
-          must_change_password: false,
+          must_change_password: true,
         },
       });
       const profile = await tx.tutor.create({
