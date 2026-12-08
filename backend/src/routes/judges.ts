@@ -58,7 +58,7 @@ router.get('/my/events', authenticateToken, requireJudge, async (req: any, res) 
       `SELECT e.*, c.name AS category_name,
               CASE WHEN e.results_finalized THEN 1 ELSE 0 END AS results_finalized,
               CASE WHEN e.is_active THEN 1 ELSE 0 END AS is_active,
-              (SELECT COUNT(*)::int FROM event_registrations er WHERE er.event_id = e.id AND er.approval_status = 'approved' AND er.status IN ('registered','confirmed')) AS participant_count
+              (SELECT COUNT(*)::int FROM event_registrations er WHERE er.event_id = e.id AND er.status IN ('registered','confirmed')) AS participant_count
        FROM judge_assignments ja
        JOIN events e ON ja.event_id = e.id
        JOIN categories c ON e.category_id = c.id

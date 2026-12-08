@@ -96,7 +96,6 @@ router.get('/', authenticateToken, async (req: any, res) => {
          SELECT event_id, COUNT(*)::int AS cnt
          FROM event_registrations
          WHERE status IN ('registered','confirmed','pending_group')
-           AND approval_status != 'rejected'
          GROUP BY event_id
        ) er_counts ON er_counts.event_id = e.id
        WHERE ${conditions.join(' AND ')}

@@ -130,7 +130,6 @@ router.get('/departments', authenticateToken, async (req: any, res) => {
     }
 
     const regConds: string[] = [
-      "er.approval_status = 'approved'",
       "er.status IN ('registered','confirmed')",
       'e.is_active = true',
       's.department_code IS NOT NULL',

@@ -51,7 +51,7 @@ npx prisma generate
 npx prisma migrate deploy
 ```
 
-On first backend startup (`npm run dev` or `npm start`), `initDB()` automatically ensures official departments, default settings, and initial seed accounts exist if the `users` table is empty.
+On first backend startup (`npm run dev` or `npm start`), `initDB()` automatically ensures official departments, default settings, and initial seed accounts exist if the `users` table is empty, and promotes any legacy pending event registrations so students can participate immediately without registration approval.
 
 ### 4. Start development servers
 ```bash

@@ -5,6 +5,7 @@ import { LoadingSpinner } from './components/ui/LoadingSpinner';
 import { lazyNamed } from './lib/lazyNamed';
 
 const Login = lazy(() => import('./pages/Login'));
+const TutorLogin = lazy(() => import('./pages/TutorLogin'));
 const ForcePasswordChange = lazy(() => import('./pages/ForcePasswordChange'));
 const AdminLayout = lazy(() => import('./layouts/AdminLayout'));
 const JudgeLayout = lazy(() => import('./layouts/JudgeLayout'));
@@ -28,9 +29,17 @@ function ScrollToTopOnNavigate() {
   return null;
 }
 
-function PrivateRoute({ children, allowedRoles }: { children: React.ReactNode, allowedRoles: string[] }) {
+function PrivateRoute({
+  children,
+  allowedRoles,
+  redirectTo = '/login',
+}: {
+  children: React.ReactNode;
+  allowedRoles: string[];
+  redirectTo?: string;
+}) {
   const { token, user } = useAuthStore();
-  if (!token || !user) return <Navigate to="/login" replace />;
+  if (!token || !user) return <Navigate to={redirectTo} replace />;
   if (user.mustChangePassword && window.location.pathname !== '/change-password') {
     return <Navigate to="/change-password" replace />;
   }
@@ -71,8 +80,10 @@ export default function App() {
         </PrivateRoute>
       } />
       
+      <Route path="/tutor/login" element={<TutorLogin />} />
+
       <Route path="/tutor/*" element={
-        <PrivateRoute allowedRoles={['tutor']}>
+        <PrivateRoute allowedRoles={['tutor']} redirectTo="/tutor/login">
           <TutorLayout />
         </PrivateRoute>
       } />

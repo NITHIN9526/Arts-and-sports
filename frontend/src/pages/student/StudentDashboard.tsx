@@ -11,8 +11,6 @@ import toast from 'react-hot-toast';
 
 const timelineBadge: Record<string, { color: string; icon: any }> = {
   registration: { color: 'bg-blue-100 text-blue-700', icon: Calendar },
-  registration_approved: { color: 'bg-emerald-100 text-emerald-700', icon: CheckCircle },
-  registration_rejected: { color: 'bg-red-100 text-red-700', icon: XCircle },
   team_invitation: { color: 'bg-violet-100 text-violet-700', icon: Users },
   team_accepted: { color: 'bg-emerald-100 text-emerald-700', icon: Users },
   team_rejected: { color: 'bg-red-100 text-red-700', icon: XCircle },
@@ -115,12 +113,12 @@ export function StudentDashboard() {
                     <p className="font-semibold text-gray-900 truncate">{e.name}</p>
                     <p className="text-xs text-gray-500">{e.category_name} · {e.date || 'Date TBD'} {e.venue ? `· ${e.venue}` : ''}</p>
                   </div>
-                  <span className={`badge shrink-0 ${e.approval_status === 'approved' ? 'badge-green' : e.approval_status === 'rejected' ? 'badge-red' : 'badge-amber'}`}>
-                    {e.approval_status === 'approved'
-                      ? 'Registration Approved'
-                      : e.approval_status === 'rejected'
-                      ? 'Registration Rejected'
-                      : 'Waiting for Admin Approval'}
+                  <span className={`badge shrink-0 ${e.registration_status === 'pending_group' ? 'badge-purple' : e.registration_status === 'withdrawal_pending' ? 'badge-amber' : 'badge-green'}`}>
+                    {e.registration_status === 'pending_group'
+                      ? 'Awaiting Group'
+                      : e.registration_status === 'withdrawal_pending'
+                      ? 'Withdrawal Pending'
+                      : 'Registered'}
                   </span>
                 </div>
               ))}

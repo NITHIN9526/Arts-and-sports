@@ -139,10 +139,6 @@ test('department leaderboard, activity timeline, calendar, certificate verificat
   assert.equal((await request(`/registrations/event/${artsEvId}`, 'POST', {}, tokCharlie)).status, 201);
   assert.equal((await request(`/registrations/event/${sportsEvId}`, 'POST', {}, tokBob)).status, 201);
 
-  await request(`/registrations/event/${artsEvId}/student/${aliceRow.id}`, 'PUT', { approval_status: 'approved' }, admin);
-  await request(`/registrations/event/${artsEvId}/student/${charlieRow.id}`, 'PUT', { approval_status: 'approved' }, admin);
-  await request(`/registrations/event/${sportsEvId}/student/${bobRow.id}`, 'PUT', { approval_status: 'approved' }, admin);
-
   const calAll = await request('/calendar', 'GET', undefined, tokAlice);
   assert.equal(calAll.status, 200);
   assert.ok(calAll.data.some((x) => x.event_type === 'deadline' && x.date === '2026-12-18'));
@@ -214,9 +210,9 @@ test('department leaderboard, activity timeline, calendar, certificate verificat
   assert.ok(histRes.data.history.some((h) => h.action === 'public_lookup'));
 
   assert.equal((await request('/dashboard/student-timeline', 'GET', undefined, admin)).status, 403);
-  const tlAlice = await request('/dashboard/student-timeline?page=1&limit=3', 'GET', undefined, tokAlice);
+  const tlAlice = await request('/dashboard/student-timeline?page=1&limit=2', 'GET', undefined, tokAlice);
   assert.equal(tlAlice.status, 200);
-  assert.equal(tlAlice.data.data.length, 3);
+  assert.equal(tlAlice.data.data.length, 2);
   assert.equal(tlAlice.data.hasMore, true);
 
   const tlCharlie = await request('/dashboard/student-timeline?page=1&limit=20', 'GET', undefined, tokCharlie);

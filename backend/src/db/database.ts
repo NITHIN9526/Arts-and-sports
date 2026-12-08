@@ -125,6 +125,16 @@ export async function initDB(): Promise<void> {
       await seed();
     }
 
+    // Safely promote any historical pending event registrations on unlocked events so they remain accessible
+    await pool.query(
+      `UPDATE event_registrations er
+       SET approval_status = 'approved'
+       FROM events e
+       WHERE er.event_id = e.id
+         AND er.approval_status = 'pending'
+         AND e.results_finalized = false`
+    );
+
     const defaultSettings: Array<{ key: string; value: string }> = [
       { key: 'default_team_max_members', value: '15' },
       { key: 'allow_team_leave', value: 'true' },

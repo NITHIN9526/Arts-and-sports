@@ -178,10 +178,9 @@ test('department sports teams, PRN invites, tournaments, event registrations, no
   const evId = evRes.data.id;
 
   assert.equal((await request(`/registrations/event/${evId}`, 'POST', {}, tokChe1)).status, 201);
-  assert.equal((await request(`/registrations/event/${evId}/student/${s1.id}`, 'PUT', { approval_status: 'approved' }, admin)).status, 200);
   const myRegs = await request('/registrations/me', 'GET', undefined, tokChe1);
   assert.equal(myRegs.status, 200);
-  assert.ok(myRegs.data.some((r) => r.event_id === evId && r.approval_status === 'approved'));
+  assert.ok(myRegs.data.some((r) => r.event_id === evId && r.status === 'registered' && r.approval_status === 'approved'));
 
   assert.equal((await request('/attendance/my-passes', 'GET', undefined, tokChe1)).status, 404);
   assert.equal((await request('/attendance', 'GET', undefined, admin)).status, 404);
