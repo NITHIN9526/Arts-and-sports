@@ -10,7 +10,6 @@ export async function participants(eventId: any): Promise<any[]> {
      JOIN users u ON u.id = st.user_id
      WHERE er.event_id = $1
        AND er.status IN ('registered','confirmed')
-       AND er.approval_status = 'approved'
        AND u.is_active = true
        AND (
          er.group_reg_id IS NULL

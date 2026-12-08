@@ -86,7 +86,6 @@ test('student deletion preserves historical data, enforces RBAC/department bound
 
   const regRes = await request(`/registrations/event/${eventId}`, 'POST', undefined, stu1Token);
   assert.equal(regRes.status, 201);
-  assert.equal((await request(`/registrations/event/${eventId}/student/${stu1Id}`, 'PUT', { approval_status: 'approved' }, admin)).status, 200);
 
   const { rows: judgeRows } = await pool.query('SELECT id FROM judges LIMIT 1');
   const judgeId = judgeRows[0].id;

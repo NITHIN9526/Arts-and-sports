@@ -11,7 +11,6 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
   const search = req.query.search as string;
   const eventId = req.query.event_id as string;
   const status = req.query.status as string;
-  const approvalStatus = req.query.approval_status as string;
   const department = req.query.department as string;
   const semester = req.query.semester as string;
   const page = parseInt(req.query.page as string, 10) || 1;
@@ -35,10 +34,6 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
       params.push(status);
       conditions.push(`er.status = $${params.length}`);
     }
-    if (approvalStatus && ['pending', 'approved', 'rejected'].includes(approvalStatus)) {
-      params.push(approvalStatus);
-      conditions.push(`er.approval_status = $${params.length}`);
-    }
     if (department) {
       params.push(department);
       conditions.push(`s.department_code = $${params.length}`);
@@ -56,28 +51,21 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
       WHERE ${conditions.join(' AND ')}
     `;
 
-    const [totalRes, regsRes, pendingRes] = await Promise.all([
+    const [totalRes, regsRes] = await Promise.all([
       pool.query(`SELECT COUNT(*)::int AS c ${baseQuery}`, params),
       pool.query(
         `SELECT er.*, s.name AS student_name, s.prn, s.chest_number, s.department_code AS department, s.semester,
                 e.name AS event_name, e.group_size AS event_group_size, c.name AS category_name
          ${baseQuery}
-         ORDER BY CASE WHEN er.approval_status = 'pending' AND er.status = 'registered' THEN 0 ELSE 1 END,
-                  er.registered_at DESC
+         ORDER BY er.registered_at DESC
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, limit, offset]
-      ),
-      pool.query(
-        `SELECT COUNT(*)::int AS c
-         FROM event_registrations
-         WHERE approval_status = 'pending' AND status NOT IN ('withdrawn', 'withdrawal_pending', 'pending_group')`
       ),
     ]);
 
     res.json({
       data: regsRes.rows,
       total: Number(totalRes.rows[0]?.c || 0),
-      pendingCount: Number(pendingRes.rows[0]?.c || 0),
       page,
       limit,
     });
@@ -167,13 +155,10 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
     const outcome = await prisma.$transaction(async (tx) => {
       const existing = await tx.eventRegistration.findUnique({
         where: { student_id_event_id: { student_id: student.id, event_id: eventId } },
-        select: { status: true, approval_status: true },
+        select: { status: true },
       });
 
       if (existing && existing.status !== 'withdrawn') {
-        if (existing.approval_status === 'rejected') {
-          return { errorStatus: 409, error: 'Your registration for this event was rejected by an administrator.' };
-        }
         if (existing.status === 'pending_group') {
           return { errorStatus: 409, error: 'You already have a pending group registration for this event' };
         }
@@ -184,7 +169,6 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
         where: {
           event_id: eventId,
           status: { not: 'withdrawn' },
-          approval_status: { not: 'rejected' },
         },
       });
       if (activeCount >= Number(event.max_participants)) {
@@ -194,11 +178,11 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
       if (existing && existing.status === 'withdrawn') {
         await tx.eventRegistration.update({
           where: { student_id_event_id: { student_id: student.id, event_id: eventId } },
-          data: { status: 'registered', approval_status: 'pending', group_reg_id: null, registered_at: new Date() },
+          data: { status: 'registered', approval_status: 'approved', group_reg_id: null, registered_at: new Date() },
         });
       } else {
         await tx.eventRegistration.create({
-          data: { student_id: student.id, event_id: eventId, status: 'registered', approval_status: 'pending' },
+          data: { student_id: student.id, event_id: eventId, status: 'registered', approval_status: 'approved' },
         });
       }
       return { ok: true };
@@ -209,10 +193,12 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
     }
 
     await logAction(req.user.id, 'CREATE', 'event_registrations', `${student.id}-${eventId}`, 'Registered for event');
+    invalidateCachePrefix('points:');
     res.status(201).json({
       success: true,
-      approval_status: 'pending',
-      message: 'Registration submitted. Waiting for Admin Approval.',
+      status: 'registered',
+      approval_status: 'approved',
+      message: 'Successfully registered for event.',
     });
   } catch (e: any) {
     if (isUniqueViolation(e)) return res.status(409).json({ error: 'You are already registered for this event' });
@@ -228,10 +214,9 @@ router.delete('/event/:eventId', authenticateToken, requireStudent, async (req: 
 
     const reg = await prisma.eventRegistration.findUnique({
       where: { student_id_event_id: { student_id: student.id, event_id: eventId } },
-      select: { status: true, approval_status: true },
+      select: { status: true },
     });
     if (!reg) return res.status(404).json({ error: 'Not registered' });
-    if (reg.approval_status === 'rejected') return res.status(400).json({ error: 'Rejected registrations cannot be withdrawn' });
     if (reg.status !== 'registered') return res.status(400).json({ error: 'Cannot withdraw' });
 
     await prisma.eventRegistration.update({
@@ -302,78 +287,7 @@ router.get('/student/:studentId', authenticateToken, async (req: any, res) => {
 router.put('/event/:eventId/student/:studentId', authenticateToken, requireAdmin, async (req: any, res) => {
   const eventId = Number(req.params.eventId);
   const studentId = Number(req.params.studentId);
-  const { status, approval_status } = req.body || {};
-
-  if (approval_status !== undefined) {
-    if (!['approved', 'rejected'].includes(approval_status)) {
-      return res.status(400).json({ error: 'Approval status must be approved or rejected' });
-    }
-    try {
-      const outcome = await prisma.$transaction(async (tx) => {
-        const reg = await tx.eventRegistration.findUnique({
-          where: { student_id_event_id: { student_id: studentId, event_id: eventId } },
-          select: { status: true, approval_status: true },
-        });
-        if (!reg) return { errorStatus: 404, error: 'Registration not found' };
-        if (['withdrawn', 'withdrawal_pending', 'pending_group'].includes(reg.status)) {
-          return { errorStatus: 400, error: 'Registration is not ready for approval' };
-        }
-        if (reg.approval_status !== 'pending') {
-          return { errorStatus: 409, error: `Registration has already been ${reg.approval_status}` };
-        }
-
-        const ev = await tx.event.findUnique({
-          where: { id: eventId },
-          select: { name: true, max_participants: true },
-        });
-        if (!ev) return { errorStatus: 404, error: 'Event not found' };
-
-        if (approval_status === 'approved') {
-          const approvedCount = await tx.eventRegistration.count({
-            where: {
-              event_id: eventId,
-              approval_status: 'approved',
-              status: { not: 'withdrawn' },
-            },
-          });
-          if (approvedCount >= Number(ev.max_participants)) {
-            return { errorStatus: 409, error: 'Event has reached maximum approved capacity' };
-          }
-        }
-
-        await tx.eventRegistration.update({
-          where: { student_id_event_id: { student_id: studentId, event_id: eventId } },
-          data: { approval_status },
-        });
-        return { ok: true, eventName: ev.name };
-      });
-
-      if ('errorStatus' in outcome && outcome.errorStatus) {
-        return res.status(outcome.errorStatus).json({ error: outcome.error });
-      }
-
-      const studentUserId = await getStudentUserId(studentId);
-      if (studentUserId) {
-        await createNotification({
-          userId: studentUserId,
-          type: approval_status === 'approved' ? 'registration_approved' : 'registration_rejected',
-          title: approval_status === 'approved' ? 'Registration Approved' : 'Registration Rejected',
-          message:
-            approval_status === 'approved'
-              ? `Your registration for ${outcome.eventName || 'an event'} has been approved.`
-              : `Your registration for ${outcome.eventName || 'an event'} has been rejected by an administrator.`,
-          link: '/student/registrations',
-          entityType: 'event_registration',
-          entityId: `${eventId}-${studentId}`,
-        });
-      }
-      await logAction(req.user.id, 'UPDATE', 'event_registrations', `${studentId}-${eventId}`, `Participation registration ${approval_status}`);
-      invalidateCachePrefix('points:');
-      return res.json({ success: true, approval_status });
-    } catch (e: any) {
-      return res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
-    }
-  }
+  const { status } = req.body || {};
 
   if (!['registered', 'confirmed', 'withdrawn'].includes(status)) {
     return res.status(400).json({ error: 'Invalid registration status' });

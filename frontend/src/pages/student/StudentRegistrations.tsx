@@ -28,25 +28,6 @@ const statusClass: Record<string, string> = {
   cancelled:         'badge-red',
 };
 
-function getApprovalDisplay(r: Registration) {
-  if (r.status === 'withdrawn' || r.status === 'cancelled') {
-    return { label: statusLabel[r.status] || r.status, badgeClass: statusClass[r.status] || 'badge-red' };
-  }
-  if (r.status === 'pending_group') {
-    return { label: statusLabel.pending_group, badgeClass: statusClass.pending_group };
-  }
-  if (r.status === 'withdrawal_pending') {
-    return { label: statusLabel.withdrawal_pending, badgeClass: statusClass.withdrawal_pending };
-  }
-  if (r.approval_status === 'rejected') {
-    return { label: '❌ Registration Rejected', badgeClass: 'badge-red' };
-  }
-  if (r.approval_status === 'pending') {
-    return { label: '⏳ Waiting for Admin Approval', badgeClass: 'badge-amber' };
-  }
-  return { label: '✅ Registration Approved', badgeClass: 'badge-green' };
-}
-
 export function StudentRegistrations() {
   const queryClient = useQueryClient();
   const [withdrawTarget, setWithdrawTarget] = useState<Registration | null>(null);
@@ -221,41 +202,35 @@ export function StudentRegistrations() {
         <div className="card !p-0">
           {/* Mobile card layout */}
           <div className="md:hidden divide-y divide-gray-100">
-            {activeRegs.map((r: Registration) => {
-              const disp = getApprovalDisplay(r);
-              return (
-                <article key={r.id} className="p-4 space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-bold text-gray-900">{r.team_name ? `${r.team_name} (${r.event_name})` : r.event_name}</p>
-                      <p className="text-xs text-gray-500 mt-0.5">{r.category_name} · {r.registered_at ? new Date(r.registered_at).toLocaleDateString() : '-'}</p>
-                    </div>
+            {activeRegs.map((r: Registration) => (
+              <article key={r.id} className="p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-bold text-gray-900">{r.team_name ? `${r.team_name} (${r.event_name})` : r.event_name}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">{r.category_name} · {r.registered_at ? new Date(r.registered_at).toLocaleDateString() : '-'}</p>
                   </div>
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className={`badge ${disp.badgeClass}`}>{disp.label}</span>
-                    {r.status === 'registered' && r.approval_status !== 'rejected' && (
-                      <button
-                        type="button"
-                        onClick={() => setWithdrawTarget(r)}
-                        disabled={withdrawMut.isPending}
-                        className="btn-sm btn-danger disabled:opacity-50"
-                      >
-                        Request Withdrawal
-                      </button>
-                    )}
-                  </div>
-                  {r.approval_status === 'rejected' && (
-                    <p className="text-xs text-red-600">Rejected by Administrator — not eligible to participate.</p>
+                </div>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className={`badge ${statusClass[r.status] || 'badge-gray'}`}>{statusLabel[r.status] || r.status}</span>
+                  {r.status === 'registered' && (
+                    <button
+                      type="button"
+                      onClick={() => setWithdrawTarget(r)}
+                      disabled={withdrawMut.isPending}
+                      className="btn-sm btn-danger disabled:opacity-50"
+                    >
+                      Request Withdrawal
+                    </button>
                   )}
-                  {r.status === 'withdrawal_pending' && (
-                    <p className="text-xs text-amber-600 font-medium italic">Awaiting admin approval for withdrawal</p>
-                  )}
-                  {r.status === 'pending_group' && (
-                    <p className="text-xs text-violet-600 font-medium italic flex items-center gap-1"><Users size={11} /> Waiting for group members</p>
-                  )}
-                </article>
-              );
-            })}
+                </div>
+                {r.status === 'withdrawal_pending' && (
+                  <p className="text-xs text-amber-600 font-medium italic">Awaiting admin approval for withdrawal</p>
+                )}
+                {r.status === 'pending_group' && (
+                  <p className="text-xs text-violet-600 font-medium italic flex items-center gap-1"><Users size={11} /> Waiting for group members</p>
+                )}
+              </article>
+            ))}
             {!activeRegs.length && (
               <p className="text-center py-8 text-sm text-gray-400">You have no event registrations yet.</p>
             )}
@@ -265,42 +240,36 @@ export function StudentRegistrations() {
           <div className="hidden md:block table-container touch-scroll border-0 rounded-none">
             <table className="table">
               <thead>
-                <tr><th>Event</th><th>Category</th><th>Date</th><th>Approval Status</th><th>Actions</th></tr>
+                <tr><th>Event</th><th>Category</th><th>Date</th><th>Status</th><th>Actions</th></tr>
               </thead>
               <tbody>
-                {activeRegs.map((r: Registration) => {
-                  const disp = getApprovalDisplay(r);
-                  return (
-                    <tr key={r.id}>
-                      <td className="font-bold">{r.team_name ? `${r.team_name} (${r.event_name})` : r.event_name}</td>
-                      <td><span className="badge badge-gray">{r.category_name}</span></td>
-                      <td className="text-sm text-gray-500">{r.registered_at ? new Date(r.registered_at).toLocaleDateString() : '-'}</td>
-                      <td>
-                        <span className={`badge ${disp.badgeClass}`}>{disp.label}</span>
-                      </td>
-                      <td>
-                        {r.status === 'registered' && r.approval_status !== 'rejected' && (
-                          <button
-                            type="button"
-                            onClick={() => setWithdrawTarget(r)}
-                            disabled={withdrawMut.isPending}
-                            className="btn-sm btn-danger disabled:opacity-50">
-                            Request Withdrawal
-                          </button>
-                        )}
-                        {r.approval_status === 'rejected' && (
-                          <span className="text-xs text-red-600 font-medium">Not eligible to participate</span>
-                        )}
-                        {r.status === 'withdrawal_pending' && (
-                          <span className="text-xs text-amber-600 font-medium italic">Awaiting admin approval</span>
-                        )}
-                        {r.status === 'pending_group' && (
-                          <span className="text-xs text-violet-600 font-medium italic flex items-center gap-1"><Users size={11} /> Waiting for group members</span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
+                {activeRegs.map((r: Registration) => (
+                  <tr key={r.id}>
+                    <td className="font-bold">{r.team_name ? `${r.team_name} (${r.event_name})` : r.event_name}</td>
+                    <td><span className="badge badge-gray">{r.category_name}</span></td>
+                    <td className="text-sm text-gray-500">{r.registered_at ? new Date(r.registered_at).toLocaleDateString() : '-'}</td>
+                    <td>
+                      <span className={`badge ${statusClass[r.status] || 'badge-gray'}`}>{statusLabel[r.status] || r.status}</span>
+                    </td>
+                    <td>
+                      {r.status === 'registered' && (
+                        <button
+                          type="button"
+                          onClick={() => setWithdrawTarget(r)}
+                          disabled={withdrawMut.isPending}
+                          className="btn-sm btn-danger disabled:opacity-50">
+                          Request Withdrawal
+                        </button>
+                      )}
+                      {r.status === 'withdrawal_pending' && (
+                        <span className="text-xs text-amber-600 font-medium italic">Awaiting admin approval</span>
+                      )}
+                      {r.status === 'pending_group' && (
+                        <span className="text-xs text-violet-600 font-medium italic flex items-center gap-1"><Users size={11} /> Waiting for group members</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
                 {!activeRegs.length && (
                   <tr><td colSpan={5} className="text-center py-8 text-gray-400">You have no active event registrations.</td></tr>
                 )}

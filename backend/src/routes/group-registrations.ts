@@ -123,7 +123,6 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
       where: {
         event_id: eventId,
         status: { not: 'withdrawn' },
-        approval_status: { not: 'rejected' },
       },
     });
     if (currentCount + event.group_size > event.max_participants) {
@@ -144,13 +143,13 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
         data: { group_id: group.id, student_id: leader.id, status: 'accepted' },
       });
       await tx.eventRegistration.create({
-        data: { student_id: leader.id, event_id: eventId, group_reg_id: group.id, status: 'pending_group', approval_status: 'pending' },
+        data: { student_id: leader.id, event_id: eventId, group_reg_id: group.id, status: 'pending_group', approval_status: 'approved' },
       });
 
       for (const m of memberStudents) {
         await tx.groupMember.create({ data: { group_id: group.id, student_id: m.id, status: 'pending' } });
         await tx.eventRegistration.create({
-          data: { student_id: m.id, event_id: eventId, group_reg_id: group.id, status: 'pending_group', approval_status: 'pending' },
+          data: { student_id: m.id, event_id: eventId, group_reg_id: group.id, status: 'pending_group', approval_status: 'approved' },
         });
       }
     });

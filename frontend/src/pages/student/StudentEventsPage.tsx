@@ -31,7 +31,7 @@ export function StudentEventsPage() {
   const registerMut = useMutation({
     mutationFn: (id: number) => api.post(`/registrations/event/${id}`),
     onSuccess: () => {
-      toast.success('Registration submitted. Waiting for Admin Approval.');
+      toast.success('Successfully registered for event!');
       setConfirmAction(null);
       queryClient.invalidateQueries({ queryKey: ['student-events'] });
       queryClient.invalidateQueries({ queryKey: ['my-registrations'] });
@@ -118,8 +118,6 @@ export function StudentEventsPage() {
           const isPendingGroup = e.registration_status === 'pending_group';
           const isWithdrawalPending = e.registration_status === 'withdrawal_pending';
           const isRegistered = e.is_registered && !['withdrawn'].includes(e.registration_status || '');
-          const isApprovalPending = isRegistered && e.registration_status !== 'pending_group' && e.approval_status === 'pending';
-          const isRejected = isRegistered && e.approval_status === 'rejected';
 
           return (
             <div key={e.id} className="card flex flex-col border-l-4" style={{ borderLeftColor: e.category_color || '#10B981' }}>
@@ -149,11 +147,7 @@ export function StudentEventsPage() {
               </div>
 
               {/* Action button logic */}
-              {isApprovalPending ? (
-                <button disabled className="btn-secondary w-full opacity-85 cursor-not-allowed text-amber-800 bg-amber-50 border-amber-200">⏳ Waiting for Admin Approval</button>
-              ) : isRejected ? (
-                <button disabled className="btn-secondary w-full opacity-85 cursor-not-allowed text-red-700 bg-red-50 border-red-200">❌ Registration Rejected</button>
-              ) : isWithdrawalPending ? (
+              {isWithdrawalPending ? (
                 <button disabled className="btn-secondary w-full opacity-85 cursor-not-allowed text-amber-700 bg-amber-50 border-amber-200">
                   ⏳ Withdrawal Requested
                 </button>
@@ -164,12 +158,12 @@ export function StudentEventsPage() {
               ) : isRegistered ? (
                 isGroup ? (
                   <button disabled className="btn-secondary w-full opacity-85 cursor-not-allowed text-emerald-700 bg-emerald-50 border-emerald-200 flex items-center justify-center gap-2">
-                    <CheckCircle size={14} /> Registration Approved (Group)
+                    <CheckCircle size={14} /> Group Registered ✓
                   </button>
                 ) : (
                   <div className="space-y-2">
                     <div className="w-full py-1.5 px-3 rounded-lg text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 flex items-center justify-center gap-1.5">
-                      <CheckCircle size={13} /> Registration Approved
+                      <CheckCircle size={13} /> Registered
                     </div>
                     <button
                       type="button"
@@ -240,10 +234,10 @@ export function StudentEventsPage() {
           title={confirmAction.kind === 'register' ? 'Confirm Event Registration' : 'Request Withdrawal'}
           message={
             confirmAction.kind === 'register'
-              ? `Submit registration for "${confirmAction.event.name}"? An administrator will review and approve your registration.`
+              ? `Register for "${confirmAction.event.name}"?`
               : `Request withdrawal from "${confirmAction.event.name}"? An administrator must approve this request.`
           }
-          confirmLabel={confirmAction.kind === 'register' ? 'Submit Registration' : 'Request Withdrawal'}
+          confirmLabel={confirmAction.kind === 'register' ? 'Register Now' : 'Request Withdrawal'}
           variant={confirmAction.kind === 'register' ? 'warning' : 'danger'}
           isLoading={registerMut.isPending || withdrawMut.isPending}
         />

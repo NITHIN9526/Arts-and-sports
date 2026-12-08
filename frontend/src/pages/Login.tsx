@@ -365,8 +365,14 @@ export default function Login() {
             </div>
           </div>
 
-          {/* Scroll-down hint */}
-          <div className="text-center mt-8">
+          {/* Tutor link & Scroll-down hint */}
+          <div className="mt-6 flex flex-col items-center gap-4">
+            <Link
+              to="/tutor/login"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-indigo-200 hover:text-white transition-colors"
+            >
+              <Shield size={14} className="text-indigo-300" /> Tutor Login
+            </Link>
             <button
               onClick={scrollToAdmin}
               className="inline-flex flex-col items-center gap-1 text-white/40 hover:text-white/70 transition-colors group"
@@ -467,7 +473,10 @@ export default function Login() {
             </p>
           </div>
 
-          <div className="mt-6 text-center">
+          <div className="mt-6 flex items-center justify-center gap-5 flex-wrap">
+            <Link to="/tutor/login" className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-300 hover:text-indigo-200 underline underline-offset-4">
+              <Shield size={14} /> Tutor Login
+            </Link>
             <Link to="/verify-certificate" className="inline-flex items-center gap-2 text-xs font-semibold text-indigo-300 hover:text-indigo-200 underline underline-offset-4">
               <Award size={14} /> Public Certificate Verification Portal
             </Link>

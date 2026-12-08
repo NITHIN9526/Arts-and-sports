@@ -58,7 +58,6 @@ router.get('/events', authenticateToken, requireAdmin, async (req, res) => {
          SELECT event_id, COUNT(*)::int AS participant_count
          FROM event_registrations
          WHERE status IN ('registered','confirmed','pending_group')
-           AND approval_status != 'rejected'
          GROUP BY event_id
        ) er_counts ON er_counts.event_id = e.id`
     );
@@ -171,8 +170,8 @@ router.get('/department-participation', authenticateToken, requireStudentManager
       `SELECT s.department_code,
               COALESCE(MAX(s.department_name), s.department_code) AS department_name,
               COUNT(DISTINCT s.id)::int AS total_students,
-              COUNT(DISTINCT CASE WHEN er.approval_status = 'approved' AND er.status IN ('registered','confirmed') THEN er.student_id END)::int AS active_event_participants,
-              COUNT(DISTINCT CASE WHEN er.approval_status = 'approved' AND er.status IN ('registered','confirmed') THEN er.id END)::int AS approved_registrations,
+              COUNT(DISTINCT CASE WHEN er.status IN ('registered','confirmed') THEN er.student_id END)::int AS active_event_participants,
+              COUNT(DISTINCT CASE WHEN er.status IN ('registered','confirmed') THEN er.id END)::int AS approved_registrations,
               (SELECT COUNT(*)::int FROM sports_teams st WHERE st.department_code = s.department_code AND st.status = 'active') AS sports_teams,
               (SELECT COUNT(DISTINCT tm.student_id)::int FROM sports_team_members tm JOIN sports_teams st2 ON st2.id = tm.team_id WHERE st2.department_code = s.department_code AND st2.status = 'active' AND tm.status = 'accepted') AS team_players,
               COALESCE((SELECT SUM(r.points_awarded)::int FROM results r JOIN students s4 ON s4.id = r.student_id WHERE s4.department_code = s.department_code AND r.finalized = true), 0) AS total_points
@@ -264,7 +263,7 @@ router.get('/student-performance', authenticateToken, requireStudentManager, asy
 
     const { rows } = await pool.query(
       `SELECT s.id, s.student_id, s.prn, s.name, s.chest_number, s.department_code, s.semester,
-              COUNT(DISTINCT CASE WHEN er.approval_status = 'approved' THEN er.event_id END)::int AS events_participated,
+              COUNT(DISTINCT CASE WHEN er.status IN ('registered','confirmed') THEN er.event_id END)::int AS events_participated,
               COUNT(DISTINCT CASE WHEN r.position = 1 AND r.finalized = true THEN r.id END)::int AS first_places,
               COUNT(DISTINCT CASE WHEN r.position = 2 AND r.finalized = true THEN r.id END)::int AS second_places,
               COUNT(DISTINCT CASE WHEN r.position = 3 AND r.finalized = true THEN r.id END)::int AS third_places,

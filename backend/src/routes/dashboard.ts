@@ -98,7 +98,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
           SELECT s.department_code,
                  COALESCE(MAX(s.department_name), s.department_code) AS department_name,
                  COUNT(DISTINCT s.id)::int AS student_count,
-                 COUNT(DISTINCT CASE WHEN er.approval_status = 'approved' AND er.status IN ('registered','confirmed') THEN er.id END)::int AS approved_registrations,
+                 COUNT(DISTINCT CASE WHEN er.status IN ('registered','confirmed') THEN er.id END)::int AS approved_registrations,
                  COALESCE(tc.team_count, 0)::int AS team_count,
                  COALESCE(dp.total_points, 0)::int AS total_points
           FROM students s
@@ -199,7 +199,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
           `SELECT COUNT(*)::int AS c
            FROM event_registrations er
            JOIN students s ON s.id = er.student_id
-           WHERE s.department_code = $1 AND er.approval_status = 'approved' AND er.status IN ('registered','confirmed')`,
+           WHERE s.department_code = $1 AND er.status IN ('registered','confirmed')`,
           [deptCode]
         ),
         pool.query(
@@ -231,7 +231,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
         ),
         pool.query(
           `SELECT s.id, s.name, s.prn, s.chest_number, s.semester,
-                  COUNT(DISTINCT CASE WHEN er.approval_status = 'approved' THEN er.id END)::int AS events_count,
+                  COUNT(DISTINCT CASE WHEN er.status IN ('registered','confirmed') THEN er.id END)::int AS events_count,
                   COALESCE((SELECT SUM(r.points_awarded)::int FROM results r WHERE r.student_id = s.id AND r.finalized = true), 0) AS total_points
            FROM students s
            LEFT JOIN event_registrations er ON er.student_id = s.id
@@ -265,7 +265,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
           `SELECT e.*, c.name AS category_name,
                   CASE WHEN e.results_finalized THEN 1 ELSE 0 END AS results_finalized,
                   CASE WHEN e.is_active THEN 1 ELSE 0 END AS is_active,
-                  (SELECT COUNT(*)::int FROM event_registrations er WHERE er.event_id = e.id AND er.approval_status = 'approved' AND er.status IN ('registered','confirmed')) AS participant_count,
+                  (SELECT COUNT(*)::int FROM event_registrations er WHERE er.event_id = e.id AND er.status IN ('registered','confirmed')) AS participant_count,
                   CASE WHEN EXISTS(SELECT 1 FROM scores s WHERE s.event_id = e.id AND s.judge_id = ja.judge_id AND s.submitted = true) THEN 1 ELSE 0 END AS is_submitted
            FROM judge_assignments ja
            JOIN events e ON ja.event_id = e.id
@@ -343,14 +343,13 @@ router.get('/', authenticateToken, async (req: any, res) => {
           where: {
             student_id: student.id,
             status: { in: ['registered', 'confirmed', 'pending_group'] },
-            approval_status: { not: 'rejected' },
           },
         }),
         pool.query(
           `SELECT
-             COUNT(CASE WHEN approval_status = 'approved' AND status IN ('registered','confirmed') THEN 1 END)::int AS approved,
-             COUNT(CASE WHEN approval_status = 'pending' AND status != 'withdrawn' THEN 1 END)::int AS pending,
-             COUNT(CASE WHEN approval_status = 'rejected' THEN 1 END)::int AS rejected,
+             COUNT(CASE WHEN status IN ('registered','confirmed') THEN 1 END)::int AS approved,
+             0::int AS pending,
+             0::int AS rejected,
              COUNT(*)::int AS total
            FROM event_registrations
            WHERE student_id = $1`,
@@ -419,7 +418,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
         ),
         pool.query(
           `SELECT * FROM (
-             SELECT 'registration' AS kind, e.name AS title, er.approval_status AS detail, er.registered_at AS timestamp
+             SELECT 'registration' AS kind, e.name AS title, er.status AS detail, er.registered_at AS timestamp
              FROM event_registrations er JOIN events e ON e.id = er.event_id WHERE er.student_id = $1
              UNION ALL
              SELECT 'team' AS kind, st.name || ' (' || st.sport || ')' AS title, stm.status AS detail, COALESCE(stm.responded_at, stm.invited_at) AS timestamp
@@ -474,17 +473,6 @@ router.get('/student-timeline', authenticateToken, requireStudent, async (req: a
       JOIN events e ON e.id = er.event_id
       JOIN categories c ON c.id = e.category_id
       WHERE er.student_id = $1
-
-      UNION ALL
-
-      SELECT 'reg-dec-' || er.id AS id,
-             CASE WHEN er.approval_status = 'approved' THEN 'registration_approved' ELSE 'registration_rejected' END AS kind,
-             e.name || ' registration ' || er.approval_status AS title,
-             'Participation status: ' || er.approval_status AS description,
-             er.registered_at AS timestamp
-      FROM event_registrations er
-      JOIN events e ON e.id = er.event_id
-      WHERE er.student_id = $1 AND er.approval_status IN ('approved', 'rejected')
 
       UNION ALL
 
