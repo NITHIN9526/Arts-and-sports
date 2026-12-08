@@ -81,7 +81,7 @@ router.post('/login', async (req: any, res: Response) => {
       username: user.username,
       role: effectiveRole,
       name,
-      mustChangePassword: effectiveRole === 'tutor' ? 0 : user.must_change_password ? 1 : 0,
+      mustChangePassword: user.must_change_password ? 1 : 0,
       ...(tutorProfile ? { departmentCode: tutorProfile.department_code, departmentName: tutorProfile.department_name } : {}),
     };
 

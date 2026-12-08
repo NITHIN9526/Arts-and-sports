@@ -45,7 +45,15 @@ test('department leaderboard, activity timeline, calendar, certificate verificat
   await pool.query("UPDATE judges SET email='j1@test.local', phone='9000000001' WHERE user_id=(SELECT id FROM users WHERE username='judge1')");
 
   assert.equal((await request('/tutors', 'POST', { name: 'Tutor CHE', username: 'tutor_che_enh', department_code: 'CHE' }, admin)).status, 201);
-  const tutorChe = await login('tutor_che_enh', 'Tutor@123');
+  const tutorLogin = await request('/auth/login', 'POST', { username: 'tutor_che_enh', password: 'Tutor@123' });
+  assert.equal(tutorLogin.status, 200, JSON.stringify(tutorLogin.data));
+  assert.equal(tutorLogin.data.user.mustChangePassword, 1);
+  const tutorChe = tutorLogin.data.token;
+  const tutorPasswordChange = await request('/auth/change-password', 'POST', {
+    currentPassword: 'Tutor@123',
+    newPassword: 'TutorTest@12345',
+  }, tutorChe);
+  assert.equal(tutorPasswordChange.status, 200, JSON.stringify(tutorPasswordChange.data));
 
   const previewRes = await request('/students/import/preview', 'POST', {
     students: [
