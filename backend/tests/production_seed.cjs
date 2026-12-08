@@ -38,5 +38,5 @@ test('production bootstrap requires explicit credentials and creates no demo acc
   assert.equal(await prisma.admin.count(), 1);
 
   const academicYear = await prisma.systemSetting.findUnique({ where: { key: 'academic_year' } });
-  assert.ok(academicYear && /^\\d{4}-\\d{4}$/.test(academicYear.value));
+  assert.ok(academicYear && /^\d{4}-\d{4}$/.test(academicYear.value));
 });
