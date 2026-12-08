@@ -143,7 +143,7 @@ export { app };
 if (require.main === module) {
   dbReady
     .then(() => {
-      const server = app.listen(PORT, process.env.HOST || '127.0.0.1', () => {
+      const server = app.listen(PORT, process.env.HOST || '0.0.0.0', () => {
         console.log(`🚀 Server listening on port ${PORT}`);
       });
 
