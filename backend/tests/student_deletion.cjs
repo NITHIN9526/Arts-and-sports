@@ -39,6 +39,15 @@ test('student deletion preserves historical data, enforces RBAC/department bound
     return r.data.token;
   }
 
+  async function completeTutorPasswordChange(token) {
+    const r = await request('/auth/change-password', 'POST', {
+      currentPassword: 'Tutor@123',
+      newPassword: 'TutorTest@12345',
+    }, token);
+    assert.equal(r.status, 200, `Tutor password change failed: ${JSON.stringify(r.data)}`);
+    return token;
+  }
+
   // Confirm PostgreSQL foreign key constraints are active
   const { rows: fkRows } = await pool.query(
     `SELECT COUNT(*)::int AS cnt FROM information_schema.table_constraints
@@ -51,8 +60,8 @@ test('student deletion preserves historical data, enforces RBAC/department bound
 
   assert.equal((await request('/tutors', 'POST', { name: 'Tutor CHE', username: 'tutor_del_che', department_code: 'CHE' }, admin)).status, 201);
   assert.equal((await request('/tutors', 'POST', { name: 'Tutor CE', username: 'tutor_del_ce', department_code: 'CE' }, admin)).status, 201);
-  const tutorChe = await login('tutor_del_che', 'Tutor@123');
-  await login('tutor_del_ce', 'Tutor@123');
+  const tutorChe = await completeTutorPasswordChange(await login('tutor_del_che', 'Tutor@123'));
+  await completeTutorPasswordChange(await login('tutor_del_ce', 'Tutor@123'));
 
   const s1Res = await request('/students', 'POST', { name: 'DEL TEST ONE', prn: 'PRNDEL1001', class_course: 'CHE', semester: 1, gender: 'male' }, admin);
   assert.equal(s1Res.status, 201);
