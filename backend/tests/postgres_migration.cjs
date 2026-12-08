@@ -65,16 +65,16 @@ test('duplicate PRN prevention, department management, concurrent users, SQLite-
   assert.equal(deptListBefore.status, 200);
   assert.ok(deptListBefore.data.length >= 6);
 
-  const newDeptRes = await request('/tutors/departments', 'POST', { code: 'AI', name: 'ARTIFICIAL INTELLIGENCE' }, admin);
+  const newDeptRes = await request('/tutors/departments', 'POST', { code: 'TSTAI', name: 'TEST ARTIFICIAL INTELLIGENCE' }, admin);
   assert.equal(newDeptRes.status, 201);
-  assert.equal(newDeptRes.data.code, 'AI');
-  assert.equal((await request('/tutors/departments', 'POST', { code: 'AI', name: 'DUPLICATE' }, admin)).status, 409);
+  assert.equal(newDeptRes.data.code, 'TSTAI');
+  assert.equal((await request('/tutors/departments', 'POST', { code: 'TSTAI', name: 'DUPLICATE' }, admin)).status, 409);
 
   // 2. Duplicate PRN prevention
   const createS1 = await request('/students', 'POST', {
     name: 'PRN GUARD ONE',
     prn: 'PRNGUARD01',
-    class_course: 'AI',
+    class_course: 'TSTAI',
     semester: 1,
     gender: 'male',
   }, admin);
@@ -83,7 +83,7 @@ test('duplicate PRN prevention, department management, concurrent users, SQLite-
   const dupCreate = await request('/students', 'POST', {
     name: 'PRN GUARD DUP',
     prn: 'PRNGUARD01',
-    class_course: 'AI',
+    class_course: 'TSTAI',
     semester: 1,
   }, admin);
   assert.equal(dupCreate.status, 409);
@@ -92,7 +92,7 @@ test('duplicate PRN prevention, department management, concurrent users, SQLite-
     name: 'Self Reg Dup',
     prn: 'prnguard01',
     semester: 1,
-    class_course: 'AI',
+    class_course: 'TSTAI',
   });
   assert.equal(dupReg.status, 409);
 
