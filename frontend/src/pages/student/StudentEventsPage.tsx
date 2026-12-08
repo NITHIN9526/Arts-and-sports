@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../lib/api';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
@@ -7,43 +7,88 @@ import { formatDateTime } from '../../lib/utils';
 import { Event } from '../../types';
 import { GroupRegistrationModal } from '../../components/GroupRegistrationModal';
 import { useProgressiveList } from '../../hooks/useProgressiveList';
+import { useAuthStore } from '../../store/authStore';
 import toast from 'react-hot-toast';
-import { Users, CalendarX } from 'lucide-react';
+import { Users, CalendarX, AlertTriangle } from 'lucide-react';
 
 export function StudentEventsPage() {
   const [filter, setFilter] = useState('All');
   const [groupModalEvent, setGroupModalEvent] = useState<Event | null>(null);
   const queryClient = useQueryClient();
+  const { user } = useAuthStore();
 
-  const { data: events, isLoading } = useQuery({
+  const { data: events, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['student-events'],
-    queryFn: async () => (await api.get('/events')).data as Event[]
+    queryFn: async () => {
+      const response = await api.get('/events');
+      return Array.isArray(response.data) ? (response.data as Event[]) : [];
+    },
+    enabled: Boolean(user),
   });
 
   const registerMut = useMutation({
     mutationFn: (id: number) => api.post(`/registrations/event/${id}`),
-    onSuccess: () => { toast.success('Registration submitted. Wait for admin approval.'); queryClient.invalidateQueries({ queryKey: ['student-events'] }); queryClient.invalidateQueries({ queryKey: ['my-registrations'] }); },
-    onError: (err: any) => toast.error(err.response?.data?.error || 'Registration failed')
+    onSuccess: () => {
+      toast.success('Registration submitted. Wait for admin approval.');
+      queryClient.invalidateQueries({ queryKey: ['student-events'] });
+      queryClient.invalidateQueries({ queryKey: ['my-registrations'] });
+    },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Registration failed'),
   });
 
   const withdrawMut = useMutation({
     mutationFn: (id: number) => api.delete(`/registrations/event/${id}`),
-    onSuccess: () => { toast.success('Withdrawal request submitted'); queryClient.invalidateQueries({ queryKey: ['student-events'] }); queryClient.invalidateQueries({ queryKey: ['my-registrations'] }); },
-    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to request withdrawal')
+    onSuccess: () => {
+      toast.success('Withdrawal request submitted');
+      queryClient.invalidateQueries({ queryKey: ['student-events'] });
+      queryClient.invalidateQueries({ queryKey: ['my-registrations'] });
+    },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to request withdrawal'),
   });
 
-  if (isLoading) return <LoadingSpinner />;
+  const safeEvents = useMemo(() => (Array.isArray(events) ? events : []), [events]);
 
-  const categories = useMemo(() => ['All', ...Array.from(new Set(
-    events?.map((e: Event) => e.category_name).filter((n): n is string => !!n) || []
-  ))], [events]);
+  const categories = useMemo(
+    () => [
+      'All',
+      ...Array.from(
+        new Set(safeEvents.map((e: Event) => e.category_name).filter((n): n is string => Boolean(n)))
+      ),
+    ],
+    [safeEvents]
+  );
 
-  const upcoming = useMemo(() => events?.filter((e: Event) =>
-    e.status === 'upcoming' &&
-    (filter === 'All' || e.category_name === filter)
-  ) || [], [events, filter]);
+  useEffect(() => {
+    if (filter !== 'All' && !categories.includes(filter)) {
+      setFilter('All');
+    }
+  }, [categories, filter]);
+
+  const upcoming = useMemo(
+    () =>
+      safeEvents.filter(
+        (e: Event) => e.status === 'upcoming' && (filter === 'All' || e.category_name === filter)
+      ),
+    [safeEvents, filter]
+  );
 
   const progressive = useProgressiveList(upcoming, 24, 24);
+
+  if (!user) return null;
+  if (isLoading) return <LoadingSpinner />;
+  if (isError) {
+    const errMessage = (error as any)?.response?.data?.error || (error as Error)?.message || 'Unable to load events right now.';
+    return (
+      <div className="card text-center py-12 flex flex-col items-center gap-3 text-gray-600">
+        <AlertTriangle size={36} className="text-red-500" />
+        <p className="font-semibold text-gray-900">Failed to load events</p>
+        <p className="text-sm text-gray-500 max-w-md">{errMessage}</p>
+        <button type="button" onClick={() => refetch()} className="btn-primary mt-1">
+          Try Again
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -52,8 +97,11 @@ export function StudentEventsPage() {
       {/* Dynamic category filter */}
       <div className="flex gap-2 flex-nowrap overflow-x-auto touch-scroll bg-gray-100 p-1 rounded-lg w-full sm:w-fit">
         {categories.map(f => (
-          <button key={f} onClick={() => setFilter(f)}
-            className={`shrink-0 min-h-11 px-4 py-2 rounded-md text-sm font-medium transition-all ${filter === f ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}>
+          <button
+            key={f}
+            onClick={() => setFilter(f)}
+            className={`shrink-0 min-h-11 px-4 py-2 rounded-md text-sm font-medium transition-all ${filter === f ? 'bg-white shadow-sm text-gray-900' : 'text-gray-500 hover:text-gray-700'}`}
+          >
             {f}
           </button>
         ))}
@@ -86,7 +134,7 @@ export function StudentEventsPage() {
               <h3 className="font-bold text-lg mb-2">{e.name}</h3>
 
               <div className="space-y-1 mb-4 flex-1 text-sm text-gray-600">
-                <p>📅 {formatDateTime(e.date + 'T' + (e.time || '00:00'))}</p>
+                <p>📅 {e.date ? formatDateTime(`${e.date}T${e.time || '00:00'}`) : 'Date TBA'}</p>
                 <p>📍 {e.venue || 'Venue TBA'}</p>
                 {e.allowed_semesters && e.allowed_semesters.length > 0 && (
                   <p>🎓 Semesters: {e.allowed_semesters.join(', ')}</p>
@@ -118,7 +166,8 @@ export function StudentEventsPage() {
                   <button
                     onClick={() => { if (window.confirm(`Request withdrawal from "${e.name}"? An admin will need to approve.`)) withdrawMut.mutate(e.id); }}
                     disabled={withdrawMut.isPending}
-                    className="btn-danger w-full">
+                    className="btn-danger w-full"
+                  >
                     Request Withdrawal
                   </button>
                 )
@@ -127,14 +176,16 @@ export function StudentEventsPage() {
               ) : isGroup ? (
                 <button
                   onClick={() => setGroupModalEvent(e)}
-                  className="btn-primary w-full flex items-center justify-center gap-2">
+                  className="btn-primary w-full flex items-center justify-center gap-2"
+                >
                   <Users size={14} /> Register as Group
                 </button>
               ) : (
                 <button
                   onClick={() => { if (window.confirm(`Register for "${e.name}"?`)) registerMut.mutate(e.id); }}
                   disabled={registerMut.isPending}
-                  className="btn-primary w-full">
+                  className="btn-primary w-full"
+                >
                   Register
                 </button>
               )}

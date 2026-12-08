@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 /**
  * Incrementally reveals large card lists using IntersectionObserver so initial
@@ -33,11 +33,15 @@ export function useProgressiveList<T>(items: T[], initialCount = 24, batchSize =
     [items, visibleCount]
   );
 
+  const showMore = useCallback(() => {
+    setVisibleCount(c => Math.min(items.length, c + batchSize));
+  }, [items.length, batchSize]);
+
   return {
     visibleItems,
     hasMore: visibleCount < items.length,
     remainingCount: Math.max(0, items.length - visibleCount),
-    showMore: () => setVisibleCount(c => Math.min(items.length, c + batchSize)),
+    showMore,
     sentinelRef,
   };
 }
