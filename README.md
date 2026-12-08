@@ -6,13 +6,15 @@ A full-stack web application for managing school/college sports, arts, and track
 
 - **Frontend**: React 18 + TypeScript + Vite + Tailwind CSS
 - **Backend**: Node.js + Express + TypeScript
-- **Database**: SQLite (via better-sqlite3, no setup required)
+- **Database**: PostgreSQL (via Prisma ORM + `pg` connection pool)
 - **Auth**: JWT + bcrypt
 
 ## Prerequisites
 
-- Node.js v24 (required for the updated toolchain)
+- Node.js v20+ (v24 recommended in `package.json` engines)
 - npm v9+
+- PostgreSQL 15+ (local installation, Docker, or managed cloud PostgreSQL such as Render, Neon, Supabase, or AWS RDS)
+- PostgreSQL client utilities (`pg_dump`, `pg_restore`, `psql`) for backup and restore commands
 
 ## Quick Start
 
@@ -22,12 +24,41 @@ npm install
 npm run install:all
 ```
 
-### 2. Start development servers
+### 2. Configure PostgreSQL environment variables
+Copy `backend/.env.example` to `backend/.env` and set your `DATABASE_URL` and `JWT_SECRET`:
+```bash
+cp backend/.env.example backend/.env
+```
+
+Example `backend/.env` for local development:
+```env
+NODE_ENV=development
+HOST=127.0.0.1
+PORT=3001
+APP_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/sports_arts?schema=public&connection_limit=20&pool_timeout=15"
+JWT_SECRET=replace-with-a-random-64-char-secret
+PGPOOL_MAX=20
+PG_SSL=false
+```
+
+> Never commit `.env` files or expose `DATABASE_URL` / `PGPASSWORD` to frontend Vite (`VITE_*`) variables.
+
+### 3. Apply PostgreSQL schema migrations
+```bash
+cd backend
+npx prisma generate
+npx prisma migrate deploy
+```
+
+On first backend startup (`npm run dev` or `npm start`), `initDB()` automatically ensures official departments, default settings, and initial seed accounts exist if the `users` table is empty.
+
+### 4. Start development servers
 ```bash
 npm run dev
 ```
 
-This starts the backend API at http://localhost:3001 and the frontend at http://localhost:5173.
+This starts the backend API at `http://localhost:3001` and the frontend at `http://localhost:5173`.
 
 ### Or start separately
 ```bash
@@ -37,6 +68,110 @@ cd backend && npm run dev
 # Terminal 2 — Frontend
 cd frontend && npm run dev
 ```
+
+---
+
+## Migrating Existing SQLite Data to PostgreSQL
+
+If you have an existing SQLite database (e.g., `backend/data/sports_arts.db`), migrate in phases without deleting or modifying the SQLite file:
+
+1. **Back up your SQLite database first** (stop the old SQLite server before copying):
+   ```bash
+   cp backend/data/sports_arts.db backend/data/sports_arts.db.pre-pg.bak
+   ```
+2. **Apply the PostgreSQL schema**:
+   ```bash
+   cd backend
+   npx prisma generate
+   npx prisma migrate deploy
+   ```
+3. **Run the SQLite-to-PostgreSQL migration script** (opens SQLite strictly read-only, preserves IDs and foreign-key relationships, converts types, handles duplicate records safely, resets PostgreSQL `SERIAL` sequences, and verifies before/after record counts):
+   ```bash
+   cd backend
+   npm run db:migrate:sqlite -- ./data/sports_arts.db
+   ```
+   Pass `--reset` only when migrating into a database that already contains seed rows you want replaced by the SQLite dataset:
+   ```bash
+   cd backend
+   npm run db:migrate:sqlite -- ./data/sports_arts.db --reset
+   ```
+4. **Keep the original SQLite file** (`backend/data/sports_arts.db`) preserved until you have verified all reports, logins, and counts on PostgreSQL.
+
+---
+
+## Backup and Recovery (PostgreSQL)
+
+### Automated / CLI Backup
+Super Admins can trigger a backup via `POST /api/settings/backup`, or operators can run:
+```bash
+cd backend
+npm run db:backup
+# Or specify a custom path:
+npm run db:backup -- /var/backups/sports_arts/manual_backup.dump
+```
+This runs `pg_dump` in custom archive format (`-Fc`) with `PGPASSWORD` passed via environment (never CLI arguments) and immediately verifies archive integrity via `pg_restore --list`.
+
+### Verify & Restore a Backup
+```bash
+cd backend
+# Verify archive integrity without modifying the database:
+npm run db:restore -- ./data/backups/<backup-file>.dump --verify-only
+
+# Restore into the configured DATABASE_URL (single-transaction clean restore):
+npm run db:restore -- ./data/backups/<backup-file>.dump
+```
+
+Or using standard `pg_dump` / `pg_restore` directly:
+```bash
+pg_dump "$DATABASE_URL" --no-owner --no-privileges -Fc -f sports_arts.dump
+pg_restore --list sports_arts.dump
+pg_restore --clean --if-exists --single-transaction --no-owner --no-privileges -d "$DATABASE_URL" sports_arts.dump
+```
+
+---
+
+## Production Deployment Instructions
+
+1. **Provision Managed PostgreSQL** (e.g., Render PostgreSQL, Neon, Supabase, or AWS RDS) with automated daily snapshots and SSL enabled.
+2. **Configure Backend Production Environment Variables** (never in frontend):
+   - `NODE_ENV=production`
+   - `HOST=0.0.0.0`
+   - `PORT=3001`
+   - `APP_ORIGINS=https://your-frontend-domain.com`
+   - `DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/DBNAME?schema=public&sslmode=require&connection_limit=20&pool_timeout=15"`
+   - `JWT_SECRET=<strong-random-secret-at-least-32-chars>`
+   - `PGPOOL_MAX=20`
+   - `PG_SSL=true`
+   - `PG_SSL_REJECT_UNAUTHORIZED=true`
+3. **Run Migrations and Build**:
+   ```bash
+   cd backend
+   npm ci
+   npx prisma generate
+   npx prisma migrate deploy
+   npm run build
+   ```
+4. **Start Production Server**:
+   ```bash
+   cd backend
+   npm start
+   ```
+5. **Post-Deploy Verification**:
+   - Change all default administrator, judge, and tutor passwords immediately.
+   - Verify `/api/events`, `/api/students`, `/api/points/departments`, and `/api/certificates/verify/:code`.
+   - Schedule automated `pg_dump` backups and test `pg_restore --list` periodically.
+
+---
+
+## Running Tests
+
+Ensure `DATABASE_URL` (or `TEST_DATABASE_URL`) points to a reachable PostgreSQL instance where the configured role can create/drop test databases (`sports_arts_test_*`), then run:
+
+```bash
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/postgres?schema=public" npm test
+```
+
+Tests automatically create isolated per-suite PostgreSQL databases and never touch production data.
 
 ---
 
@@ -51,10 +186,9 @@ cd frontend && npm run dev
 | Judge 2 | `judge2` | `Judge@123` | Score assigned events |
 | Tutor | Set by admin | `Tutor@123` | Default password for newly created tutors |
 | Student 1 | `student001` | `123` | Existing student policy retained |
-| Student 2 | `student002` | `123` | Existing student policy retained |
 | ... | `student015` | `123` | 15 sample students total |
 
-**Tutor login:** An admin creates each tutor account and chooses its username. Unless a different password is entered during creation, the initial password is `Tutor@123`. There is no fixed default tutor username. Change this shared default before using the system in a real deployment.
+> **Security notice:** Change all default administrator, judge, and tutor credentials before deploying to production.
 
 ---
 
@@ -62,108 +196,26 @@ cd frontend && npm run dev
 
 ```
 project/
-├── backend/                  # Express API server
+├── backend/
+│   ├── prisma/
+│   │   ├── schema.prisma                   # PostgreSQL relational schema
+│   │   └── migrations/0001_init/           # SQL DDL, CHECK constraints, and roster lock triggers
 │   ├── src/
 │   │   ├── db/
-│   │   │   ├── database.ts   # SQLite schema + initDB
-│   │   │   └── seed.ts       # Seed data
-│   │   ├── middleware/
-│   │   │   ├── auth.ts       # JWT middleware + role guards
-│   │   │   └── audit.ts      # Audit logging
-│   │   ├── routes/           # API routes
-│   │   └── index.ts          # Express server entry
-│   ├── data/                 # SQLite DB file (auto-created)
-│   ├── uploads/              # Uploaded files
-│   └── package.json
-│
-├── frontend/                 # React SPA
-│   ├── src/
-│   │   ├── pages/
-│   │   │   ├── Login.tsx
-│   │   │   ├── ForcePasswordChange.tsx
-│   │   │   ├── admin/
-│   │   │   ├── judge/
-│   │   │   └── student/
-│   │   ├── layouts/          # Role-specific layouts
-│   │   ├── components/       # Reusable UI components
-│   │   ├── store/            # Zustand auth store
-│   │   ├── lib/              # API client + utils
-│   │   └── types/            # TypeScript types
-│   └── package.json
-│
-└── package.json              # Root scripts
+│   │   │   ├── database.ts                 # PrismaClient + pg.Pool + initDB + pg_dump/pg_restore backups
+│   │   │   └── seed.ts                     # Idempotent PostgreSQL seed script
+│   │   ├── scripts/
+│   │   │   ├── migrate_sqlite_to_postgres.ts # Safe read-only SQLite -> PostgreSQL migrator
+│   │   │   ├── backup.ts                   # PostgreSQL backup CLI
+│   │   │   ├── restore.ts                  # PostgreSQL restore & verification CLI
+│   │   │   └── migrate_students.ts         # Department/chest number normalization script
+│   │   ├── middleware/                     # JWT auth + audit logging
+│   │   ├── lib/                            # Competition, notifications, cache, student logic
+│   │   ├── routes/                         # Express API routes
+│   │   └── index.ts                        # Express server entry
+│   ├── tests/                              # PostgreSQL integration, security, perf & migration tests
+│   └── .env.example
+├── frontend/                               # React SPA (zero DB credentials exposed)
+├── .env.example
+└── package.json
 ```
-
----
-
-## Features
-
-### User Roles
-- **Super Admin** — Full system control, manage admins, audit logs, system settings
-- **Admin (x2)** — Manage students, events, judges, certificates, results
-- **Tutors** — Manage department student requests and view department students
-- **Judges** — Enter scores for assigned events (max 5 per event)
-- **Students** — View profile, register for events, see results & certificates
-
-### Core Features
-- ✅ Secure JWT authentication with role-based access
-- ✅ Student chest number management (auto-assign, unique)
-- ✅ Event management: Arts, Sports, Track & Field categories
-- ✅ Multi-judge scoring with average calculation
-- ✅ Result finalization with automatic ranking & points
-- ✅ Points leaderboard with 🥇🥈🥉 display
-- ✅ Certificate generation with PDF download & print
-- ✅ Reports with CSV/Excel export
-- ✅ Audit logging for all admin actions
-- ✅ Responsive design (desktop, tablet, mobile)
-- Student default password remains `123`; existing reset/change behavior is preserved.
-
----
-
-## API Endpoints
-
-Base URL: `http://localhost:3001/api`
-
-| Module | Endpoints |
-|---|---|
-| Auth | `/auth/login`, `/auth/logout`, `/auth/change-password` |
-| Students | `/students` (CRUD + import/export) |
-| Admins | `/admins` (Super Admin only) |
-| Judges | `/judges` (CRUD + assignments) |
-| Categories | `/categories` |
-| Events | `/events` (CRUD + judge assignment) |
-| Registrations | `/registrations` |
-| Scores | `/scores` (judge entry + submission) |
-| Results | `/results` (finalization + ranking) |
-| Points | `/points` (leaderboard + house ranking) |
-| Certificates | `/certificates` (generate + track) |
-| Dashboard | `/dashboard` (role-specific) |
-| Reports | `/reports` |
-| Audit | `/audit` (Super Admin only) |
-| Settings | `/settings` |
-| Group registrations | `/group-registrations` |
-
----
-
-## Database
-
-The SQLite database is automatically created at `backend/data/sports_arts.db` when the server starts for the first time. No database setup required.
-
-To reset the database (re-seed), delete `backend/data/sports_arts.db` and restart the server.
-
-## Demo branch fixes and verification
-
-Run `npm install`, `npm run install:all`, `npm test`, and `npm run build` from the project root. Start with `npm run dev`. Stop the server before backing up `backend/data/sports_arts.db`. Do not delete it when upgrading.
-
-- Student default passwords, self-registration password behavior, and password reset requirements are unchanged.
-- Development creates a random local secret in ignored `backend/data/.jwt-secret`. Production requires `JWT_SECRET` (at least 32 characters); no fixed fallback exists. Existing tokens from older versions are invalidated.
-- Sessions are checked against current user roles and active status. Logout revokes the session; password changes revoke other sessions; resets revoke all target sessions.
-- Regular admins cannot reset administrator accounts. Superadmin passwords must be changed using their own authenticated password-change flow. Nonstudent resets require `newPassword` with at least 12 characters.
-- Scores are numbers from 0 through 100. Only eligible registrations can be scored; withdrawn and incomplete-group registrations are excluded. Every assigned judge must finish before finalization.
-- Submissions and finalized results are locked. The participant/judge roster is frozen after scoring starts. There is intentionally no silent reopen operation.
-- Ties use competition ranking (1, 1, 3); tied winners receive the points for their shared position. Confirm this policy with college organizers before a live event. Scoring remains per participant, including group-event members; team-level scoring is not implemented.
-- Winner certificates must match finalized positions. Participation certificates require eligible registration and finalized events. Duplicate certificates are blocked; special certificates require a superadmin.
-- `HOST` defaults to `127.0.0.1`; set `HOST=0.0.0.0` explicitly for LAN access. `PORT` defaults to 3001. `APP_ORIGINS` is a comma-separated browser-origin allowlist.
-- Tests use an isolated in-memory database and never modify the college database.
-
-This patch is not a certification that all possible bugs are eliminated. Browser interaction, team-scoring policy, real-data migration, load testing and production deployment need separate acceptance testing. Demo administrator credentials must be changed before deployment.

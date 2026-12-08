@@ -1,13 +1,12 @@
 import express from 'express';
-import { db } from '../db/database';
+import { prisma, pool } from '../db/database';
 import { authenticateToken, requireAdmin } from '../middleware/auth';
 import { notifyUsers } from '../lib/notifications';
 import { logAction } from '../middleware/audit';
 
 const router = express.Router();
 
-// GET /api/notifications — current user's notification history + unread count
-router.get('/', authenticateToken, (req: any, res) => {
+router.get('/', authenticateToken, async (req: any, res) => {
   const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10) || 25));
   const offset = (page - 1) * limit;
@@ -15,52 +14,67 @@ router.get('/', authenticateToken, (req: any, res) => {
   const type = typeof req.query.type === 'string' ? req.query.type.trim() : '';
 
   try {
-    let where = 'WHERE user_id = ?';
+    const conditions: string[] = ['user_id = $1'];
     const params: any[] = [req.user.id];
-    if (unreadOnly) where += ' AND is_read = 0';
+    if (unreadOnly) conditions.push('is_read = false');
     if (type) {
-      where += ' AND type = ?';
       params.push(type);
+      conditions.push(`type = $${params.length}`);
     }
 
-    const total = (db.prepare(`SELECT COUNT(*) as c FROM notifications ${where}`).get(...params) as any).c;
-    const unreadCount = (db.prepare('SELECT COUNT(*) as c FROM notifications WHERE user_id = ? AND is_read = 0').get(req.user.id) as any).c;
-    const data = db.prepare(`
-      SELECT * FROM notifications
-      ${where}
-      ORDER BY created_at DESC, id DESC
-      LIMIT ? OFFSET ?
-    `).all(...params, limit, offset);
+    const where = `WHERE ${conditions.join(' AND ')}`;
+    const [totalRes, unreadRes, dataRes] = await Promise.all([
+      pool.query(`SELECT COUNT(*)::int AS c FROM notifications ${where}`, params),
+      pool.query('SELECT COUNT(*)::int AS c FROM notifications WHERE user_id = $1 AND is_read = false', [req.user.id]),
+      pool.query(
+        `SELECT *, CASE WHEN is_read THEN 1 ELSE 0 END AS is_read
+         FROM notifications
+         ${where}
+         ORDER BY created_at DESC, id DESC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit, offset]
+      ),
+    ]);
 
-    res.json({ data, total, unreadCount, page, limit });
+    res.json({
+      data: dataRes.rows,
+      total: Number(totalRes.rows[0]?.c || 0),
+      unreadCount: Number(unreadRes.rows[0]?.c || 0),
+      page,
+      limit,
+    });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
 });
 
-// PUT /api/notifications/read-all
-router.put('/read-all', authenticateToken, (req: any, res) => {
+router.put('/read-all', authenticateToken, async (req: any, res) => {
   try {
-    db.prepare('UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0').run(req.user.id);
+    await prisma.notification.updateMany({
+      where: { user_id: Number(req.user.id), is_read: false },
+      data: { is_read: true },
+    });
     res.json({ success: true });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
 });
 
-// PUT /api/notifications/:id/read
-router.put('/:id/read', authenticateToken, (req: any, res) => {
+router.put('/:id/read', authenticateToken, async (req: any, res) => {
+  const id = Number(req.params.id);
   try {
-    const info = db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?').run(req.params.id, req.user.id);
-    if (!info.changes) return res.status(404).json({ error: 'Notification not found' });
+    const info = await prisma.notification.updateMany({
+      where: { id, user_id: Number(req.user.id) },
+      data: { is_read: true },
+    });
+    if (info.count === 0) return res.status(404).json({ error: 'Notification not found' });
     res.json({ success: true });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
 });
 
-// POST /api/notifications/announce — Admin / Superadmin broadcast announcements
-router.post('/announce', authenticateToken, requireAdmin, (req: any, res) => {
+router.post('/announce', authenticateToken, requireAdmin, async (req: any, res) => {
   const { title, message, target_role, department_code, link } = req.body || {};
   if (typeof title !== 'string' || !title.trim() || typeof message !== 'string' || !message.trim()) {
     return res.status(400).json({ error: 'Title and message are required' });
@@ -75,32 +89,40 @@ router.post('/announce', authenticateToken, requireAdmin, (req: any, res) => {
     const deptFilter = typeof department_code === 'string' ? department_code.trim().toUpperCase() : '';
 
     if (deptFilter && (roleFilter === 'student' || roleFilter === 'all')) {
-      const studentUsers = db.prepare(`
-        SELECT u.id FROM users u
-        JOIN students s ON s.user_id = u.id
-        WHERE u.is_active = 1 AND s.department_code = ?
-      `).all(deptFilter) as { id: number }[];
-      userIds = studentUsers.map(u => u.id);
+      const { rows } = await pool.query(
+        `SELECT u.id
+         FROM users u
+         JOIN students s ON s.user_id = u.id
+         WHERE u.is_active = true AND s.department_code = $1`,
+        [deptFilter]
+      );
+      userIds = rows.map((u) => u.id);
     } else if (roleFilter === 'tutor') {
-      const tutorUsers = db.prepare(`
-        SELECT u.id FROM users u
-        JOIN tutors t ON t.user_id = u.id
-        WHERE u.is_active = 1 ${deptFilter ? 'AND t.department_code = ?' : ''}
-      `).all(...(deptFilter ? [deptFilter] : [])) as { id: number }[];
-      userIds = tutorUsers.map(u => u.id);
+      const params: any[] = [];
+      const deptClause = deptFilter ? (params.push(deptFilter), `AND t.department_code = $${params.length}`) : '';
+      const { rows } = await pool.query(
+        `SELECT u.id
+         FROM users u
+         JOIN tutors t ON t.user_id = u.id
+         WHERE u.is_active = true ${deptClause}`,
+        params
+      );
+      userIds = rows.map((u) => u.id);
     } else if (['student', 'judge', 'admin', 'superadmin'].includes(roleFilter)) {
-      const rows = db.prepare(`
-        SELECT u.id FROM users u
-        WHERE u.is_active = 1 AND u.role = ?
-        AND NOT EXISTS (SELECT 1 FROM tutors t WHERE t.user_id = u.id)
-      `).all(roleFilter) as { id: number }[];
-      userIds = rows.map(r => r.id);
+      const { rows } = await pool.query(
+        `SELECT u.id
+         FROM users u
+         WHERE u.is_active = true AND u.role = $1
+           AND NOT EXISTS (SELECT 1 FROM tutors t WHERE t.user_id = u.id)`,
+        [roleFilter]
+      );
+      userIds = rows.map((r) => r.id);
     } else {
-      const rows = db.prepare('SELECT id FROM users WHERE is_active = 1').all() as { id: number }[];
-      userIds = rows.map(r => r.id);
+      const rows = await prisma.user.findMany({ where: { is_active: true }, select: { id: true } });
+      userIds = rows.map((r) => r.id);
     }
 
-    notifyUsers(userIds, {
+    await notifyUsers(userIds, {
       type: 'announcement',
       title: title.trim(),
       message: message.trim(),
@@ -109,7 +131,7 @@ router.post('/announce', authenticateToken, requireAdmin, (req: any, res) => {
       entityId: req.user.id,
     });
 
-    logAction(req.user.id, 'ANNOUNCE', 'notifications', String(userIds.length), `Sent announcement: ${title.trim()}`);
+    await logAction(req.user.id, 'ANNOUNCE', 'notifications', String(userIds.length), `Sent announcement: ${title.trim()}`);
     res.status(201).json({ success: true, recipients: userIds.length });
   } catch (e: any) {
     res.status(500).json({ error: e.message });

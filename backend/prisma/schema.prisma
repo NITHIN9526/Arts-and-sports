@@ -1,0 +1,633 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Department {
+  id         Int      @id @default(autoincrement())
+  code       String   @unique
+  name       String
+  is_active  Boolean  @default(true)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tutors                Tutor[]
+  students              Student[]
+  sports_teams          SportsTeam[]
+  chest_sequences       ChestNumberSequence[]
+
+  @@index([is_active], map: "idx_departments_active")
+  @@map("departments")
+}
+
+model User {
+  id                   Int      @id @default(autoincrement())
+  username             String   @unique
+  email                String?  @unique
+  password_hash        String
+  role                 String
+  is_active            Boolean  @default(true)
+  must_change_password Boolean  @default(false)
+  approval_status      String   @default("approved")
+  created_at           DateTime @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  sessions               Session[]
+  admin                  Admin?
+  tutor                  Tutor?
+  student                Student?
+  judge                  Judge?
+  created_events         Event[]                   @relation("EventCreator")
+  issued_certificates    Certificate[]             @relation("CertificateIssuer")
+  revoked_certificates   Certificate[]             @relation("CertificateRevoker")
+  cert_verifications     CertificateVerification[] @relation("VerificationChecker")
+  audit_logs             AuditLog[]
+  updated_settings       SystemSetting[]
+  created_teams          SportsTeam[]              @relation("TeamCreator")
+  invited_team_members   SportsTeamMember[]        @relation("TeamInviter")
+  created_tournaments    Tournament[]              @relation("TournamentCreator")
+  notifications          Notification[]
+  created_calendar_items CalendarEvent[]           @relation("CalendarCreator")
+  marked_attendance      Attendance[]              @relation("AttendanceMarker")
+
+  @@index([role, is_active], map: "idx_users_role_active")
+  @@index([approval_status], map: "idx_users_approval_status")
+  @@map("users")
+}
+
+model Session {
+  id         String   @id
+  user_id    Int
+  expires_at BigInt
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id], map: "idx_sessions_user")
+  @@index([expires_at], map: "idx_sessions_expires_at")
+  @@map("sessions")
+}
+
+model Category {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  description String?
+  color       String   @default("#8B5CF6")
+  icon        String   @default("star")
+  is_active   Boolean  @default(true)
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  events Event[]
+
+  @@index([is_active], map: "idx_categories_active")
+  @@map("categories")
+}
+
+model Admin {
+  id         Int      @id @default(autoincrement())
+  user_id    Int      @unique
+  name       String
+  email      String?
+  phone      String?
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@map("admins")
+}
+
+model Tutor {
+  id              Int      @id @default(autoincrement())
+  user_id         Int      @unique
+  name            String
+  email           String?
+  phone           String?
+  department_code String
+  department_name String
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  user       User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  department Department @relation(fields: [department_code], references: [code], onUpdate: Cascade, onDelete: Restrict)
+
+  @@index([department_code], map: "idx_tutors_department")
+  @@map("tutors")
+}
+
+model Student {
+  id               Int       @id @default(autoincrement())
+  user_id          Int       @unique
+  student_id       String    @unique
+  prn              String    @unique
+  admission_number String?   @unique
+  name             String
+  photo            String?
+  department_code  String?
+  department_name  String?
+  branch_code      String?
+  branch_name      String?
+  class_course     String?
+  division         String?
+  semester         Int       @default(1)
+  gender           String?
+  date_of_birth    DateTime? @db.Date
+  phone            String?
+  email            String?
+  chest_number     String?   @unique
+  created_at       DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  user                User                @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  department          Department?         @relation(fields: [department_code], references: [code], onUpdate: Cascade, onDelete: Restrict)
+  event_registrations EventRegistration[]
+  led_groups          GroupRegistration[]
+  group_memberships   GroupMember[]
+  scores              Score[]
+  results             Result[]
+  certificates        Certificate[]
+  captained_teams     SportsTeam[]
+  team_memberships    SportsTeamMember[]
+  attendance_records  Attendance[]
+
+  @@index([department_code], map: "idx_students_dept")
+  @@index([prn], map: "idx_students_prn")
+  @@map("students")
+}
+
+model ChestNumberSequence {
+  department_code String
+  semester        Int
+  last_sequence   Int      @default(0)
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  department Department @relation(fields: [department_code], references: [code], onUpdate: Cascade, onDelete: Restrict)
+
+  @@id([department_code, semester])
+  @@map("chest_number_sequences")
+}
+
+model Judge {
+  id         Int      @id @default(autoincrement())
+  user_id    Int      @unique
+  name       String
+  email      String?
+  phone      String?
+  is_active  Boolean  @default(true)
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  user               User              @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  assignments        JudgeAssignment[]
+  scores             Score[]
+  officiated_matches TournamentMatch[]
+
+  @@map("judges")
+}
+
+model Event {
+  id                    Int       @id @default(autoincrement())
+  name                  String
+  category_id           Int
+  date                  DateTime? @db.Date
+  time                  String?
+  venue                 String?
+  max_participants      Int       @default(50)
+  group_size            Int       @default(1)
+  status                String    @default("upcoming")
+  allowed_semesters     String?
+  allowed_departments   String?
+  academic_year         String?
+  registration_deadline DateTime? @db.Date
+  results_finalized     Boolean   @default(false)
+  first_place_points    Int       @default(5)
+  second_place_points   Int       @default(3)
+  third_place_points    Int       @default(1)
+  participation_points  Int       @default(0)
+  created_by            Int?
+  is_active             Boolean   @default(true)
+  created_at            DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  category            Category            @relation(fields: [category_id], references: [id])
+  creator             User?               @relation("EventCreator", fields: [created_by], references: [id])
+  judge_assignments   JudgeAssignment[]
+  event_registrations EventRegistration[]
+  group_registrations GroupRegistration[]
+  scores              Score[]
+  results             Result[]
+  certificates        Certificate[]
+  calendar_events     CalendarEvent[]
+  attendance_records  Attendance[]
+
+  @@index([date, academic_year, is_active], map: "idx_events_date_year")
+  @@index([is_active, status, category_id], map: "idx_events_active_status")
+  @@map("events")
+}
+
+model JudgeAssignment {
+  id          Int      @id @default(autoincrement())
+  judge_id    Int
+  event_id    Int
+  assigned_at DateTime @default(now()) @db.Timestamptz(6)
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  judge Judge @relation(fields: [judge_id], references: [id])
+  event Event @relation(fields: [event_id], references: [id])
+
+  @@unique([judge_id, event_id])
+  @@index([judge_id, event_id], map: "idx_judge_assign_judge")
+  @@map("judge_assignments")
+}
+
+model EventRegistration {
+  id              Int      @id @default(autoincrement())
+  student_id      Int
+  event_id        Int
+  group_reg_id    Int?
+  registered_at   DateTime @default(now()) @db.Timestamptz(6)
+  status          String   @default("registered")
+  approval_status String   @default("approved")
+  created_at      DateTime @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  student   Student            @relation(fields: [student_id], references: [id])
+  event     Event              @relation(fields: [event_id], references: [id])
+  group_reg GroupRegistration? @relation(fields: [group_reg_id], references: [id])
+
+  @@unique([student_id, event_id])
+  @@index([event_id, approval_status, status], map: "idx_event_regs_event_approval")
+  @@index([student_id, status, approval_status], map: "idx_event_regs_student_status")
+  @@map("event_registrations")
+}
+
+model GroupRegistration {
+  id                Int      @id @default(autoincrement())
+  event_id          Int
+  leader_student_id Int
+  team_name         String?
+  status            String   @default("pending")
+  created_at        DateTime @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  event               Event               @relation(fields: [event_id], references: [id])
+  leader              Student             @relation(fields: [leader_student_id], references: [id])
+  members             GroupMember[]
+  event_registrations EventRegistration[]
+
+  @@unique([event_id, leader_student_id])
+  @@map("group_registrations")
+}
+
+model GroupMember {
+  id           Int       @id @default(autoincrement())
+  group_id     Int
+  student_id   Int
+  status       String    @default("pending")
+  invited_at   DateTime  @default(now()) @db.Timestamptz(6)
+  responded_at DateTime? @db.Timestamptz(6)
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  group   GroupRegistration @relation(fields: [group_id], references: [id])
+  student Student           @relation(fields: [student_id], references: [id])
+
+  @@unique([group_id, student_id])
+  @@index([student_id, status], map: "idx_group_members_student")
+  @@map("group_members")
+}
+
+model Score {
+  id           Int       @id @default(autoincrement())
+  event_id     Int
+  student_id   Int
+  judge_id     Int
+  score        Float?
+  remarks      String?
+  submitted    Boolean   @default(false)
+  submitted_at DateTime? @db.Timestamptz(6)
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  event   Event   @relation(fields: [event_id], references: [id])
+  student Student @relation(fields: [student_id], references: [id])
+  judge   Judge   @relation(fields: [judge_id], references: [id])
+
+  @@unique([event_id, student_id, judge_id])
+  @@index([event_id, judge_id], map: "idx_scores_event_judge")
+  @@map("scores")
+}
+
+model Result {
+  id             Int       @id @default(autoincrement())
+  event_id       Int
+  student_id     Int
+  final_score    Float     @default(0)
+  position       Int?
+  points_awarded Int       @default(0)
+  finalized      Boolean   @default(false)
+  finalized_at   DateTime? @db.Timestamptz(6)
+  created_at     DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  event   Event   @relation(fields: [event_id], references: [id])
+  student Student @relation(fields: [student_id], references: [id])
+
+  @@unique([event_id, student_id])
+  @@index([event_id, finalized], map: "idx_results_event_final")
+  @@index([student_id, finalized], map: "idx_results_student_final")
+  @@map("results")
+}
+
+model Certificate {
+  id                Int       @id @default(autoincrement())
+  cert_id           String    @unique
+  verification_code String?   @unique
+  status            String    @default("valid")
+  student_id        Int
+  event_id          Int
+  cert_type         String
+  issued_by         Int
+  issued_at         DateTime  @default(now()) @db.Timestamptz(6)
+  is_printed        Boolean   @default(false)
+  revoked_at        DateTime? @db.Timestamptz(6)
+  revoked_by        Int?
+  revoke_reason     String?
+  created_at        DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  student       Student                   @relation(fields: [student_id], references: [id])
+  event         Event                     @relation(fields: [event_id], references: [id])
+  issuer        User                      @relation("CertificateIssuer", fields: [issued_by], references: [id])
+  revoker       User?                     @relation("CertificateRevoker", fields: [revoked_by], references: [id])
+  verifications CertificateVerification[]
+
+  @@index([student_id, status], map: "idx_cert_student")
+  @@map("certificates")
+}
+
+model CertificateVerification {
+  id                 Int      @id @default(autoincrement())
+  certificate_id     Int
+  cert_id            String
+  verification_code  String
+  checked_by_user_id Int?
+  action             String
+  status_snapshot    String
+  notes              String?
+  created_at         DateTime @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  certificate Certificate @relation(fields: [certificate_id], references: [id], onDelete: Cascade)
+  checker     User?       @relation("VerificationChecker", fields: [checked_by_user_id], references: [id])
+
+  @@index([certificate_id, created_at], map: "idx_cert_verifications_cert")
+  @@map("certificate_verifications")
+}
+
+model Attendance {
+  id         Int      @id @default(autoincrement())
+  event_id   Int
+  student_id Int
+  status     String   @default("present")
+  marked_by  Int?
+  marked_at  DateTime @default(now()) @db.Timestamptz(6)
+  notes      String?
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  event   Event   @relation(fields: [event_id], references: [id], onDelete: Cascade)
+  student Student @relation(fields: [student_id], references: [id], onDelete: Cascade)
+  marker  User?   @relation("AttendanceMarker", fields: [marked_by], references: [id])
+
+  @@unique([event_id, student_id])
+  @@index([event_id, status], map: "idx_attendance_event_status")
+  @@index([student_id], map: "idx_attendance_student")
+  @@map("attendance")
+}
+
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  user_id     Int?
+  action      String
+  entity_type String?
+  entity_id   String?
+  details     String?
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  user User? @relation(fields: [user_id], references: [id])
+
+  @@index([created_at, action, entity_type], map: "idx_audit_logs_created_action")
+  @@map("audit_logs")
+}
+
+model SystemSetting {
+  id         Int      @id @default(autoincrement())
+  key        String   @unique
+  value      String?
+  updated_by Int?
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  updated_at DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  updater User? @relation(fields: [updated_by], references: [id])
+
+  @@map("system_settings")
+}
+
+model SportsTeam {
+  id                 Int      @id @default(autoincrement())
+  name               String
+  sport              String
+  department_code    String
+  department_name    String
+  captain_student_id Int
+  max_members        Int      @default(15)
+  allow_member_leave Boolean  @default(true)
+  status             String   @default("active")
+  created_by         Int?
+  created_at         DateTime @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  department         Department         @relation(fields: [department_code], references: [code], onUpdate: Cascade, onDelete: Restrict)
+  captain            Student            @relation(fields: [captain_student_id], references: [id])
+  creator            User?              @relation("TeamCreator", fields: [created_by], references: [id])
+  members            SportsTeamMember[]
+  tournament_entries TournamentTeam[]
+  won_tournaments    Tournament[]       @relation("TournamentWinner")
+  runner_tournaments Tournament[]       @relation("TournamentRunnerUp")
+  matches_as_a       TournamentMatch[]  @relation("MatchTeamA")
+  matches_as_b       TournamentMatch[]  @relation("MatchTeamB")
+  matches_won        TournamentMatch[]  @relation("MatchWinner")
+
+  @@unique([department_code, sport, name])
+  @@index([department_code, sport, status], map: "idx_teams_dept_sport")
+  @@map("sports_teams")
+}
+
+model SportsTeamMember {
+  id           Int       @id @default(autoincrement())
+  team_id      Int
+  student_id   Int
+  role         String    @default("member")
+  status       String    @default("pending")
+  invited_by   Int?
+  invited_at   DateTime  @default(now()) @db.Timestamptz(6)
+  responded_at DateTime? @db.Timestamptz(6)
+  created_at   DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at   DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  team    SportsTeam @relation(fields: [team_id], references: [id], onDelete: Cascade)
+  student Student    @relation(fields: [student_id], references: [id])
+  inviter User?      @relation("TeamInviter", fields: [invited_by], references: [id])
+
+  @@unique([team_id, student_id])
+  @@index([student_id, status], map: "idx_team_members_student")
+  @@map("sports_team_members")
+}
+
+model Tournament {
+  id               Int       @id @default(autoincrement())
+  name             String
+  sport            String
+  format           String
+  department_scope String?
+  start_date       DateTime? @db.Date
+  end_date         DateTime? @db.Date
+  venue            String?
+  status           String    @default("registration_open")
+  max_teams        Int       @default(16)
+  win_points       Int       @default(3)
+  draw_points      Int       @default(1)
+  loss_points      Int       @default(0)
+  academic_year    String?
+  winner_team_id   Int?
+  runner_up_team_id Int?
+  created_by       Int?
+  created_at       DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  winner          SportsTeam?       @relation("TournamentWinner", fields: [winner_team_id], references: [id])
+  runner_up       SportsTeam?       @relation("TournamentRunnerUp", fields: [runner_up_team_id], references: [id])
+  creator         User?             @relation("TournamentCreator", fields: [created_by], references: [id])
+  teams           TournamentTeam[]
+  matches         TournamentMatch[]
+  calendar_events CalendarEvent[]
+
+  @@index([sport, status], map: "idx_tournaments_sport_status")
+  @@index([start_date, academic_year, status], map: "idx_tournaments_dates_year")
+  @@map("tournaments")
+}
+
+model TournamentTeam {
+  id             Int      @id @default(autoincrement())
+  tournament_id  Int
+  team_id        Int
+  seed           Int?
+  status         String   @default("registered")
+  matches_played Int      @default(0)
+  wins           Int      @default(0)
+  draws          Int      @default(0)
+  losses         Int      @default(0)
+  goals_for      Int      @default(0)
+  goals_against  Int      @default(0)
+  points         Int      @default(0)
+  registered_at  DateTime @default(now()) @db.Timestamptz(6)
+  created_at     DateTime @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tournament Tournament @relation(fields: [tournament_id], references: [id], onDelete: Cascade)
+  team       SportsTeam @relation(fields: [team_id], references: [id])
+
+  @@unique([tournament_id, team_id])
+  @@map("tournament_teams")
+}
+
+model TournamentMatch {
+  id             Int       @id @default(autoincrement())
+  tournament_id  Int
+  round_number   Int       @default(1)
+  round_name     String?
+  match_number   Int       @default(1)
+  team_a_id      Int?
+  team_b_id      Int?
+  score_a        Int?
+  score_b        Int?
+  winner_team_id Int?
+  is_draw        Boolean   @default(false)
+  match_date     DateTime? @db.Date
+  match_time     String?
+  venue          String?
+  official_id    Int?
+  official_name  String?
+  status         String    @default("scheduled")
+  next_match_id  Int?
+  next_slot      String?
+  created_at     DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at     DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  tournament   Tournament        @relation(fields: [tournament_id], references: [id], onDelete: Cascade)
+  team_a       SportsTeam?       @relation("MatchTeamA", fields: [team_a_id], references: [id])
+  team_b       SportsTeam?       @relation("MatchTeamB", fields: [team_b_id], references: [id])
+  winner_team  SportsTeam?       @relation("MatchWinner", fields: [winner_team_id], references: [id])
+  official     Judge?            @relation(fields: [official_id], references: [id])
+  next_match   TournamentMatch?  @relation("MatchProgression", fields: [next_match_id], references: [id])
+  prev_matches TournamentMatch[] @relation("MatchProgression")
+
+  @@index([tournament_id, round_number, match_number], map: "idx_tournament_matches_tid")
+  @@map("tournament_matches")
+}
+
+model Notification {
+  id          Int      @id @default(autoincrement())
+  user_id     Int
+  type        String
+  title       String
+  message     String
+  link        String?
+  entity_type String?
+  entity_id   String?
+  is_read     Boolean  @default(false)
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id, is_read, created_at], map: "idx_notifications_user")
+  @@map("notifications")
+}
+
+model CalendarEvent {
+  id                   Int       @id @default(autoincrement())
+  title                String
+  event_type           String
+  department_code      String?
+  event_date           DateTime  @db.Date
+  end_date             DateTime? @db.Date
+  start_time           String?
+  end_time             String?
+  venue                String?
+  description          String?
+  academic_year        String?
+  linked_event_id      Int?
+  linked_tournament_id Int?
+  is_active            Boolean   @default(true)
+  created_by           Int?
+  created_at           DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at           DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+
+  linked_event      Event?      @relation(fields: [linked_event_id], references: [id], onDelete: SetNull)
+  linked_tournament Tournament? @relation(fields: [linked_tournament_id], references: [id], onDelete: SetNull)
+  creator           User?       @relation("CalendarCreator", fields: [created_by], references: [id])
+
+  @@index([event_date, is_active], map: "idx_calendar_events_date")
+  @@map("calendar_events")
+}

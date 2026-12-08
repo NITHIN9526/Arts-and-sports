@@ -1,11 +1,22 @@
 import express from 'express';
-import { db } from '../db/database';
+import { Prisma } from '@prisma/client';
+import { prisma, pool, formatDateOnly } from '../db/database';
 import { authenticateToken, requireAdmin } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
 import { getTeamMemberUserIds, notifyUsers } from '../lib/notifications';
 import { invalidateCachePrefix } from '../lib/cache';
 
 const router = express.Router();
+
+function parseOptionalDate(val: any): Date | null {
+  if (!val || typeof val !== 'string' || !val.trim()) return null;
+  const s = val.trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  return dt;
+}
 
 function parseScope(raw: string | null | undefined): string[] {
   if (!raw) return [];
@@ -25,80 +36,124 @@ function getRoundName(roundNum: number, totalRounds: number): string {
   return `Round ${roundNum}`;
 }
 
-function recomputeTournamentStandings(tournamentId: number) {
-  const tournament = db.prepare('SELECT win_points, draw_points, loss_points FROM tournaments WHERE id = ?').get(tournamentId) as any;
+async function recomputeTournamentStandings(tournamentId: number, tx: Prisma.TransactionClient) {
+  const tournament = await tx.tournament.findUnique({
+    where: { id: tournamentId },
+    select: { win_points: true, draw_points: true, loss_points: true },
+  });
   if (!tournament) return;
 
-  const teams = db.prepare("SELECT team_id FROM tournament_teams WHERE tournament_id = ? AND status = 'registered'").all(tournamentId) as { team_id: number }[];
+  const teams = await tx.tournamentTeam.findMany({
+    where: { tournament_id: tournamentId, status: 'registered' },
+    select: { team_id: true },
+  });
+
   const stats = new Map<number, { mp: number; w: number; d: number; l: number; gf: number; ga: number; pts: number }>();
   for (const t of teams) {
     stats.set(t.team_id, { mp: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 });
   }
 
-  const completed = db.prepare(`
-    SELECT team_a_id, team_b_id, score_a, score_b, winner_team_id, is_draw
-    FROM tournament_matches
-    WHERE tournament_id = ? AND status = 'completed' AND team_a_id IS NOT NULL AND team_b_id IS NOT NULL
-  `).all(tournamentId) as any[];
+  const completed = await tx.tournamentMatch.findMany({
+    where: {
+      tournament_id: tournamentId,
+      status: 'completed',
+      team_a_id: { not: null },
+      team_b_id: { not: null },
+    },
+    select: { team_a_id: true, team_b_id: true, score_a: true, score_b: true, winner_team_id: true, is_draw: true },
+  });
 
   for (const m of completed) {
-    const a = stats.get(m.team_a_id);
-    const b = stats.get(m.team_b_id);
+    const a = m.team_a_id ? stats.get(m.team_a_id) : undefined;
+    const b = m.team_b_id ? stats.get(m.team_b_id) : undefined;
     const sa = Number(m.score_a ?? 0);
     const sb = Number(m.score_b ?? 0);
     if (a) {
-      a.mp += 1; a.gf += sa; a.ga += sb;
-      if (m.is_draw) { a.d += 1; a.pts += tournament.draw_points; }
-      else if (m.winner_team_id === m.team_a_id) { a.w += 1; a.pts += tournament.win_points; }
-      else { a.l += 1; a.pts += tournament.loss_points; }
+      a.mp += 1;
+      a.gf += sa;
+      a.ga += sb;
+      if (m.is_draw) {
+        a.d += 1;
+        a.pts += tournament.draw_points;
+      } else if (m.winner_team_id === m.team_a_id) {
+        a.w += 1;
+        a.pts += tournament.win_points;
+      } else {
+        a.l += 1;
+        a.pts += tournament.loss_points;
+      }
     }
     if (b) {
-      b.mp += 1; b.gf += sb; b.ga += sa;
-      if (m.is_draw) { b.d += 1; b.pts += tournament.draw_points; }
-      else if (m.winner_team_id === m.team_b_id) { b.w += 1; b.pts += tournament.win_points; }
-      else { b.l += 1; b.pts += tournament.loss_points; }
+      b.mp += 1;
+      b.gf += sb;
+      b.ga += sa;
+      if (m.is_draw) {
+        b.d += 1;
+        b.pts += tournament.draw_points;
+      } else if (m.winner_team_id === m.team_b_id) {
+        b.w += 1;
+        b.pts += tournament.win_points;
+      } else {
+        b.l += 1;
+        b.pts += tournament.loss_points;
+      }
     }
   }
 
-  const updateStmt = db.prepare(`
-    UPDATE tournament_teams
-    SET matches_played = ?, wins = ?, draws = ?, losses = ?, goals_for = ?, goals_against = ?, points = ?
-    WHERE tournament_id = ? AND team_id = ?
-  `);
   for (const [teamId, s] of stats.entries()) {
-    updateStmt.run(s.mp, s.w, s.d, s.l, s.gf, s.ga, s.pts, tournamentId, teamId);
+    await tx.tournamentTeam.update({
+      where: { tournament_id_team_id: { tournament_id: tournamentId, team_id: teamId } },
+      data: {
+        matches_played: s.mp,
+        wins: s.w,
+        draws: s.d,
+        losses: s.l,
+        goals_for: s.gf,
+        goals_against: s.ga,
+        points: s.pts,
+      },
+    });
   }
 }
 
-function hydrateTournament(t: any) {
-  const registeredTeams = db.prepare(`
-    SELECT tt.*, st.name as team_name, st.department_code, st.department_name,
-           sc.name as captain_name, sc.prn as captain_prn,
-           (tt.goals_for - tt.goals_against) as goal_difference
-    FROM tournament_teams tt
-    JOIN sports_teams st ON st.id = tt.team_id
-    JOIN students sc ON sc.id = st.captain_student_id
-    WHERE tt.tournament_id = ? AND tt.status = 'registered'
-    ORDER BY tt.points DESC, goal_difference DESC, tt.goals_for DESC, tt.wins DESC, st.name ASC
-  `).all(t.id);
+async function hydrateTournament(t: any) {
+  const [regTeamsRes, matchesRes] = await Promise.all([
+    pool.query(
+      `SELECT tt.*, st.name AS team_name, st.department_code, st.department_name,
+              sc.name AS captain_name, sc.prn AS captain_prn,
+              (tt.goals_for - tt.goals_against)::int AS goal_difference
+       FROM tournament_teams tt
+       JOIN sports_teams st ON st.id = tt.team_id
+       JOIN students sc ON sc.id = st.captain_student_id
+       WHERE tt.tournament_id = $1 AND tt.status = 'registered'
+       ORDER BY tt.points DESC, goal_difference DESC, tt.goals_for DESC, tt.wins DESC, st.name ASC`,
+      [t.id]
+    ),
+    pool.query(
+      `SELECT tm.*,
+              CASE WHEN tm.is_draw THEN 1 ELSE 0 END AS is_draw,
+              ta.name AS team_a_name, ta.department_code AS team_a_dept,
+              tb.name AS team_b_name, tb.department_code AS team_b_dept,
+              tw.name AS winner_name,
+              COALESCE(j.name, tm.official_name) AS resolved_official_name
+       FROM tournament_matches tm
+       LEFT JOIN sports_teams ta ON ta.id = tm.team_a_id
+       LEFT JOIN sports_teams tb ON tb.id = tm.team_b_id
+       LEFT JOIN sports_teams tw ON tw.id = tm.winner_team_id
+       LEFT JOIN judges j ON j.id = tm.official_id
+       WHERE tm.tournament_id = $1
+       ORDER BY tm.round_number ASC, tm.match_number ASC`,
+      [t.id]
+    ),
+  ]);
 
-  const matches = db.prepare(`
-    SELECT tm.*,
-           ta.name as team_a_name, ta.department_code as team_a_dept,
-           tb.name as team_b_name, tb.department_code as team_b_dept,
-           tw.name as winner_name,
-           COALESCE(j.name, tm.official_name) as resolved_official_name
-    FROM tournament_matches tm
-    LEFT JOIN sports_teams ta ON ta.id = tm.team_a_id
-    LEFT JOIN sports_teams tb ON tb.id = tm.team_b_id
-    LEFT JOIN sports_teams tw ON tw.id = tm.winner_team_id
-    LEFT JOIN judges j ON j.id = tm.official_id
-    WHERE tm.tournament_id = ?
-    ORDER BY tm.round_number ASC, tm.match_number ASC
-  `).all(t.id);
+  const registeredTeams = regTeamsRes.rows;
+  const matches = matchesRes.rows.map((m) => ({ ...m, match_date: formatDateOnly(m.match_date) }));
 
   return {
     ...t,
+    start_date: formatDateOnly(t.start_date),
+    end_date: formatDateOnly(t.end_date),
     department_scope: parseScope(t.department_scope),
     team_count: registeredTeams.length,
     match_count: matches.length,
@@ -108,8 +163,7 @@ function hydrateTournament(t: any) {
   };
 }
 
-// GET /api/tournaments — paginated tournament listing
-router.get('/', authenticateToken, (req: any, res) => {
+router.get('/', authenticateToken, async (req: any, res) => {
   const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
   const sport = typeof req.query.sport === 'string' ? req.query.sport.trim() : '';
   const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
@@ -119,37 +173,58 @@ router.get('/', authenticateToken, (req: any, res) => {
   const offset = (page - 1) * limit;
 
   try {
-    let where = "WHERE t.status != 'cancelled'";
+    const conditions: string[] = [];
     const params: any[] = [];
     if (status === 'all') {
-      where = 'WHERE 1=1';
+      conditions.push('1=1');
     } else if (status) {
-      where = 'WHERE t.status = ?';
       params.push(status);
+      conditions.push(`t.status = $${params.length}`);
+    } else {
+      conditions.push("t.status != 'cancelled'");
     }
-    if (sport) { where += ' AND t.sport = ?'; params.push(sport); }
-    if (format) { where += ' AND t.format = ?'; params.push(format); }
-    if (search) { where += ' AND (t.name LIKE ? OR t.sport LIKE ? OR t.venue LIKE ?)'; params.push(`%${search}%`, `%${search}%`, `%${search}%`); }
+    if (sport) {
+      params.push(sport);
+      conditions.push(`t.sport = $${params.length}`);
+    }
+    if (format) {
+      params.push(format);
+      conditions.push(`t.format = $${params.length}`);
+    }
+    if (search) {
+      params.push(`%${search}%`);
+      const idx = params.length;
+      conditions.push(`(t.name ILIKE $${idx} OR t.sport ILIKE $${idx} OR t.venue ILIKE $${idx})`);
+    }
 
-    const total = (db.prepare(`SELECT COUNT(*) as c FROM tournaments t ${where}`).get(...params) as any).c;
-    const rows = db.prepare(`
-      SELECT t.*,
-             w.name as winner_team_name, w.department_code as winner_department,
-             ru.name as runner_up_team_name,
-             (SELECT COUNT(*) FROM tournament_teams tt WHERE tt.tournament_id = t.id AND tt.status = 'registered') as team_count,
-             (SELECT COUNT(*) FROM tournament_matches tm WHERE tm.tournament_id = t.id) as match_count,
-             (SELECT COUNT(*) FROM tournament_matches tm WHERE tm.tournament_id = t.id AND tm.status = 'completed') as completed_match_count
-      FROM tournaments t
-      LEFT JOIN sports_teams w ON w.id = t.winner_team_id
-      LEFT JOIN sports_teams ru ON ru.id = t.runner_up_team_id
-      ${where}
-      ORDER BY t.created_at DESC, t.id DESC
-      LIMIT ? OFFSET ?
-    `).all(...params, limit, offset) as any[];
+    const where = `WHERE ${conditions.join(' AND ')}`;
+    const [totalRes, rowsRes] = await Promise.all([
+      pool.query(`SELECT COUNT(*)::int AS c FROM tournaments t ${where}`, params),
+      pool.query(
+        `SELECT t.*,
+                w.name AS winner_team_name, w.department_code AS winner_department,
+                ru.name AS runner_up_team_name,
+                (SELECT COUNT(*)::int FROM tournament_teams tt WHERE tt.tournament_id = t.id AND tt.status = 'registered') AS team_count,
+                (SELECT COUNT(*)::int FROM tournament_matches tm WHERE tm.tournament_id = t.id) AS match_count,
+                (SELECT COUNT(*)::int FROM tournament_matches tm WHERE tm.tournament_id = t.id AND tm.status = 'completed') AS completed_match_count
+         FROM tournaments t
+         LEFT JOIN sports_teams w ON w.id = t.winner_team_id
+         LEFT JOIN sports_teams ru ON ru.id = t.runner_up_team_id
+         ${where}
+         ORDER BY t.created_at DESC, t.id DESC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit, offset]
+      ),
+    ]);
 
     res.json({
-      data: rows.map(r => ({ ...r, department_scope: parseScope(r.department_scope) })),
-      total,
+      data: rowsRes.rows.map((r) => ({
+        ...r,
+        start_date: formatDateOnly(r.start_date),
+        end_date: formatDateOnly(r.end_date),
+        department_scope: parseScope(r.department_scope),
+      })),
+      total: Number(totalRes.rows[0]?.c || 0),
       page,
       limit,
     });
@@ -158,66 +233,73 @@ router.get('/', authenticateToken, (req: any, res) => {
   }
 });
 
-// GET /api/tournaments/matches/upcoming — cross-tournament upcoming & completed matches
-router.get('/matches/schedule', authenticateToken, (req: any, res) => {
+router.get('/matches/schedule', authenticateToken, async (req: any, res) => {
   const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10) || 50));
-  try {
-    let where = "WHERE t.status != 'cancelled' AND tm.status != 'bye'";
-    const params: any[] = [];
-    if (status) { where += ' AND tm.status = ?'; params.push(status); }
 
-    if (req.user.role === 'judge') {
-      const judge = db.prepare('SELECT id FROM judges WHERE user_id = ?').get(req.user.id) as { id: number } | undefined;
-      if (!judge) return res.json([]);
-      where += ' AND tm.official_id = ?';
-      params.push(judge.id);
+  try {
+    const conditions: string[] = ["t.status != 'cancelled'", "tm.status != 'bye'"];
+    const params: any[] = [];
+    if (status) {
+      params.push(status);
+      conditions.push(`tm.status = $${params.length}`);
     }
 
-    const rows = db.prepare(`
-      SELECT tm.*, t.name as tournament_name, t.sport, t.format,
-             ta.name as team_a_name, ta.department_code as team_a_dept,
-             tb.name as team_b_name, tb.department_code as team_b_dept,
-             tw.name as winner_name,
-             COALESCE(j.name, tm.official_name) as resolved_official_name
-      FROM tournament_matches tm
-      JOIN tournaments t ON t.id = tm.tournament_id
-      LEFT JOIN sports_teams ta ON ta.id = tm.team_a_id
-      LEFT JOIN sports_teams tb ON tb.id = tm.team_b_id
-      LEFT JOIN sports_teams tw ON tw.id = tm.winner_team_id
-      LEFT JOIN judges j ON j.id = tm.official_id
-      ${where}
-      ORDER BY COALESCE(tm.match_date, '9999-12-31') ASC, COALESCE(tm.match_time, '23:59') ASC, tm.round_number ASC, tm.match_number ASC
-      LIMIT ?
-    `).all(...params, limit);
+    if (req.user.role === 'judge') {
+      const judge = await prisma.judge.findUnique({ where: { user_id: Number(req.user.id) }, select: { id: true } });
+      if (!judge) return res.json([]);
+      params.push(judge.id);
+      conditions.push(`tm.official_id = $${params.length}`);
+    }
 
-    res.json(rows);
+    params.push(limit);
+    const { rows } = await pool.query(
+      `SELECT tm.*, CASE WHEN tm.is_draw THEN 1 ELSE 0 END AS is_draw,
+              t.name AS tournament_name, t.sport, t.format,
+              ta.name AS team_a_name, ta.department_code AS team_a_dept,
+              tb.name AS team_b_name, tb.department_code AS team_b_dept,
+              tw.name AS winner_name,
+              COALESCE(j.name, tm.official_name) AS resolved_official_name
+       FROM tournament_matches tm
+       JOIN tournaments t ON t.id = tm.tournament_id
+       LEFT JOIN sports_teams ta ON ta.id = tm.team_a_id
+       LEFT JOIN sports_teams tb ON tb.id = tm.team_b_id
+       LEFT JOIN sports_teams tw ON tw.id = tm.winner_team_id
+       LEFT JOIN judges j ON j.id = tm.official_id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY COALESCE(tm.match_date, DATE '9999-12-31') ASC, COALESCE(tm.match_time, '23:59') ASC, tm.round_number ASC, tm.match_number ASC
+       LIMIT $${params.length}`,
+      params
+    );
+    res.json(rows.map((m) => ({ ...m, match_date: formatDateOnly(m.match_date) })));
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
 });
 
-// GET /api/tournaments/:id — full tournament detail with standings and bracket/matches
-router.get('/:id', authenticateToken, (req, res) => {
+router.get('/:id', authenticateToken, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Tournament not found' });
   try {
-    const t = db.prepare(`
-      SELECT t.*, w.name as winner_team_name, w.department_code as winner_department,
-             ru.name as runner_up_team_name
-      FROM tournaments t
-      LEFT JOIN sports_teams w ON w.id = t.winner_team_id
-      LEFT JOIN sports_teams ru ON ru.id = t.runner_up_team_id
-      WHERE t.id = ?
-    `).get(req.params.id) as any;
-    if (!t) return res.status(404).json({ error: 'Tournament not found' });
-    res.json(hydrateTournament(t));
+    const { rows } = await pool.query(
+      `SELECT t.*, w.name AS winner_team_name, w.department_code AS winner_department,
+              ru.name AS runner_up_team_name
+       FROM tournaments t
+       LEFT JOIN sports_teams w ON w.id = t.winner_team_id
+       LEFT JOIN sports_teams ru ON ru.id = t.runner_up_team_id
+       WHERE t.id = $1`,
+      [id]
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'Tournament not found' });
+    res.json(await hydrateTournament(rows[0]));
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
 });
 
-// POST /api/tournaments — Admin creates a tournament
-router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
-  const { name, sport, format, department_scope, start_date, end_date, venue, max_teams, win_points, draw_points, loss_points } = req.body || {};
+router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
+  const { name, sport, format, department_scope, start_date, end_date, venue, max_teams, win_points, draw_points, loss_points } =
+    req.body || {};
   if (typeof name !== 'string' || name.trim().length < 2) return res.status(400).json({ error: 'Tournament name is required' });
   if (typeof sport !== 'string' || !sport.trim()) return res.status(400).json({ error: 'Sport is required' });
   if (!['knockout', 'league'].includes(format)) return res.status(400).json({ error: 'Format must be knockout or league' });
@@ -226,96 +308,110 @@ router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
   const winPts = parseInt(String(win_points ?? 3), 10);
   const drawPts = parseInt(String(draw_points ?? 1), 10);
   const lossPts = parseInt(String(loss_points ?? 0), 10);
-  const scopeJson = Array.isArray(department_scope) && department_scope.length > 0
-    ? JSON.stringify(department_scope.map((d: any) => String(d).trim().toUpperCase()).filter(Boolean))
-    : null;
+  const scopeJson =
+    Array.isArray(department_scope) && department_scope.length > 0
+      ? JSON.stringify(department_scope.map((d: any) => String(d).trim().toUpperCase()).filter(Boolean))
+      : null;
 
   try {
-    const info = db.prepare(`
-      INSERT INTO tournaments (name, sport, format, department_scope, start_date, end_date, venue, status, max_teams, win_points, draw_points, loss_points, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'registration_open', ?, ?, ?, ?, ?)
-    `).run(name.trim(), sport.trim(), format, scopeJson, start_date || null, end_date || null, venue?.trim() || null, maxTeamsInt, isNaN(winPts) ? 3 : winPts, isNaN(drawPts) ? 1 : drawPts, isNaN(lossPts) ? 0 : lossPts, req.user.id);
+    const created = await prisma.tournament.create({
+      data: {
+        name: name.trim(),
+        sport: sport.trim(),
+        format,
+        department_scope: scopeJson,
+        start_date: parseOptionalDate(start_date),
+        end_date: parseOptionalDate(end_date),
+        venue: venue?.trim() || null,
+        status: 'registration_open',
+        max_teams: maxTeamsInt,
+        win_points: isNaN(winPts) ? 3 : winPts,
+        draw_points: isNaN(drawPts) ? 1 : drawPts,
+        loss_points: isNaN(lossPts) ? 0 : lossPts,
+        created_by: req.user.id,
+      },
+    });
 
-    logAction(req.user.id, 'CREATE', 'tournaments', String(info.lastInsertRowid), `Created ${format} tournament ${name.trim()} (${sport.trim()})`);
-    const created = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(info.lastInsertRowid);
-    res.status(201).json(hydrateTournament(created));
+    await logAction(req.user.id, 'CREATE', 'tournaments', String(created.id), `Created ${format} tournament ${name.trim()} (${sport.trim()})`);
+    res.status(201).json(await hydrateTournament(created));
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
 });
 
-// PUT /api/tournaments/:id — Admin updates tournament metadata
-router.put('/:id', authenticateToken, requireAdmin, (req: any, res) => {
+router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
+  const id = Number(req.params.id);
   try {
-    const t = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(req.params.id) as any;
+    const t = await prisma.tournament.findUnique({ where: { id } });
     if (!t) return res.status(404).json({ error: 'Tournament not found' });
 
     const { name, start_date, end_date, venue, status, max_teams, department_scope } = req.body || {};
     const nextStatus = ['draft', 'registration_open', 'ongoing', 'completed', 'cancelled'].includes(status) ? status : t.status;
-    const nextScope = department_scope === undefined
-      ? t.department_scope
-      : (Array.isArray(department_scope) && department_scope.length > 0 ? JSON.stringify(department_scope) : null);
+    const nextScope =
+      department_scope === undefined
+        ? t.department_scope
+        : Array.isArray(department_scope) && department_scope.length > 0
+          ? JSON.stringify(department_scope)
+          : null;
 
-    db.prepare(`
-      UPDATE tournaments
-      SET name = COALESCE(?, name),
-          start_date = COALESCE(?, start_date),
-          end_date = COALESCE(?, end_date),
-          venue = COALESCE(?, venue),
-          status = ?,
-          max_teams = COALESCE(?, max_teams),
-          department_scope = ?,
-          updated_at = CURRENT_TIMESTAMP
-      WHERE id = ?
-    `).run(name?.trim() || null, start_date ?? null, end_date ?? null, venue ?? null, nextStatus, max_teams ?? null, nextScope, t.id);
+    const updated = await prisma.tournament.update({
+      where: { id: t.id },
+      data: {
+        name: name?.trim() || t.name,
+        start_date: start_date !== undefined ? parseOptionalDate(start_date) : t.start_date,
+        end_date: end_date !== undefined ? parseOptionalDate(end_date) : t.end_date,
+        venue: venue !== undefined ? (venue || null) : t.venue,
+        status: nextStatus,
+        max_teams: max_teams !== undefined ? Number(max_teams) : t.max_teams,
+        department_scope: nextScope,
+      },
+    });
 
-    logAction(req.user.id, 'UPDATE', 'tournaments', String(t.id), `Updated tournament ${t.name}`);
-    const updated = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(t.id);
-    res.json(hydrateTournament(updated));
+    await logAction(req.user.id, 'UPDATE', 'tournaments', String(t.id), `Updated tournament ${t.name}`);
+    res.json(await hydrateTournament(updated));
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
 });
 
-// DELETE /api/tournaments/:id — Cancel tournament
-router.delete('/:id', authenticateToken, requireAdmin, (req: any, res) => {
+router.delete('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
+  const id = Number(req.params.id);
   try {
-    const t = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(req.params.id) as any;
+    const t = await prisma.tournament.findUnique({ where: { id } });
     if (!t) return res.status(404).json({ error: 'Tournament not found' });
-    db.prepare("UPDATE tournaments SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(t.id);
-    logAction(req.user.id, 'CANCEL', 'tournaments', String(t.id), `Cancelled tournament ${t.name}`);
+    await prisma.tournament.update({ where: { id: t.id }, data: { status: 'cancelled' } });
+    await logAction(req.user.id, 'CANCEL', 'tournaments', String(t.id), `Cancelled tournament ${t.name}`);
     res.json({ success: true });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
 });
 
-// POST /api/tournaments/:id/teams — Register an eligible sports team
-router.post('/:id/teams', authenticateToken, (req: any, res) => {
+router.post('/:id/teams', authenticateToken, async (req: any, res) => {
+  const id = Number(req.params.id);
   const teamId = Number(req.body?.team_id ?? req.body?.teamId);
   if (!Number.isInteger(teamId) || teamId <= 0) return res.status(400).json({ error: 'Valid team_id is required' });
 
   try {
-    const tournament = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(req.params.id) as any;
+    const tournament = await prisma.tournament.findUnique({ where: { id } });
     if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
     if (!['draft', 'registration_open'].includes(tournament.status)) {
       return res.status(409).json({ error: 'Tournament registration is closed' });
     }
-    const existingMatches = (db.prepare('SELECT COUNT(*) as c FROM tournament_matches WHERE tournament_id = ?').get(tournament.id) as any).c;
+    const existingMatches = await prisma.tournamentMatch.count({ where: { tournament_id: tournament.id } });
     if (existingMatches > 0) {
       return res.status(409).json({ error: 'Cannot register teams after fixtures are generated' });
     }
 
-    const team = db.prepare('SELECT * FROM sports_teams WHERE id = ? AND status = ?').get(teamId, 'active') as any;
+    const team = await prisma.sportsTeam.findFirst({ where: { id: teamId, status: 'active' } });
     if (!team) return res.status(404).json({ error: 'Active sports team not found' });
 
-    // Authorization: Admin/Superadmin, department Tutor, or the team's Captain
     if (req.user.role === 'tutor') {
       if (team.department_code !== req.user.departmentCode) {
         return res.status(403).json({ error: 'Tutors can only register teams from their own department' });
       }
     } else if (req.user.role === 'student') {
-      const me = db.prepare('SELECT id FROM students WHERE user_id = ?').get(req.user.id) as { id: number } | undefined;
+      const me = await prisma.student.findUnique({ where: { user_id: Number(req.user.id) }, select: { id: true } });
       if (!me || me.id !== team.captain_student_id) {
         return res.status(403).json({ error: 'Only the team captain, department tutor, or admin can register this team' });
       }
@@ -332,84 +428,92 @@ router.post('/:id/teams', authenticateToken, (req: any, res) => {
       return res.status(400).json({ error: `Department ${team.department_code} is not permitted in this tournament` });
     }
 
-    const count = (db.prepare("SELECT COUNT(*) as c FROM tournament_teams WHERE tournament_id = ? AND status = 'registered'").get(tournament.id) as any).c;
+    const count = await prisma.tournamentTeam.count({ where: { tournament_id: tournament.id, status: 'registered' } });
     if (count >= tournament.max_teams) {
       return res.status(409).json({ error: 'Tournament has reached maximum team capacity' });
     }
 
-    const existing = db.prepare('SELECT id, status FROM tournament_teams WHERE tournament_id = ? AND team_id = ?').get(tournament.id, team.id) as any;
+    const existing = await prisma.tournamentTeam.findUnique({
+      where: { tournament_id_team_id: { tournament_id: tournament.id, team_id: team.id } },
+    });
     if (existing) {
       if (existing.status === 'registered') return res.status(409).json({ error: 'Team is already registered in this tournament' });
-      db.prepare("UPDATE tournament_teams SET status = 'registered', seed = ?, registered_at = CURRENT_TIMESTAMP WHERE id = ?").run(count + 1, existing.id);
+      await prisma.tournamentTeam.update({
+        where: { id: existing.id },
+        data: { status: 'registered', seed: count + 1, registered_at: new Date() },
+      });
     } else {
-      db.prepare("INSERT INTO tournament_teams (tournament_id, team_id, seed, status) VALUES (?, ?, ?, 'registered')").run(tournament.id, team.id, count + 1);
+      await prisma.tournamentTeam.create({
+        data: { tournament_id: tournament.id, team_id: team.id, seed: count + 1, status: 'registered' },
+      });
     }
 
-    logAction(req.user.id, 'REGISTER', 'tournament_teams', `${tournament.id}-${team.id}`, `Registered team ${team.name} in ${tournament.name}`);
+    await logAction(req.user.id, 'REGISTER', 'tournament_teams', `${tournament.id}-${team.id}`, `Registered team ${team.name} in ${tournament.name}`);
     res.status(201).json({ success: true });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
 });
 
-// DELETE /api/tournaments/:id/teams/:teamId — Withdraw team before fixtures are generated
-router.delete('/:id/teams/:teamId', authenticateToken, (req: any, res) => {
+router.delete('/:id/teams/:teamId', authenticateToken, async (req: any, res) => {
+  const id = Number(req.params.id);
+  const teamId = Number(req.params.teamId);
   try {
-    const tournament = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(req.params.id) as any;
+    const tournament = await prisma.tournament.findUnique({ where: { id } });
     if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
-    const existingMatches = (db.prepare('SELECT COUNT(*) as c FROM tournament_matches WHERE tournament_id = ?').get(tournament.id) as any).c;
+    const existingMatches = await prisma.tournamentMatch.count({ where: { tournament_id: tournament.id } });
     if (existingMatches > 0) return res.status(409).json({ error: 'Cannot withdraw after fixtures have been generated' });
 
-    const team = db.prepare('SELECT * FROM sports_teams WHERE id = ?').get(req.params.teamId) as any;
+    const team = await prisma.sportsTeam.findUnique({ where: { id: teamId } });
     if (!team) return res.status(404).json({ error: 'Team not found' });
 
     if (req.user.role === 'tutor' && team.department_code !== req.user.departmentCode) return res.status(403).json({ error: 'Forbidden' });
     if (req.user.role === 'student') {
-      const me = db.prepare('SELECT id FROM students WHERE user_id = ?').get(req.user.id) as { id: number } | undefined;
+      const me = await prisma.student.findUnique({ where: { user_id: Number(req.user.id) }, select: { id: true } });
       if (!me || me.id !== team.captain_student_id) return res.status(403).json({ error: 'Forbidden' });
     } else if (!['admin', 'superadmin', 'tutor'].includes(req.user.role)) {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
-    const info = db.prepare("UPDATE tournament_teams SET status = 'withdrawn' WHERE tournament_id = ? AND team_id = ? AND status = 'registered'").run(tournament.id, team.id);
-    if (!info.changes) return res.status(404).json({ error: 'Team registration not found' });
+    const info = await prisma.tournamentTeam.updateMany({
+      where: { tournament_id: tournament.id, team_id: team.id, status: 'registered' },
+      data: { status: 'withdrawn' },
+    });
+    if (info.count === 0) return res.status(404).json({ error: 'Team registration not found' });
 
-    logAction(req.user.id, 'WITHDRAW', 'tournament_teams', `${tournament.id}-${team.id}`, `Withdrew team ${team.name}`);
+    await logAction(req.user.id, 'WITHDRAW', 'tournament_teams', `${tournament.id}-${team.id}`, `Withdrew team ${team.name}`);
     res.json({ success: true });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
 });
 
-// POST /api/tournaments/:id/generate-fixtures — Auto-generate knockout or league fixtures
-router.post('/:id/generate-fixtures', authenticateToken, requireAdmin, (req: any, res) => {
+router.post('/:id/generate-fixtures', authenticateToken, requireAdmin, async (req: any, res) => {
+  const id = Number(req.params.id);
   try {
-    const tournament = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(req.params.id) as any;
+    const tournament = await prisma.tournament.findUnique({ where: { id } });
     if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
     if (tournament.status === 'cancelled' || tournament.status === 'completed') {
       return res.status(409).json({ error: 'Cannot generate fixtures for a completed or cancelled tournament' });
     }
 
-    const existingMatches = (db.prepare('SELECT COUNT(*) as c FROM tournament_matches WHERE tournament_id = ?').get(tournament.id) as any).c;
+    const existingMatches = await prisma.tournamentMatch.count({ where: { tournament_id: tournament.id } });
     if (existingMatches > 0) {
       return res.status(409).json({ error: 'Fixtures have already been generated for this tournament' });
     }
 
-    const regTeams = db.prepare(`
-      SELECT tt.team_id, st.name
-      FROM tournament_teams tt
-      JOIN sports_teams st ON st.id = tt.team_id
-      WHERE tt.tournament_id = ? AND tt.status = 'registered'
-      ORDER BY tt.seed ASC, tt.id ASC
-    `).all(tournament.id) as { team_id: number; name: string }[];
-
+    const regTeams = await prisma.tournamentTeam.findMany({
+      where: { tournament_id: tournament.id, status: 'registered' },
+      orderBy: [{ seed: 'asc' }, { id: 'asc' }],
+      select: { team_id: true },
+    });
     if (regTeams.length < 2) {
       return res.status(400).json({ error: 'At least 2 registered teams are required to generate fixtures' });
     }
 
-    const teamIds = regTeams.map(t => t.team_id);
+    const teamIds = regTeams.map((t) => t.team_id);
 
-    db.transaction(() => {
+    await prisma.$transaction(async (tx) => {
       if (tournament.format === 'knockout') {
         let size = 2;
         while (size < teamIds.length) size *= 2;
@@ -417,7 +521,6 @@ router.post('/:id/generate-fixtures', authenticateToken, requireAdmin, (req: any
         const padded: (number | null)[] = [...teamIds];
         while (padded.length < size) padded.push(null);
 
-        // Create rounds top-down (from Final back to Round 1) so next_match_id is known immediately
         const roundMatchIds: number[][] = [];
         for (let r = totalRounds; r >= 1; r--) {
           const matchesInRound = Math.pow(2, totalRounds - r);
@@ -428,18 +531,24 @@ router.post('/:id/generate-fixtures', authenticateToken, requireAdmin, (req: any
           for (let m = 0; m < matchesInRound; m++) {
             const nextMatchId = r < totalRounds ? nextRoundIds[Math.floor(m / 2)] : null;
             const nextSlot = r < totalRounds ? (m % 2 === 0 ? 'A' : 'B') : null;
-            const info = db.prepare(`
-              INSERT INTO tournament_matches (
-                tournament_id, round_number, round_name, match_number,
-                match_date, venue, status, next_match_id, next_slot
-              ) VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)
-            `).run(tournament.id, r, rName, m + 1, tournament.start_date || null, tournament.venue || null, nextMatchId, nextSlot);
-            ids.push(Number(info.lastInsertRowid));
+            const createdMatch = await tx.tournamentMatch.create({
+              data: {
+                tournament_id: tournament.id,
+                round_number: r,
+                round_name: rName,
+                match_number: m + 1,
+                match_date: tournament.start_date,
+                venue: tournament.venue,
+                status: 'scheduled',
+                next_match_id: nextMatchId,
+                next_slot: nextSlot,
+              },
+            });
+            ids.push(createdMatch.id);
           }
           roundMatchIds.unshift(ids);
         }
 
-        // Populate Round 1 pairings (1 vs size, 2 vs size-1, etc.) and auto-advance BYEs
         const firstRoundIds = roundMatchIds[0];
         for (let i = 0; i < firstRoundIds.length; i++) {
           const matchId = firstRoundIds[i];
@@ -447,35 +556,37 @@ router.post('/:id/generate-fixtures', authenticateToken, requireAdmin, (req: any
           const teamB = padded[size - 1 - i];
 
           if (teamA && !teamB) {
-            db.prepare(`
-              UPDATE tournament_matches
-              SET team_a_id = ?, team_b_id = NULL, winner_team_id = ?, status = 'bye'
-              WHERE id = ?
-            `).run(teamA, teamA, matchId);
-
-            const mRow = db.prepare('SELECT next_match_id, next_slot FROM tournament_matches WHERE id = ?').get(matchId) as any;
-            if (mRow?.next_match_id) {
-              const col = mRow.next_slot === 'A' ? 'team_a_id' : 'team_b_id';
-              db.prepare(`UPDATE tournament_matches SET ${col} = ? WHERE id = ?`).run(teamA, mRow.next_match_id);
+            const updatedMatch = await tx.tournamentMatch.update({
+              where: { id: matchId },
+              data: { team_a_id: teamA, team_b_id: null, winner_team_id: teamA, status: 'bye' },
+              select: { next_match_id: true, next_slot: true },
+            });
+            if (updatedMatch.next_match_id) {
+              await tx.tournamentMatch.update({
+                where: { id: updatedMatch.next_match_id },
+                data: updatedMatch.next_slot === 'A' ? { team_a_id: teamA } : { team_b_id: teamA },
+              });
             }
           } else if (!teamA && teamB) {
-            db.prepare(`
-              UPDATE tournament_matches
-              SET team_a_id = ?, team_b_id = NULL, winner_team_id = ?, status = 'bye'
-              WHERE id = ?
-            `).run(teamB, teamB, matchId);
-
-            const mRow = db.prepare('SELECT next_match_id, next_slot FROM tournament_matches WHERE id = ?').get(matchId) as any;
-            if (mRow?.next_match_id) {
-              const col = mRow.next_slot === 'A' ? 'team_a_id' : 'team_b_id';
-              db.prepare(`UPDATE tournament_matches SET ${col} = ? WHERE id = ?`).run(teamB, mRow.next_match_id);
+            const updatedMatch = await tx.tournamentMatch.update({
+              where: { id: matchId },
+              data: { team_a_id: teamB, team_b_id: null, winner_team_id: teamB, status: 'bye' },
+              select: { next_match_id: true, next_slot: true },
+            });
+            if (updatedMatch.next_match_id) {
+              await tx.tournamentMatch.update({
+                where: { id: updatedMatch.next_match_id },
+                data: updatedMatch.next_slot === 'A' ? { team_a_id: teamB } : { team_b_id: teamB },
+              });
             }
           } else {
-            db.prepare('UPDATE tournament_matches SET team_a_id = ?, team_b_id = ? WHERE id = ?').run(teamA, teamB, matchId);
+            await tx.tournamentMatch.update({
+              where: { id: matchId },
+              data: { team_a_id: teamA, team_b_id: teamB },
+            });
           }
         }
       } else {
-        // League Round-Robin (Circle Method)
         const list: (number | null)[] = [...teamIds];
         if (list.length % 2 === 1) list.push(null);
         const n = list.length;
@@ -487,26 +598,39 @@ router.post('/:id/generate-fixtures', authenticateToken, requireAdmin, (req: any
             const a = list[i];
             const b = list[n - 1 - i];
             if (a !== null && b !== null) {
-              db.prepare(`
-                INSERT INTO tournament_matches (
-                  tournament_id, round_number, round_name, match_number,
-                  team_a_id, team_b_id, match_date, venue, status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scheduled')
-              `).run(tournament.id, r, `Matchday ${r}`, matchCounter++, a, b, tournament.start_date || null, tournament.venue || null);
+              await tx.tournamentMatch.create({
+                data: {
+                  tournament_id: tournament.id,
+                  round_number: r,
+                  round_name: `Matchday ${r}`,
+                  match_number: matchCounter++,
+                  team_a_id: a,
+                  team_b_id: b,
+                  match_date: tournament.start_date,
+                  venue: tournament.venue,
+                  status: 'scheduled',
+                },
+              });
             }
           }
-          // Rotate all except index 0
           const last = list.pop()!;
           list.splice(1, 0, last);
         }
       }
 
-      db.prepare("UPDATE tournaments SET status = 'ongoing', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(tournament.id);
-      logAction(req.user.id, 'GENERATE_FIXTURES', 'tournaments', String(tournament.id), `Generated ${tournament.format} fixtures for ${tournament.name}`);
-    })();
+      await tx.tournament.update({ where: { id: tournament.id }, data: { status: 'ongoing' } });
+      await logAction(
+        req.user.id,
+        'GENERATE_FIXTURES',
+        'tournaments',
+        String(tournament.id),
+        `Generated ${tournament.format} fixtures for ${tournament.name}`,
+        tx
+      );
+    });
 
-    const allUserIds = teamIds.flatMap(tid => getTeamMemberUserIds(tid));
-    notifyUsers(allUserIds, {
+    const userIdLists = await Promise.all(teamIds.map((tid) => getTeamMemberUserIds(tid)));
+    await notifyUsers(userIdLists.flat(), {
       type: 'tournament_schedule',
       title: 'Tournament Fixtures Published',
       message: `Fixtures for ${tournament.name} (${tournament.sport}) are now available.`,
@@ -515,17 +639,18 @@ router.post('/:id/generate-fixtures', authenticateToken, requireAdmin, (req: any
       entityId: tournament.id,
     });
 
-    const updated = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(tournament.id);
-    res.status(201).json(hydrateTournament(updated));
+    const updated = await prisma.tournament.findUnique({ where: { id: tournament.id } });
+    res.status(201).json(await hydrateTournament(updated));
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
 });
 
-// PUT /api/tournaments/:id/matches/:matchId — Schedule match date, time, venue, official
-router.put('/:id/matches/:matchId', authenticateToken, requireAdmin, (req: any, res) => {
+router.put('/:id/matches/:matchId', authenticateToken, requireAdmin, async (req: any, res) => {
+  const tournamentId = Number(req.params.id);
+  const matchId = Number(req.params.matchId);
   try {
-    const match = db.prepare('SELECT * FROM tournament_matches WHERE id = ? AND tournament_id = ?').get(req.params.matchId, req.params.id) as any;
+    const match = await prisma.tournamentMatch.findFirst({ where: { id: matchId, tournament_id: tournamentId } });
     if (!match) return res.status(404).json({ error: 'Match not found' });
     if (match.status === 'completed' || match.status === 'bye') {
       return res.status(409).json({ error: 'Cannot reschedule a completed or bye match' });
@@ -533,13 +658,16 @@ router.put('/:id/matches/:matchId', authenticateToken, requireAdmin, (req: any, 
 
     const { match_date, match_time, venue, official_id, official_name, status } = req.body || {};
     let resolvedOfficialId = match.official_id;
-    let resolvedOfficialName = official_name !== undefined ? (official_name?.trim() || null) : match.official_name;
+    let resolvedOfficialName = official_name !== undefined ? official_name?.trim() || null : match.official_name;
 
     if (official_id !== undefined) {
       if (official_id === null || official_id === '') {
         resolvedOfficialId = null;
       } else {
-        const judge = db.prepare('SELECT id, name FROM judges WHERE id = ? AND is_active = 1').get(official_id) as any;
+        const judge = await prisma.judge.findFirst({
+          where: { id: Number(official_id), is_active: true },
+          select: { id: true, name: true },
+        });
         if (!judge) return res.status(404).json({ error: 'Active judge/official not found' });
         resolvedOfficialId = judge.id;
         resolvedOfficialName = judge.name;
@@ -547,26 +675,23 @@ router.put('/:id/matches/:matchId', authenticateToken, requireAdmin, (req: any, 
     }
 
     const nextStatus = ['scheduled', 'live', 'cancelled'].includes(status) ? status : match.status;
-
-    db.prepare(`
-      UPDATE tournament_matches
-      SET match_date = ?, match_time = ?, venue = ?, official_id = ?, official_name = ?, status = ?, updated_at = CURRENT_TIMESTAMP
-      WHERE id = ?
-    `).run(
-      match_date !== undefined ? (match_date || null) : match.match_date,
-      match_time !== undefined ? (match_time || null) : match.match_time,
-      venue !== undefined ? (venue?.trim() || null) : match.venue,
-      resolvedOfficialId,
-      resolvedOfficialName,
-      nextStatus,
-      match.id
-    );
+    await prisma.tournamentMatch.update({
+      where: { id: match.id },
+      data: {
+        match_date: match_date !== undefined ? parseOptionalDate(match_date) : match.match_date,
+        match_time: match_time !== undefined ? match_time || null : match.match_time,
+        venue: venue !== undefined ? venue?.trim() || null : match.venue,
+        official_id: resolvedOfficialId,
+        official_name: resolvedOfficialName,
+        status: nextStatus,
+      },
+    });
 
     const userIds = [
-      ...(match.team_a_id ? getTeamMemberUserIds(match.team_a_id) : []),
-      ...(match.team_b_id ? getTeamMemberUserIds(match.team_b_id) : []),
+      ...(match.team_a_id ? await getTeamMemberUserIds(match.team_a_id) : []),
+      ...(match.team_b_id ? await getTeamMemberUserIds(match.team_b_id) : []),
     ];
-    notifyUsers(userIds, {
+    await notifyUsers(userIds, {
       type: 'match_update',
       title: 'Match Schedule Updated',
       message: `${match.round_name || 'Match'} updated${match_date ? ` for ${match_date}` : ''}${match_time ? ` at ${match_time}` : ''}${venue ? ` (${venue})` : ''}.`,
@@ -575,26 +700,26 @@ router.put('/:id/matches/:matchId', authenticateToken, requireAdmin, (req: any, 
       entityId: match.id,
     });
 
-    logAction(req.user.id, 'UPDATE', 'tournament_matches', String(match.id), `Updated schedule/official for match ${match.id}`);
-    const t = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(req.params.id);
-    res.json(hydrateTournament(t));
+    await logAction(req.user.id, 'UPDATE', 'tournament_matches', String(match.id), `Updated schedule/official for match ${match.id}`);
+    const t = await prisma.tournament.findUnique({ where: { id: tournamentId } });
+    res.json(await hydrateTournament(t));
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
 });
 
-// POST /api/tournaments/:id/matches/:matchId/result — Enter match score and update standings/bracket
-router.post('/:id/matches/:matchId/result', authenticateToken, (req: any, res) => {
+router.post('/:id/matches/:matchId/result', authenticateToken, async (req: any, res) => {
+  const tournamentId = Number(req.params.id);
+  const matchId = Number(req.params.matchId);
   try {
-    const tournament = db.prepare('SELECT * FROM tournaments WHERE id = ?').get(req.params.id) as any;
+    const tournament = await prisma.tournament.findUnique({ where: { id: tournamentId } });
     if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
 
-    const match = db.prepare('SELECT * FROM tournament_matches WHERE id = ? AND tournament_id = ?').get(req.params.matchId, req.params.id) as any;
+    const match = await prisma.tournamentMatch.findFirst({ where: { id: matchId, tournament_id: tournamentId } });
     if (!match) return res.status(404).json({ error: 'Match not found' });
 
-    // Permission: Admin/Superadmin or assigned Judge/Official
     if (req.user.role === 'judge') {
-      const judge = db.prepare('SELECT id FROM judges WHERE user_id = ?').get(req.user.id) as { id: number } | undefined;
+      const judge = await prisma.judge.findUnique({ where: { user_id: Number(req.user.id) }, select: { id: true } });
       if (!judge || match.official_id !== judge.id) {
         return res.status(403).json({ error: 'You are not assigned as an official for this match' });
       }
@@ -616,72 +741,80 @@ router.post('/:id/matches/:matchId/result', authenticateToken, (req: any, res) =
     }
 
     let winnerTeamId: number | null = null;
-    let isDraw = 0;
+    let isDraw = false;
 
     if (scoreA > scoreB) {
       winnerTeamId = match.team_a_id;
     } else if (scoreB > scoreA) {
       winnerTeamId = match.team_b_id;
-    } else {
-      if (tournament.format === 'knockout') {
-        const tieWinner = Number(req.body?.winner_team_id);
-        if (tieWinner !== match.team_a_id && tieWinner !== match.team_b_id) {
-          return res.status(400).json({ error: 'Knockout matches tied on score require selecting a tie-breaker winner' });
-        }
-        winnerTeamId = tieWinner;
-      } else {
-        isDraw = 1;
+    } else if (tournament.format === 'knockout') {
+      const tieWinner = Number(req.body?.winner_team_id);
+      if (tieWinner !== match.team_a_id && tieWinner !== match.team_b_id) {
+        return res.status(400).json({ error: 'Knockout matches tied on score require selecting a tie-breaker winner' });
       }
+      winnerTeamId = tieWinner;
+    } else {
+      isDraw = true;
     }
 
-    db.transaction(() => {
-      db.prepare(`
-        UPDATE tournament_matches
-        SET score_a = ?, score_b = ?, winner_team_id = ?, is_draw = ?, status = 'completed', updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `).run(scoreA, scoreB, winnerTeamId, isDraw, match.id);
+    await prisma.$transaction(async (tx) => {
+      await tx.tournamentMatch.update({
+        where: { id: match.id },
+        data: { score_a: scoreA, score_b: scoreB, winner_team_id: winnerTeamId, is_draw: isDraw, status: 'completed' },
+      });
 
-      recomputeTournamentStandings(tournament.id);
+      await recomputeTournamentStandings(tournament.id, tx);
 
       if (tournament.format === 'knockout') {
         if (match.next_match_id && winnerTeamId) {
-          const col = match.next_slot === 'A' ? 'team_a_id' : 'team_b_id';
-          db.prepare(`UPDATE tournament_matches SET ${col} = ? WHERE id = ?`).run(winnerTeamId, match.next_match_id);
+          await tx.tournamentMatch.update({
+            where: { id: match.next_match_id },
+            data: match.next_slot === 'A' ? { team_a_id: winnerTeamId } : { team_b_id: winnerTeamId },
+          });
         } else if (!match.next_match_id && winnerTeamId) {
           const runnerUpId = winnerTeamId === match.team_a_id ? match.team_b_id : match.team_a_id;
-          db.prepare(`
-            UPDATE tournaments
-            SET winner_team_id = ?, runner_up_team_id = ?, status = 'completed', updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
-          `).run(winnerTeamId, runnerUpId, tournament.id);
+          await tx.tournament.update({
+            where: { id: tournament.id },
+            data: { winner_team_id: winnerTeamId, runner_up_team_id: runnerUpId, status: 'completed' },
+          });
         }
       } else {
-        const remaining = (db.prepare("SELECT COUNT(*) as c FROM tournament_matches WHERE tournament_id = ? AND status NOT IN ('completed','bye','cancelled')").get(tournament.id) as any).c;
+        const remaining = await tx.tournamentMatch.count({
+          where: { tournament_id: tournament.id, status: { notIn: ['completed', 'bye', 'cancelled'] } },
+        });
         if (remaining === 0) {
-          const topTwo = db.prepare(`
-            SELECT team_id, (goals_for - goals_against) as gd
-            FROM tournament_teams
-            WHERE tournament_id = ? AND status = 'registered'
-            ORDER BY points DESC, gd DESC, goals_for DESC, wins DESC
-            LIMIT 2
-          `).all(tournament.id) as { team_id: number }[];
-          db.prepare(`
-            UPDATE tournaments
-            SET winner_team_id = ?, runner_up_team_id = ?, status = 'completed', updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
-          `).run(topTwo[0]?.team_id || null, topTwo[1]?.team_id || null, tournament.id);
+          const standingsRows = await tx.tournamentTeam.findMany({
+            where: { tournament_id: tournament.id, status: 'registered' },
+            select: { team_id: true, points: true, goals_for: true, goals_against: true, wins: true },
+          });
+          standingsRows.sort(
+            (x, y) =>
+              y.points - x.points ||
+              y.goals_for - y.goals_against - (x.goals_for - x.goals_against) ||
+              y.goals_for - x.goals_for ||
+              y.wins - x.wins
+          );
+          await tx.tournament.update({
+            where: { id: tournament.id },
+            data: {
+              winner_team_id: standingsRows[0]?.team_id || null,
+              runner_up_team_id: standingsRows[1]?.team_id || null,
+              status: 'completed',
+            },
+          });
         }
       }
 
-      logAction(req.user.id, 'RESULT', 'tournament_matches', String(match.id), `Recorded match result ${scoreA}-${scoreB}`);
-    })();
+      await logAction(req.user.id, 'RESULT', 'tournament_matches', String(match.id), `Recorded match result ${scoreA}-${scoreB}`, tx);
+    });
+
     invalidateCachePrefix('points:');
 
     const userIds = [
-      ...getTeamMemberUserIds(match.team_a_id),
-      ...getTeamMemberUserIds(match.team_b_id),
+      ...(await getTeamMemberUserIds(match.team_a_id)),
+      ...(await getTeamMemberUserIds(match.team_b_id)),
     ];
-    notifyUsers(userIds, {
+    await notifyUsers(userIds, {
       type: 'match_result',
       title: 'Match Result Posted',
       message: `${tournament.name} (${match.round_name}): final score ${scoreA} - ${scoreB}.`,
@@ -690,14 +823,15 @@ router.post('/:id/matches/:matchId/result', authenticateToken, (req: any, res) =
       entityId: tournament.id,
     });
 
-    const updated = db.prepare(`
-      SELECT t.*, w.name as winner_team_name, w.department_code as winner_department, ru.name as runner_up_team_name
-      FROM tournaments t
-      LEFT JOIN sports_teams w ON w.id = t.winner_team_id
-      LEFT JOIN sports_teams ru ON ru.id = t.runner_up_team_id
-      WHERE t.id = ?
-    `).get(tournament.id);
-    res.json(hydrateTournament(updated));
+    const { rows: updatedRows } = await pool.query(
+      `SELECT t.*, w.name AS winner_team_name, w.department_code AS winner_department, ru.name AS runner_up_team_name
+       FROM tournaments t
+       LEFT JOIN sports_teams w ON w.id = t.winner_team_id
+       LEFT JOIN sports_teams ru ON ru.id = t.runner_up_team_id
+       WHERE t.id = $1`,
+      [tournament.id]
+    );
+    res.json(await hydrateTournament(updatedRows[0]));
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }

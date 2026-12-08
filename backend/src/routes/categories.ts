@@ -1,12 +1,12 @@
 import express from 'express';
-import { db } from '../db/database';
+import { prisma, isRosterLockedError, isUniqueViolation } from '../db/database';
 import { authenticateToken, requireAdmin } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
 import { getCached, setCached, invalidateCachePrefix } from '../lib/cache';
 
 const router = express.Router();
 
-router.get('/', authenticateToken, (req, res) => {
+router.get('/', authenticateToken, async (_req, res) => {
   try {
     const cacheKey = 'categories:active';
     const cached = getCached<any[]>(cacheKey);
@@ -14,52 +14,76 @@ router.get('/', authenticateToken, (req, res) => {
       res.set('Cache-Control', 'private, max-age=30');
       return res.json(cached);
     }
-    const categories = db.prepare('SELECT * FROM categories WHERE is_active = 1').all() as any[];
+    const rows = await prisma.category.findMany({
+      where: { is_active: true },
+      orderBy: { id: 'asc' },
+    });
+    const categories = rows.map((c) => ({ ...c, is_active: c.is_active ? 1 : 0 }));
     setCached(cacheKey, categories, 60_000);
     res.set('Cache-Control', 'private, max-age=30');
     res.json(categories);
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.post('/', authenticateToken, requireAdmin, (req: any, res) => {
-  const { name, description, color, icon } = req.body;
+router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
+  const { name, description, color, icon } = req.body || {};
   if (!name) return res.status(400).json({ error: 'Name is required' });
   try {
-    const result = db.prepare('INSERT INTO categories (name, description, color, icon) VALUES (?, ?, ?, ?)').run(name, description, color, icon);
+    const created = await prisma.category.create({
+      data: {
+        name,
+        description: description ?? null,
+        color: color || '#8B5CF6',
+        icon: icon || 'star',
+      },
+    });
     invalidateCachePrefix('categories:', 'points:');
-    logAction(req.user.id, 'CREATE', 'categories', result.lastInsertRowid.toString(), `Created category ${name}`);
-    res.status(201).json({ id: result.lastInsertRowid });
+    await logAction(req.user.id, 'CREATE', 'categories', String(created.id), `Created category ${name}`);
+    res.status(201).json({ id: created.id });
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    if (isUniqueViolation(e)) return res.status(409).json({ error: 'Category already exists' });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.put('/:id', authenticateToken, requireAdmin, (req: any, res) => {
-  const { name, description, color, icon } = req.body;
+router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Not found' });
+  const { name, description, color, icon } = req.body || {};
+
   try {
-    const info = db.prepare('UPDATE categories SET name = ?, description = ?, color = ?, icon = ? WHERE id = ?').run(name, description, color, icon, req.params.id);
-    if (info.changes === 0) return res.status(404).json({ error: 'Not found' });
+    const existing = await prisma.category.findUnique({ where: { id }, select: { id: true } });
+    if (!existing) return res.status(404).json({ error: 'Not found' });
+
+    await prisma.category.update({
+      where: { id },
+      data: { name, description: description ?? null, color, icon },
+    });
     invalidateCachePrefix('categories:', 'points:');
-    logAction(req.user.id, 'UPDATE', 'categories', req.params.id, `Updated category ${req.params.id}`);
+    await logAction(req.user.id, 'UPDATE', 'categories', String(id), `Updated category ${id}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    if (isUniqueViolation(e)) return res.status(409).json({ error: 'Category name already exists' });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.delete('/:id', authenticateToken, requireAdmin, (req: any, res) => {
+router.delete('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Not found' });
   try {
-    const info = db.prepare('UPDATE categories SET is_active = 0 WHERE id = ?').run(req.params.id);
-    if (info.changes === 0) return res.status(404).json({ error: 'Not found' });
+    const existing = await prisma.category.findUnique({ where: { id }, select: { id: true } });
+    if (!existing) return res.status(404).json({ error: 'Not found' });
+
+    await prisma.category.update({ where: { id }, data: { is_active: false } });
     invalidateCachePrefix('categories:', 'points:');
-    logAction(req.user.id, 'DELETE', 'categories', req.params.id, `Deactivated category ${req.params.id}`);
+    await logAction(req.user.id, 'DELETE', 'categories', String(id), `Deactivated category ${id}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
 export default router;
-

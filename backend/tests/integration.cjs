@@ -1,67 +1,127 @@
-const {test,after}=require('node:test');
-const assert=require('node:assert/strict');
-process.env.DATABASE_PATH=':memory:';
-process.env.JWT_SECRET='test-only-secret-that-is-at-least-thirty-two-characters';
-const {app}=require('../dist/index');
-const {db}=require('../dist/db/database');
-const {rankScores}=require('../dist/lib/competition');
-const server=app.listen(0,'127.0.0.1');
-after(()=>{server.close();db.close();});
-async function request(path,method='GET',body,token){const response=await fetch(`http://127.0.0.1:${server.address().port}/api${path}`,{method,headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},body:body===undefined?undefined:JSON.stringify(body)});return {status:response.status,data:await response.json()};}
-async function login(username,password){const r=await request('/auth/login','POST',{username,password});assert.equal(r.status,200);return r.data.token;}
-test('security and complete competition workflow',async()=>{
- const admin=await login('admin1','Admin@123');const sa=await login('superadmin','Admin@123');let judge=await login('judge1','Judge@123');const judge2=await login('judge2','Judge@123');
- // The judge middleware requires complete contact details; populate test-only fixture profiles.
- db.prepare("UPDATE judges SET email='judge1@example.test', phone='9000000001' WHERE user_id=(SELECT id FROM users WHERE username='judge1')").run();
- db.prepare("UPDATE judges SET email='judge2@example.test', phone='9000000002' WHERE user_id=(SELECT id FROM users WHERE username='judge2')").run();
- assert.equal((await request('/auth/admin-reset-password/1','POST',{},admin)).status,403);
- assert.equal((await request('/judges/available-users','GET',undefined,admin)).status,200);
- assert.equal((await request('/scores/event/1/judge','GET',undefined,judge)).status,200);
- assert.equal((await request('/results/event/6','GET',undefined,judge)).status,403);
- assert.equal((await request('/results/event/1/finalize','POST',{},admin)).status,400);
- assert.equal((await request('/scores/event/1/student/1','PUT',{score:101},judge)).status,400);
- assert.equal((await request('/scores/event/1/student/15','PUT',{score:50},judge)).status,400);
- assert.equal((await request('/scores/event/1/submit','POST',{},judge)).status,400);
- const people=(await request('/scores/event/1/judge','GET',undefined,judge)).data;
- const scores=people.map((p,i)=>({student_id:p.student_id,score:i<2?90:70-i,remarks:''}));
- for(const t of [judge,judge2]){assert.equal((await request('/scores/event/1/judge','PUT',{scores},t)).status,200);assert.equal((await request('/scores/event/1/submit','POST',{},t)).status,200);}
- assert.equal((await request('/scores/event/1/judge','PUT',{scores},judge)).status,409);
- const result=await request('/results/event/1/finalize','POST',{},admin);assert.equal(result.status,200,JSON.stringify(result.data));assert.deepEqual(result.data.map(x=>x.position),[1,1,3,4,5]);
- assert.equal((await request('/results/event/1/finalize','POST',{},admin)).status,409);
- assert.equal((await request('/scores/event/1/submit','POST',{},judge)).status,409);
- assert.equal((await request('/certificates','POST',{studentId:people[2].student_id,eventId:1,certType:'first'},admin)).status,400);
- assert.throws(()=>db.prepare("DELETE FROM judge_assignments WHERE event_id=1").run(), /roster is locked/);
- const cert={studentId:people[0].student_id,eventId:1,certType:'first'};
- assert.equal((await request('/certificates','POST',cert,admin)).status,201);
- assert.equal((await request('/certificates','POST',cert,admin)).status,409);
- assert.equal((await request('/auth/logout','POST',{},judge)).status,200);
- assert.equal((await request('/scores/event/1/judge','GET',undefined,judge)).status,401);
- judge=await login('judge1','Judge@123');db.prepare("UPDATE users SET is_active=0 WHERE username='judge1'").run();
- assert.equal((await request('/scores/event/1/judge','GET',undefined,judge)).status,401);
- const student=await login('student001','123');assert.ok(student);
- const reg=await request('/auth/register','POST',{name:'Test Student',prn:'TEST123',semester:1,class_course:'CHE'});assert.equal(reg.status,201);
- assert.match(reg.data.message,/wait for admin approval/i);
- assert.equal((await request('/auth/login','POST',{username:reg.data.username,password:'123'})).status,403);
- const pending=db.prepare('SELECT id, is_active, approval_status FROM users WHERE username=?').get(reg.data.username);
- assert.equal(pending.approval_status,'pending');assert.equal(pending.is_active,0);
- assert.equal((await request('/auth/student-approval-requests','GET',undefined,admin)).status,200);
- assert.equal((await request('/auth/student-approval-requests/'+pending.id,'PUT',{status:'approved'},admin)).status,200);
- assert.ok(await login(reg.data.username,'123'));
- const oldSession=await login('admin2','Admin@123');
- const before=await login('admin2','Admin@123');
- assert.equal((await request('/auth/change-password','POST',{currentPassword:'Admin@123',newPassword:'Short@123'},before)).status,400);
- assert.equal((await request('/auth/change-password','POST',{currentPassword:'Admin@123',newPassword:'Updated@1234'},before)).status,200);
- assert.equal((await request('/events','GET',undefined,before)).status,200);
- assert.equal((await request('/events','GET',undefined,oldSession)).status,401);
- assert.deepEqual(rankScores([{student_id:1,avg_score:0},{student_id:2,avg_score:0}]).map(x=>x.position),[1,1]);
+const { test, after } = require('node:test');
+const assert = require('node:assert/strict');
+const { prepareTestDatabase } = require('./helpers/pg_setup.cjs');
+
+let server;
+let closeDB;
+
+after(async () => {
+  if (server) server.close();
+  if (closeDB) await closeDB();
+});
+
+test('security and complete competition workflow', async () => {
+  await prepareTestDatabase('integration');
+  const { app, dbReady } = require('../dist/index');
+  const { pool, closeDB: close } = require('../dist/db/database');
+  const { rankScores } = require('../dist/lib/competition');
+  closeDB = close;
+
+  await dbReady;
+  await new Promise((resolve) => {
+    server = app.listen(0, '127.0.0.1', resolve);
+  });
+
+  async function request(path, method = 'GET', body, token) {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, {
+      method,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, data: await response.json() };
+  }
+
+  async function login(username, password) {
+    const r = await request('/auth/login', 'POST', { username, password });
+    assert.equal(r.status, 200);
+    return r.data.token;
+  }
+
+  const admin = await login('admin1', 'Admin@123');
+  await login('superadmin', 'Admin@123');
+  let judge = await login('judge1', 'Judge@123');
+  const judge2 = await login('judge2', 'Judge@123');
+
+  // The judge middleware requires complete contact details; populate test-only fixture profiles.
+  await pool.query("UPDATE judges SET email='judge1@example.test', phone='9000000001' WHERE user_id=(SELECT id FROM users WHERE username='judge1')");
+  await pool.query("UPDATE judges SET email='judge2@example.test', phone='9000000002' WHERE user_id=(SELECT id FROM users WHERE username='judge2')");
+
+  assert.equal((await request('/auth/admin-reset-password/1', 'POST', {}, admin)).status, 403);
+  assert.equal((await request('/judges/available-users', 'GET', undefined, admin)).status, 200);
+  assert.equal((await request('/scores/event/1/judge', 'GET', undefined, judge)).status, 200);
+  assert.equal((await request('/results/event/6', 'GET', undefined, judge)).status, 403);
+  assert.equal((await request('/results/event/1/finalize', 'POST', {}, admin)).status, 400);
+  assert.equal((await request('/scores/event/1/student/1', 'PUT', { score: 101 }, judge)).status, 400);
+  assert.equal((await request('/scores/event/1/student/15', 'PUT', { score: 50 }, judge)).status, 400);
+  assert.equal((await request('/scores/event/1/submit', 'POST', {}, judge)).status, 400);
+
+  const people = (await request('/scores/event/1/judge', 'GET', undefined, judge)).data;
+  const scores = people.map((p, i) => ({ student_id: p.student_id, score: i < 2 ? 90 : 70 - i, remarks: '' }));
+  for (const t of [judge, judge2]) {
+    assert.equal((await request('/scores/event/1/judge', 'PUT', { scores }, t)).status, 200);
+    assert.equal((await request('/scores/event/1/submit', 'POST', {}, t)).status, 200);
+  }
+  assert.equal((await request('/scores/event/1/judge', 'PUT', { scores }, judge)).status, 409);
+
+  const result = await request('/results/event/1/finalize', 'POST', {}, admin);
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  assert.deepEqual(result.data.map((x) => x.position), [1, 1, 3, 4, 5]);
+  assert.equal((await request('/results/event/1/finalize', 'POST', {}, admin)).status, 409);
+  assert.equal((await request('/scores/event/1/submit', 'POST', {}, judge)).status, 409);
+  assert.equal((await request('/certificates', 'POST', { studentId: people[2].student_id, eventId: 1, certType: 'first' }, admin)).status, 400);
+
+  await assert.rejects(
+    () => pool.query('DELETE FROM judge_assignments WHERE event_id = 1'),
+    /roster is locked/
+  );
+
+  const cert = { studentId: people[0].student_id, eventId: 1, certType: 'first' };
+  assert.equal((await request('/certificates', 'POST', cert, admin)).status, 201);
+  assert.equal((await request('/certificates', 'POST', cert, admin)).status, 409);
+  assert.equal((await request('/auth/logout', 'POST', {}, judge)).status, 200);
+  assert.equal((await request('/scores/event/1/judge', 'GET', undefined, judge)).status, 401);
+
+  judge = await login('judge1', 'Judge@123');
+  await pool.query("UPDATE users SET is_active = false WHERE username = 'judge1'");
+  assert.equal((await request('/scores/event/1/judge', 'GET', undefined, judge)).status, 401);
+
+  const student = await login('student001', '123');
+  assert.ok(student);
+
+  const reg = await request('/auth/register', 'POST', { name: 'Test Student', prn: 'TEST123', semester: 1, class_course: 'CHE' });
+  assert.equal(reg.status, 201);
+  assert.match(reg.data.message, /wait for admin approval/i);
+  assert.equal((await request('/auth/login', 'POST', { username: reg.data.username, password: '123' })).status, 403);
+
+  const { rows: pendingRows } = await pool.query('SELECT id, is_active, approval_status FROM users WHERE username = $1', [reg.data.username]);
+  const pending = pendingRows[0];
+  assert.equal(pending.approval_status, 'pending');
+  assert.equal(pending.is_active, false);
+  assert.equal((await request('/auth/student-approval-requests', 'GET', undefined, admin)).status, 200);
+  assert.equal((await request('/auth/student-approval-requests/' + pending.id, 'PUT', { status: 'approved' }, admin)).status, 200);
+  assert.ok(await login(reg.data.username, '123'));
+
+  const oldSession = await login('admin2', 'Admin@123');
+  const before = await login('admin2', 'Admin@123');
+  assert.equal((await request('/auth/change-password', 'POST', { currentPassword: 'Admin@123', newPassword: 'Short@123' }, before)).status, 400);
+  assert.equal((await request('/auth/change-password', 'POST', { currentPassword: 'Admin@123', newPassword: 'Updated@1234' }, before)).status, 200);
+  assert.equal((await request('/events', 'GET', undefined, before)).status, 200);
+  assert.equal((await request('/events', 'GET', undefined, oldSession)).status, 401);
+  assert.deepEqual(rankScores([{ student_id: 1, avg_score: 0 }, { student_id: 2, avg_score: 0 }]).map((x) => x.position), [1, 1]);
 });
 
 test('Excel export engine round trips zero values and text safely', async () => {
- const ExcelJS = require('../../frontend/node_modules/exceljs');
- const book = new ExcelJS.Workbook(); const sheet = book.addWorksheet('Results');
- sheet.addRow(['Name','Score']); sheet.addRow(['=1+1',0]);
- const bytes = await book.xlsx.writeBuffer();
- const restored = new ExcelJS.Workbook(); await restored.xlsx.load(bytes);
- assert.equal(restored.getWorksheet(1).getCell('B2').value,0);
- assert.equal(restored.getWorksheet(1).getCell('A2').value,'=1+1');
+  const ExcelJS = require('../../frontend/node_modules/exceljs');
+  const book = new ExcelJS.Workbook();
+  const sheet = book.addWorksheet('Results');
+  sheet.addRow(['Name', 'Score']);
+  sheet.addRow(['=1+1', 0]);
+  const bytes = await book.xlsx.writeBuffer();
+  const restored = new ExcelJS.Workbook();
+  await restored.xlsx.load(bytes);
+  assert.equal(restored.getWorksheet(1).getCell('B2').value, 0);
+  assert.equal(restored.getWorksheet(1).getCell('A2').value, '=1+1');
 });

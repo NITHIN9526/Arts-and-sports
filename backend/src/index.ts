@@ -1,7 +1,8 @@
+import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import { rateLimit } from 'express-rate-limit';
-import { initDB } from './db/database';
+import { initDB, closeDB } from './db/database';
 
 import authRoutes from './routes/auth';
 import studentRoutes from './routes/students';
@@ -35,19 +36,21 @@ if (process.env.NODE_ENV === 'production' && !configuredOrigins?.trim()) {
 }
 const allowedOrigins = (configuredOrigins || 'http://localhost:5173,http://127.0.0.1:5173')
   .split(',')
-  .map(origin => origin.trim())
+  .map((origin) => origin.trim())
   .filter(Boolean);
 if (allowedOrigins.length === 0) throw new Error('APP_ORIGINS must contain at least one valid origin');
 
-app.use(cors({
-  origin(origin, callback) {
-    if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
-    return callback(new Error('Origin not allowed by CORS'));
-  },
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
-}));
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+      return callback(new Error('Origin not allowed by CORS'));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  })
+);
 
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -56,7 +59,10 @@ app.use((_req, res, next) => {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   // This service serves JSON/API responses only; disallow browser execution and embedding.
-  res.setHeader('Content-Security-Policy', "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+  );
   if (process.env.NODE_ENV === 'production') {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
@@ -65,15 +71,39 @@ app.use((_req, res, next) => {
 
 app.use(express.json({ limit: '1mb', strict: true }));
 app.use(express.urlencoded({ extended: false, limit: '32kb', parameterLimit: 100 }));
-app.use('/api', rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 300,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-  message: { error: 'Too many requests; try again later' }
-}));
+app.use(
+  '/api',
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 300,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Too many requests; try again later' },
+  })
+);
 
-app.use('/api/auth/login', rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, skipSuccessfulRequests: true, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Too many login attempts; try again later' } }));
+export const dbReady = initDB();
+
+app.use('/api', async (_req: Request, _res: Response, next: NextFunction) => {
+  try {
+    await dbReady;
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+
+app.use(
+  '/api/auth/login',
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    skipSuccessfulRequests: true,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Too many login attempts; try again later' },
+  })
+);
 app.use('/api/auth/register', rateLimit({ windowMs: 60 * 60 * 1000, limit: 30, message: { error: 'Too many registrations; try again later' } }));
 app.use('/api/auth', authRoutes);
 app.use('/api/students', studentRoutes);
@@ -108,10 +138,26 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   res.status(500).json({ error: 'Internal server error' });
 });
 
-initDB();
-
 export { app };
-if (require.main === module) app.listen(PORT, process.env.HOST || '127.0.0.1', () => {
-  console.log(`🚀 Server listening on port ${PORT}`);
-});
 
+if (require.main === module) {
+  dbReady
+    .then(() => {
+      const server = app.listen(PORT, process.env.HOST || '127.0.0.1', () => {
+        console.log(`🚀 Server listening on port ${PORT}`);
+      });
+
+      const shutdown = async () => {
+        server.close(async () => {
+          await closeDB();
+          process.exit(0);
+        });
+      };
+      process.on('SIGINT', shutdown);
+      process.on('SIGTERM', shutdown);
+    })
+    .catch((err) => {
+      console.error('Failed to initialize PostgreSQL database:', err);
+      process.exit(1);
+    });
+}

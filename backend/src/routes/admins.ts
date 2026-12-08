@@ -1,94 +1,135 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
-import { db } from '../db/database';
+import { prisma, pool, isUniqueViolation, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireSuperAdmin } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
 
 const router = express.Router();
 
-router.get('/', authenticateToken, requireSuperAdmin, (req, res) => {
+router.get('/', authenticateToken, requireSuperAdmin, async (_req, res) => {
   try {
-    const admins = db.prepare(`
-      SELECT a.*, u.username, u.is_active 
-      FROM admins a 
-      JOIN users u ON a.user_id = u.id 
-      WHERE u.role = 'admin' AND NOT EXISTS (SELECT 1 FROM tutors t WHERE t.user_id = u.id)
-    `).all();
-    res.json(admins);
+    const { rows } = await pool.query(
+      `SELECT a.*, u.username, CASE WHEN u.is_active THEN 1 ELSE 0 END AS is_active
+       FROM admins a
+       JOIN users u ON a.user_id = u.id
+       WHERE u.role = 'admin' AND NOT EXISTS (SELECT 1 FROM tutors t WHERE t.user_id = u.id)`
+    );
+    res.json(rows);
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
 router.post('/', authenticateToken, requireSuperAdmin, async (req: any, res: any) => {
-  const { name, email, phone, username, password } = req.body;
+  const { name, email, phone, username, password } = req.body || {};
   if (!name || !username) return res.status(400).json({ error: 'Name and username are required' });
-  
+
   try {
-    const countRes = db.prepare(`SELECT COUNT(*) as count FROM users u WHERE role = 'admin' AND is_active = 1 AND NOT EXISTS (SELECT 1 FROM tutors t WHERE t.user_id = u.id)`).get() as { count: number };
-    if (countRes.count >= 2) return res.status(400).json({ error: 'Maximum limit of 2 active admins reached' });
+    const { rows: countRows } = await pool.query(
+      `SELECT COUNT(*)::int AS count
+       FROM users u
+       WHERE u.role = 'admin' AND u.is_active = true
+         AND NOT EXISTS (SELECT 1 FROM tutors t WHERE t.user_id = u.id)`
+    );
+    if (Number(countRows[0]?.count || 0) >= 2) {
+      return res.status(400).json({ error: 'Maximum limit of 2 active admins reached' });
+    }
 
     const pwd = password || 'Admin@123';
     const hash = await bcrypt.hash(pwd, 10);
-    
-    db.transaction(() => {
-      const userRes = db.prepare('INSERT INTO users (username, email, password_hash, role, must_change_password) VALUES (?, ?, ?, ?, ?)').run(username, email, hash, 'admin', 1);
-      const userId = userRes.lastInsertRowid;
-      db.prepare('INSERT INTO admins (user_id, name, email, phone) VALUES (?, ?, ?, ?)').run(userId, name, email, phone);
-      logAction(req.user.id, 'CREATE', 'admins', userId.toString(), `Created admin ${username}`);
-    })();
+
+    await prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          username: String(username).trim(),
+          email: email || null,
+          password_hash: hash,
+          role: 'admin',
+          must_change_password: true,
+        },
+      });
+      await tx.admin.create({
+        data: {
+          user_id: user.id,
+          name: String(name).trim(),
+          email: email || null,
+          phone: phone || null,
+        },
+      });
+      await logAction(req.user.id, 'CREATE', 'admins', user.id.toString(), `Created admin ${username}`, tx);
+    });
+
     res.status(201).json({ success: true });
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    if (isUniqueViolation(e)) return res.status(409).json({ error: 'Username or email already exists' });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.get('/:id', authenticateToken, requireSuperAdmin, (req, res) => {
+router.get('/:id', authenticateToken, requireSuperAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Not found' });
   try {
-    const admin = db.prepare(`
-      SELECT a.*, u.username, u.is_active 
-      FROM admins a 
-      JOIN users u ON a.user_id = u.id 
-      WHERE a.id = ?
-    `).get(req.params.id);
-    if (!admin) return res.status(404).json({ error: 'Not found' });
-    res.json(admin);
+    const { rows } = await pool.query(
+      `SELECT a.*, u.username, CASE WHEN u.is_active THEN 1 ELSE 0 END AS is_active
+       FROM admins a
+       JOIN users u ON a.user_id = u.id
+       WHERE a.id = $1`,
+      [id]
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'Not found' });
+    res.json(rows[0]);
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.put('/:id', authenticateToken, requireSuperAdmin, (req: any, res) => {
-  const { name, email, phone, username } = req.body;
+router.put('/:id', authenticateToken, requireSuperAdmin, async (req: any, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Not found' });
+  const { name, email, phone, username } = req.body || {};
+
   try {
-    const admin = db.prepare('SELECT user_id FROM admins WHERE id = ?').get(req.params.id) as { user_id: number };
+    const admin = await prisma.admin.findUnique({ where: { id }, select: { user_id: true } });
     if (!admin) return res.status(404).json({ error: 'Not found' });
 
-    db.transaction(() => {
-      db.prepare('UPDATE admins SET name = ?, email = ?, phone = ? WHERE id = ?').run(name, email, phone, req.params.id);
+    await prisma.$transaction(async (tx) => {
+      await tx.admin.update({
+        where: { id },
+        data: { name, email: email ?? null, phone: phone ?? null },
+      });
       if (username) {
-        db.prepare('UPDATE users SET username = ?, email = ? WHERE id = ?').run(username, email, admin.user_id);
+        await tx.user.update({
+          where: { id: admin.user_id },
+          data: { username, email: email ?? null },
+        });
       }
-      logAction(req.user.id, 'UPDATE', 'admins', req.params.id, `Updated admin ${req.params.id}`);
-    })();
+      await logAction(req.user.id, 'UPDATE', 'admins', String(id), `Updated admin ${id}`, tx);
+    });
     res.json({ success: true });
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    if (isUniqueViolation(e)) return res.status(409).json({ error: 'Username or email already exists' });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.delete('/:id', authenticateToken, requireSuperAdmin, (req: any, res) => {
+router.delete('/:id', authenticateToken, requireSuperAdmin, async (req: any, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Not found' });
+
   try {
-    const admin = db.prepare('SELECT user_id FROM admins WHERE id = ?').get(req.params.id) as { user_id: number };
+    const admin = await prisma.admin.findUnique({ where: { id }, select: { user_id: true } });
     if (!admin) return res.status(404).json({ error: 'Not found' });
 
-    db.prepare('UPDATE users SET is_active = 0 WHERE id = ?').run(admin.user_id);
-    logAction(req.user.id, 'DELETE', 'admins', req.params.id, `Deactivated admin ${req.params.id}`);
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: admin.user_id }, data: { is_active: false } });
+      await tx.session.deleteMany({ where: { user_id: admin.user_id } });
+      await logAction(req.user.id, 'DELETE', 'admins', String(id), `Deactivated admin ${id}`, tx);
+    });
     res.json({ success: true });
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
 export default router;
-

@@ -1,116 +1,159 @@
 import express from 'express';
-import { db } from '../db/database';
+import { prisma, pool, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireAdmin, requireStudent } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
 import { notifyUsers, getStudentUserId } from '../lib/notifications';
 import { invalidateCachePrefix } from '../lib/cache';
-
 import { participants, assignedJudge, completeScores, rankScores } from '../lib/competition';
+
 const router = express.Router();
 
-router.get('/', authenticateToken, requireAdmin, (req, res) => {
+function formatResultRow(r: any) {
+  return {
+    ...r,
+    final_score: Number(r.final_score ?? 0),
+    points_awarded: Number(r.points_awarded ?? 0),
+    finalized: r.finalized ? 1 : 0,
+  };
+}
+
+router.get('/', authenticateToken, requireAdmin, async (req, res) => {
   const search = req.query.search as string;
   const eventId = req.query.event_id as string;
   const department = req.query.department as string;
   const semester = req.query.semester as string;
   const categoryId = req.query.category_id as string;
-  const page = parseInt(req.query.page as string) || 1;
-  const limit = parseInt(req.query.limit as string) || 50;
+  const page = parseInt(req.query.page as string, 10) || 1;
+  const limit = parseInt(req.query.limit as string, 10) || 50;
   const offset = (page - 1) * limit;
 
   try {
-    let where = 'WHERE r.finalized = 1';
+    const conditions: string[] = ['r.finalized = true'];
     const params: any[] = [];
 
     if (search) {
-      where += ` AND (s.name LIKE ? OR s.prn LIKE ? OR e.name LIKE ? OR s.chest_number LIKE ?)`;
-      params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
+      params.push(`%${search}%`);
+      const idx = params.length;
+      conditions.push(`(s.name ILIKE $${idx} OR s.prn ILIKE $${idx} OR e.name ILIKE $${idx} OR s.chest_number ILIKE $${idx})`);
     }
-    if (eventId) { where += ` AND r.event_id = ?`; params.push(eventId); }
-    if (department) { where += ` AND s.department_code = ?`; params.push(department); }
-    if (semester) { where += ` AND s.semester = ?`; params.push(semester); }
-    if (categoryId) { where += ` AND e.category_id = ?`; params.push(categoryId); }
+    if (eventId) {
+      params.push(Number(eventId));
+      conditions.push(`r.event_id = $${params.length}`);
+    }
+    if (department) {
+      params.push(department);
+      conditions.push(`s.department_code = $${params.length}`);
+    }
+    if (semester) {
+      params.push(Number(semester));
+      conditions.push(`s.semester = $${params.length}`);
+    }
+    if (categoryId) {
+      params.push(Number(categoryId));
+      conditions.push(`e.category_id = $${params.length}`);
+    }
 
     const baseQuery = `
       FROM results r
       JOIN students s ON r.student_id = s.id
       JOIN events e ON r.event_id = e.id
       JOIN categories c ON e.category_id = c.id
-      ${where}
+      WHERE ${conditions.join(' AND ')}
     `;
 
-    const total = (db.prepare(`SELECT COUNT(*) as c ${baseQuery}`).get(...params) as any).c;
-    const results = db.prepare(`
-      SELECT r.*, s.name as student_name, s.prn, s.chest_number, s.department_code as department, s.semester,
-             e.name as event_name, c.name as category_name
-      ${baseQuery}
-      ORDER BY e.date DESC, r.position ASC
-      LIMIT ? OFFSET ?
-    `).all(...params, limit, offset);
+    const [totalRes, rowsRes] = await Promise.all([
+      pool.query(`SELECT COUNT(*)::int AS c ${baseQuery}`, params),
+      pool.query(
+        `SELECT r.*, s.name AS student_name, s.prn, s.chest_number, s.department_code AS department, s.semester,
+                e.name AS event_name, c.name AS category_name
+         ${baseQuery}
+         ORDER BY e.date DESC, r.position ASC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit, offset]
+      ),
+    ]);
 
-    res.json({ data: results, total, page, limit });
+    res.json({
+      data: rowsRes.rows.map(formatResultRow),
+      total: Number(totalRes.rows[0]?.c || 0),
+      page,
+      limit,
+    });
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.get('/event/:eventId', authenticateToken, (req: any, res) => {
+router.get('/event/:eventId', authenticateToken, async (req: any, res) => {
+  const eventId = Number(req.params.eventId);
   try {
-    const event = db.prepare('SELECT results_finalized FROM events WHERE id = ?').get(req.params.eventId) as { results_finalized: number };
+    const event = await prisma.event.findUnique({ where: { id: eventId }, select: { results_finalized: true } });
     if (!event) return res.status(404).json({ error: 'Event not found' });
 
     if (event.results_finalized) {
-      const results = db.prepare(`
-        SELECT r.*, s.name as student_name, s.chest_number
-        FROM results r
-        JOIN students s ON r.student_id = s.id
-        WHERE r.event_id = ?
-        ORDER BY r.position ASC
-      `).all(req.params.eventId);
-      res.json(results);
+      const { rows } = await pool.query(
+        `SELECT r.*, s.name AS student_name, s.chest_number
+         FROM results r
+         JOIN students s ON r.student_id = s.id
+         WHERE r.event_id = $1
+         ORDER BY r.position ASC`,
+        [eventId]
+      );
+      res.json(rows.map(formatResultRow));
     } else {
-      if (req.user.role !== 'admin' && req.user.role !== 'superadmin' && req.user.role !== 'judge') {
+      if (!['admin', 'superadmin', 'judge'].includes(req.user.role)) {
         return res.status(403).json({ error: 'Results not finalized yet' });
       }
-      
-      if (req.user.role === 'judge' && !assignedJudge(req.user.id, req.params.eventId)) return res.status(403).json({ error: 'Not assigned to this event' });
-      const raw = db.prepare(`
-        SELECT s.student_id, st.name as student_name, st.chest_number, AVG(s.score) as avg_score
-        FROM scores s
-        JOIN students st ON s.student_id = st.id
-        WHERE s.event_id = ? AND s.submitted = 1
-        GROUP BY s.student_id
-        ORDER BY avg_score DESC
-      `).all(req.params.eventId);
+      if (req.user.role === 'judge' && !(await assignedJudge(req.user.id, eventId))) {
+        return res.status(403).json({ error: 'Not assigned to this event' });
+      }
+
+      const { rows: raw } = await pool.query(
+        `SELECT s.student_id, st.name AS student_name, st.chest_number, AVG(s.score)::float8 AS avg_score
+         FROM scores s
+         JOIN students st ON s.student_id = st.id
+         WHERE s.event_id = $1 AND s.submitted = true
+         GROUP BY s.student_id, st.name, st.chest_number
+         ORDER BY avg_score DESC`,
+        [eventId]
+      );
       res.json(raw);
     }
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, (req: any, res) => {
+router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, async (req: any, res) => {
+  const eventId = Number(req.params.eventId);
   try {
-    const event = db.prepare('SELECT * FROM events WHERE id = ?').get(req.params.eventId) as any;
+    const event = await prisma.event.findUnique({ where: { id: eventId } });
     if (!event) return res.status(404).json({ error: 'Event not found' });
 
     if (event.results_finalized) return res.status(409).json({ error: 'Results already finalized' });
     if (event.status === 'cancelled') return res.status(409).json({ error: 'Event cancelled' });
-    if (!completeScores(event.id)) return res.status(400).json({ error: 'Every assigned judge must submit valid scores for every eligible participant' });
-    const avgScores = db.prepare(`
-      SELECT student_id, AVG(score) as avg_score
-      FROM scores
-      WHERE event_id = ? AND submitted = 1 AND judge_id IN (SELECT judge_id FROM judge_assignments WHERE event_id = scores.event_id)
-      GROUP BY student_id
-      ORDER BY avg_score DESC
-    `).all(req.params.eventId) as any[];
+    if (!(await completeScores(event.id))) {
+      return res.status(400).json({ error: 'Every assigned judge must submit valid scores for every eligible participant' });
+    }
 
+    const { rows: avgScores } = await pool.query(
+      `SELECT student_id, AVG(score)::float8 AS avg_score
+       FROM scores
+       WHERE event_id = $1 AND submitted = true
+         AND judge_id IN (SELECT judge_id FROM judge_assignments WHERE event_id = scores.event_id)
+       GROUP BY student_id
+       ORDER BY avg_score DESC`,
+      [event.id]
+    );
     if (avgScores.length === 0) return res.status(400).json({ error: 'No scores submitted' });
 
-    db.transaction(() => {
-      const eligible = new Set(participants(event.id).map(p => p.student_id));
-      db.prepare('DELETE FROM results WHERE event_id = ?').run(event.id);
-      for (const s of rankScores(avgScores.filter(s => eligible.has(s.student_id)))) {
+    const eligiblePeople = await participants(event.id);
+    const eligibleSet = new Set(eligiblePeople.map((p) => p.student_id));
+    const ranked = rankScores(avgScores.filter((s) => eligibleSet.has(s.student_id)));
+
+    await prisma.$transaction(async (tx) => {
+      await tx.result.deleteMany({ where: { event_id: event.id } });
+      for (const s of ranked) {
         const position = s.position;
         let points = 0;
         if (position === 1) points = event.first_place_points;
@@ -118,25 +161,39 @@ router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, (req: a
         else if (position === 3) points = event.third_place_points;
         points += event.participation_points;
 
-        db.prepare(`
-          INSERT INTO results (event_id, student_id, final_score, position, points_awarded, finalized, finalized_at)
-          VALUES (?, ?, ?, ?, ?, 1, CURRENT_TIMESTAMP)
-          ON CONFLICT(event_id, student_id) DO UPDATE SET 
-            final_score = excluded.final_score, position = excluded.position, points_awarded = excluded.points_awarded,
-            finalized = 1, finalized_at = CURRENT_TIMESTAMP
-        `).run(event.id, s.student_id, s.avg_score, position, points);
-
+        await tx.result.upsert({
+          where: { event_id_student_id: { event_id: event.id, student_id: s.student_id } },
+          update: {
+            final_score: s.avg_score,
+            position,
+            points_awarded: points,
+            finalized: true,
+            finalized_at: new Date(),
+          },
+          create: {
+            event_id: event.id,
+            student_id: s.student_id,
+            final_score: s.avg_score,
+            position,
+            points_awarded: points,
+            finalized: true,
+            finalized_at: new Date(),
+          },
+        });
       }
 
-      db.prepare("UPDATE events SET results_finalized = 1, status = 'completed' WHERE id = ?").run(event.id);
-      logAction(req.user.id, 'UPDATE', 'events', event.id.toString(), `Finalized results for event ${event.id}`);
-    })();
+      await tx.event.update({
+        where: { id: event.id },
+        data: { results_finalized: true, status: 'completed' },
+      });
+      await logAction(req.user.id, 'UPDATE', 'events', String(event.id), `Finalized results for event ${event.id}`, tx);
+    });
+
     invalidateCachePrefix('points:');
 
-    const notifiedUserIds = participants(event.id)
-      .map(p => getStudentUserId(p.student_id))
-      .filter((id): id is number => id !== null);
-    notifyUsers(notifiedUserIds, {
+    const userIds = await Promise.all(eligiblePeople.map((p) => getStudentUserId(p.student_id)));
+    const notifiedUserIds = userIds.filter((id): id is number => id !== null);
+    await notifyUsers(notifiedUserIds, {
       type: 'results_announced',
       title: 'Event Results Announced',
       message: `Official results for ${event.name} have been finalized.`,
@@ -145,55 +202,64 @@ router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, (req: a
       entityId: event.id,
     });
 
-    const results = db.prepare('SELECT * FROM results WHERE event_id = ? ORDER BY position ASC').all(event.id);
-    res.json(results);
+    const finalResults = await prisma.result.findMany({
+      where: { event_id: event.id },
+      orderBy: { position: 'asc' },
+    });
+    res.json(finalResults.map(formatResultRow));
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.get('/me', authenticateToken, requireStudent, (req: any, res) => {
+router.get('/me', authenticateToken, requireStudent, async (req: any, res) => {
   try {
-    const student = db.prepare('SELECT id FROM students WHERE user_id = ?').get(req.user.id) as { id: number };
+    const student = await prisma.student.findUnique({ where: { user_id: Number(req.user.id) }, select: { id: true } });
     if (!student) return res.status(404).json({ error: 'Student not found' });
 
-    const results = db.prepare(`
-      SELECT r.*, e.name as event_name, c.name as category_name
-      FROM results r
-      JOIN events e ON r.event_id = e.id
-      JOIN categories c ON e.category_id = c.id
-      WHERE r.student_id = ? AND r.finalized = 1
-    `).all(student.id);
-    res.json(results);
+    const { rows } = await pool.query(
+      `SELECT r.*, e.name AS event_name, c.name AS category_name
+       FROM results r
+       JOIN events e ON r.event_id = e.id
+       JOIN categories c ON e.category_id = c.id
+       WHERE r.student_id = $1 AND r.finalized = true`,
+      [student.id]
+    );
+    res.json(rows.map(formatResultRow));
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.get('/student/:studentId', authenticateToken, (req: any, res) => {
+router.get('/student/:studentId', authenticateToken, async (req: any, res) => {
+  const targetStudentId = Number(req.params.studentId);
   try {
-    if (!['student', 'tutor', 'admin', 'superadmin'].includes(req.user.role)) return res.status(403).json({ error: 'Forbidden' });
+    if (!['student', 'tutor', 'admin', 'superadmin'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     if (req.user.role === 'student') {
-      const student = db.prepare('SELECT id FROM students WHERE user_id = ?').get(req.user.id) as { id: number };
-      if (!student || student.id.toString() !== req.params.studentId) return res.status(403).json({ error: 'Forbidden' });
+      const student = await prisma.student.findUnique({ where: { user_id: Number(req.user.id) }, select: { id: true } });
+      if (!student || student.id !== targetStudentId) return res.status(403).json({ error: 'Forbidden' });
     }
     if (req.user.role === 'tutor') {
-      const target = db.prepare('SELECT department_code FROM students WHERE id = ?').get(req.params.studentId) as any;
-      if (!target || !req.user.departmentCode || target.department_code !== req.user.departmentCode) return res.status(403).json({ error: 'You can only access students in your assigned department' });
+      const target = await prisma.student.findUnique({ where: { id: targetStudentId }, select: { department_code: true } });
+      if (!target || !req.user.departmentCode || target.department_code !== req.user.departmentCode) {
+        return res.status(403).json({ error: 'You can only access students in your assigned department' });
+      }
     }
 
-    const results = db.prepare(`
-      SELECT r.*, e.name as event_name, c.name as category_name
-      FROM results r
-      JOIN events e ON r.event_id = e.id
-      JOIN categories c ON e.category_id = c.id
-      WHERE r.student_id = ? AND r.finalized = 1
-    `).all(req.params.studentId);
-    res.json(results);
+    const { rows } = await pool.query(
+      `SELECT r.*, e.name AS event_name, c.name AS category_name
+       FROM results r
+       JOIN events e ON r.event_id = e.id
+       JOIN categories c ON e.category_id = c.id
+       WHERE r.student_id = $1 AND r.finalized = true`,
+      [targetStudentId]
+    );
+    res.json(rows.map(formatResultRow));
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
 export default router;
-

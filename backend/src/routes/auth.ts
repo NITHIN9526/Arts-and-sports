@@ -1,186 +1,340 @@
 import { Router, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { db } from '../db/database';
+import { randomUUID } from 'crypto';
+import { prisma, pool, isUniqueViolation, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireAdmin } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
 import { DEPARTMENTS, getBranchClassification, generateChestNumber } from '../lib/studentLogic';
+import { JWT_SECRET } from '../config';
 
 const router = Router();
-import { JWT_SECRET } from '../config';
-import { randomUUID } from 'crypto';
 
-router.post('/login', (req: any, res: Response) => {
-  const { username, password } = req.body;
-  if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) return res.status(400).json({ error: 'Missing username or password' });
+function parseOptionalDate(val: any): Date | null {
+  if (!val || typeof val !== 'string' || !val.trim()) return null;
+  const s = val.trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  return dt;
+}
 
-  let user = db.prepare('SELECT * FROM users WHERE username = ?').get(username) as any;
-  
-  if (!user) {
-    const student = db.prepare('SELECT user_id FROM students WHERE prn = ?').get(username) as any;
-    if (student) {
-      user = db.prepare('SELECT * FROM users WHERE id = ?').get(student.user_id) as any;
-    }
-  }
-
-  if (!user) return res.status(401).json({ error: 'Invalid credentials' });
-
-  const valid = bcrypt.compareSync(password, user.password_hash);
-  if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
-  if (user.role === 'student' && user.approval_status === 'pending') return res.status(403).json({ error: 'Your registration is waiting for admin approval. You can log in after your account is approved.' });
-  if (user.role === 'student' && user.approval_status === 'rejected') return res.status(403).json({ error: 'Your student registration was not approved. Please contact the administrator.' });
-  if (!user.is_active) return res.status(403).json({ error: 'Your account is disabled. Please contact the administrator.' });
-
-  const tutorProfile = db.prepare('SELECT name, department_code, department_name FROM tutors WHERE user_id = ?').get(user.id) as any;
-  const effectiveRole = tutorProfile ? 'tutor' : user.role;
-  let name = tutorProfile?.name || user.username;
-  if (effectiveRole === 'superadmin' || effectiveRole === 'admin') {
-    const p = db.prepare('SELECT name FROM admins WHERE user_id = ?').get(user.id) as any;
-    if (p) name = p.name;
-  } else if (effectiveRole === 'judge') {
-    const p = db.prepare('SELECT name FROM judges WHERE user_id = ?').get(user.id) as any;
-    if (p) name = p.name;
-  } else if (effectiveRole === 'student') {
-    const p = db.prepare('SELECT name FROM students WHERE user_id = ?').get(user.id) as any;
-    if (p) name = p.name;
-  }
-
-  const payload = {
-    id: user.id,
-    username: user.username,
-    role: effectiveRole,
-    name,
-    mustChangePassword: effectiveRole === 'tutor' ? 0 : user.must_change_password,
-    ...(tutorProfile ? { departmentCode: tutorProfile.department_code, departmentName: tutorProfile.department_name } : {})
-  };
-
-  const sessionId = randomUUID();
-  const token = jwt.sign(payload, JWT_SECRET, { expiresIn: '7d', jwtid: sessionId });
-  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
-  db.prepare('INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)').run(sessionId, user.id, Date.now() + 7 * 86400000);
-
-  logAction(user.id, 'login', 'user', user.id.toString(), 'User logged in');
-
-  res.json({ token, user: payload });
-});
-
-router.post('/register', (req: any, res: Response) => {
-  let { name, prn, admission_number, class_course, division, semester, gender, date_of_birth, phone, email } = req.body;
-  
-  if (!name || !prn) return res.status(400).json({ error: 'Name and PRN are required' });
-  if (typeof name !== 'string' || typeof prn !== 'string') return res.status(400).json({ error: 'Name and PRN must be text' });
-  const setting = db.prepare("SELECT value FROM system_settings WHERE key = 'allow_student_self_register'").get() as any;
-  if (setting?.value === 'false') return res.status(403).json({ error: 'Self registration is disabled' });
-  name = name.toUpperCase();
-  
-  const semInt = parseInt(semester, 10);
-  if (isNaN(semInt) || semInt < 1 || semInt > 6) {
-    return res.status(400).json({ error: 'Semester must be between 1 and 6' });
+router.post('/login', async (req: any, res: Response) => {
+  const { username, password } = req.body || {};
+  if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
+    return res.status(400).json({ error: 'Missing username or password' });
   }
 
   try {
-    db.exec('BEGIN TRANSACTION');
+    let user = await prisma.user.findUnique({ where: { username } });
 
-    const baseUsername = name.split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '') || 'student';
-    const maxId = (db.prepare('SELECT MAX(id) as max FROM users').get() as any)?.max || 0;
-    const username = `${baseUsername}${(maxId + 1).toString().padStart(3, '0')}`;
+    if (!user) {
+      const student = await prisma.student.findUnique({
+        where: { prn: username },
+        select: { user_id: true },
+      });
+      if (student) {
+        user = await prisma.user.findUnique({ where: { id: student.user_id } });
+      }
+    }
 
-    const year = new Date().getFullYear();
-    const studentId = `STU${year}${(maxId + 1).toString().padStart(3, '0')}`;
+    if (!user) return res.status(401).json({ error: 'Invalid credentials' });
 
-    // Ensure department is valid
-    const deptCode = class_course?.toUpperCase() || 'CHE';
-    const officialDept = DEPARTMENTS.find(d => d.code === deptCode) || DEPARTMENTS[0];
-    const { branchCode, branchName } = getBranchClassification(officialDept.code, semInt);
-    
-    const chest_number = generateChestNumber(officialDept.code, semInt);
+    const valid = bcrypt.compareSync(password, user.password_hash);
+    if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
+    if (user.role === 'student' && user.approval_status === 'pending') {
+      return res.status(403).json({
+        error: 'Your registration is waiting for admin approval. You can log in after your account is approved.',
+      });
+    }
+    if (user.role === 'student' && user.approval_status === 'rejected') {
+      return res.status(403).json({
+        error: 'Your student registration was not approved. Please contact the administrator.',
+      });
+    }
+    if (!user.is_active) {
+      return res.status(403).json({ error: 'Your account is disabled. Please contact the administrator.' });
+    }
 
-    // Always use default password '123' for registration, no password change required
-    const hash = bcrypt.hashSync('123', 10);
-    
-    // must_change_password = 0
-    const userResult = db.prepare("INSERT INTO users (username, password_hash, role, must_change_password, is_active, approval_status) VALUES (?, ?, ?, 0, 0, 'pending')").run(username, hash, 'student');
-    const userId = userResult.lastInsertRowid;
+    const tutorProfile = await prisma.tutor.findUnique({
+      where: { user_id: user.id },
+      select: { name: true, department_code: true, department_name: true },
+    });
 
-    db.prepare(`
-      INSERT INTO students (user_id, student_id, prn, admission_number, name, department_code, department_name, branch_code, branch_name, class_course, division, semester, gender, date_of_birth, phone, email, chest_number) 
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(userId, studentId, prn, admission_number || null, name, officialDept.code, officialDept.name, branchCode, branchName, class_course || null, division || null, semInt, gender || null, date_of_birth || null, phone || null, email || null, chest_number);
+    const effectiveRole = tutorProfile ? 'tutor' : user.role;
+    let name = tutorProfile?.name || user.username;
 
-    db.exec('COMMIT');
-    res.status(201).json({ success: true, message: 'Registration submitted. Please wait for admin approval before logging in.', username });
+    if (effectiveRole === 'superadmin' || effectiveRole === 'admin') {
+      const p = await prisma.admin.findUnique({ where: { user_id: user.id }, select: { name: true } });
+      if (p) name = p.name;
+    } else if (effectiveRole === 'judge') {
+      const p = await prisma.judge.findUnique({ where: { user_id: user.id }, select: { name: true } });
+      if (p) name = p.name;
+    } else if (effectiveRole === 'student') {
+      const p = await prisma.student.findUnique({ where: { user_id: user.id }, select: { name: true } });
+      if (p) name = p.name;
+    }
+
+    const payload = {
+      id: user.id,
+      username: user.username,
+      role: effectiveRole,
+      name,
+      mustChangePassword: effectiveRole === 'tutor' ? 0 : user.must_change_password ? 1 : 0,
+      ...(tutorProfile ? { departmentCode: tutorProfile.department_code, departmentName: tutorProfile.department_name } : {}),
+    };
+
+    const sessionId = randomUUID();
+    const token = jwt.sign(payload, JWT_SECRET, { expiresIn: '7d', jwtid: sessionId });
+    const nowMs = BigInt(Date.now());
+    const expiresAtMs = BigInt(Date.now() + 7 * 86400000);
+
+    await prisma.$transaction([
+      prisma.session.deleteMany({ where: { expires_at: { lte: nowMs } } }),
+      prisma.session.create({ data: { id: sessionId, user_id: user.id, expires_at: expiresAtMs } }),
+    ]);
+
+    await logAction(user.id, 'login', 'user', user.id.toString(), 'User logged in');
+    res.json({ token, user: payload });
   } catch (e: any) {
-    db.exec('ROLLBACK');
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(500).json({ error: e.message || 'Login failed' });
+  }
+});
+
+router.post('/register', async (req: any, res: Response) => {
+  let { name, prn, admission_number, class_course, division, semester, gender, date_of_birth, phone, email } = req.body || {};
+
+  if (!name || !prn) return res.status(400).json({ error: 'Name and PRN are required' });
+  if (typeof name !== 'string' || typeof prn !== 'string') return res.status(400).json({ error: 'Name and PRN must be text' });
+
+  try {
+    const setting = await prisma.systemSetting.findUnique({ where: { key: 'allow_student_self_register' } });
+    if (setting?.value === 'false') return res.status(403).json({ error: 'Self registration is disabled' });
+
+    const cleanName = name.trim().toUpperCase();
+    const cleanPrn = prn.trim();
+    const semInt = parseInt(semester, 10);
+    if (isNaN(semInt) || semInt < 1 || semInt > 6) {
+      return res.status(400).json({ error: 'Semester must be between 1 and 6' });
+    }
+
+    const existingPrn = await prisma.student.findFirst({
+      where: { prn: { equals: cleanPrn, mode: 'insensitive' } },
+      select: { id: true },
+    });
+    if (existingPrn) {
+      return res.status(409).json({ error: `A student with PRN "${cleanPrn}" is already registered` });
+    }
+
+    const deptCode = class_course?.toUpperCase() || 'CHE';
+    const officialDept = DEPARTMENTS.find((d) => d.code === deptCode) || DEPARTMENTS[0];
+    const { branchCode, branchName } = getBranchClassification(officialDept.code, semInt);
+    const hash = bcrypt.hashSync('123', 10);
+    const year = new Date().getFullYear();
+
+    const username = await prisma.$transaction(async (tx) => {
+      const chest_number = await generateChestNumber(officialDept.code, semInt, tx);
+      const baseUsername = cleanName.split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '') || 'student';
+      const tempUsername = `__pending_${randomUUID()}`;
+
+      const createdUser = await tx.user.create({
+        data: {
+          username: tempUsername,
+          password_hash: hash,
+          role: 'student',
+          must_change_password: false,
+          is_active: false,
+          approval_status: 'pending',
+        },
+      });
+
+      const seq = String(createdUser.id).padStart(3, '0');
+      let finalUsername = `${baseUsername}${seq}`;
+      let suffix = 1;
+      while (await tx.user.findUnique({ where: { username: finalUsername }, select: { id: true } })) {
+        finalUsername = `${baseUsername}${seq}${suffix++}`;
+      }
+
+      await tx.user.update({
+        where: { id: createdUser.id },
+        data: { username: finalUsername },
+      });
+
+      const studentId = `STU${year}${seq}`;
+      await tx.student.create({
+        data: {
+          user_id: createdUser.id,
+          student_id: studentId,
+          prn: cleanPrn,
+          admission_number: admission_number || null,
+          name: cleanName,
+          department_code: officialDept.code,
+          department_name: officialDept.name,
+          branch_code: branchCode,
+          branch_name: branchName,
+          class_course: class_course || null,
+          division: division || null,
+          semester: semInt,
+          gender: gender || null,
+          date_of_birth: parseOptionalDate(date_of_birth),
+          phone: phone || null,
+          email: email || null,
+          chest_number,
+        },
+      });
+
+      return finalUsername;
+    });
+
+    res.status(201).json({
+      success: true,
+      message: 'Registration submitted. Please wait for admin approval before logging in.',
+      username,
+    });
+  } catch (e: any) {
+    if (isUniqueViolation(e)) {
+      return res.status(409).json({ error: 'Duplicate PRN, admission number, or username already exists' });
+    }
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
 // Admin review queue for student self-registration requests.
-router.get('/student-approval-requests', authenticateToken, requireAdmin, (_req: any, res: Response) => {
+router.get('/student-approval-requests', authenticateToken, requireAdmin, async (_req: any, res: Response) => {
   try {
-    const requests = db.prepare(`
-      SELECT u.id AS user_id, u.username, u.created_at, s.id AS student_id, s.student_id AS student_code,
-             s.prn, s.name, s.department_code, s.department_name, s.semester, s.phone, s.email
-      FROM users u JOIN students s ON s.user_id = u.id
-      WHERE u.role = 'student' AND u.approval_status = 'pending'
-      ORDER BY u.created_at ASC
-    `).all();
-    res.json(requests);
-  } catch (e: any) { res.status(500).json({ error: e.message }); }
+    const { rows } = await pool.query(
+      `SELECT u.id AS user_id, u.username, u.created_at, s.id AS student_id, s.student_id AS student_code,
+              s.prn, s.name, s.department_code, s.department_name, s.semester, s.phone, s.email
+       FROM users u
+       JOIN students s ON s.user_id = u.id
+       WHERE u.role = 'student' AND u.approval_status = 'pending'
+       ORDER BY u.created_at ASC`
+    );
+    res.json(rows);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
-router.put('/student-approval-requests/:userId', authenticateToken, requireAdmin, (req: any, res: Response) => {
-  const { status } = req.body;
-  if (!['approved', 'rejected'].includes(status)) return res.status(400).json({ error: 'Status must be approved or rejected' });
+router.put('/student-approval-requests/:userId', authenticateToken, requireAdmin, async (req: any, res: Response) => {
+  const { status } = req.body || {};
+  if (!['approved', 'rejected'].includes(status)) {
+    return res.status(400).json({ error: 'Status must be approved or rejected' });
+  }
+  const targetUserId = Number(req.params.userId);
+  if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+    return res.status(404).json({ error: 'Pending student request not found' });
+  }
   try {
-    const target = db.prepare("SELECT id FROM users WHERE id = ? AND role = 'student' AND approval_status = 'pending'").get(req.params.userId) as any;
+    const target = await prisma.user.findFirst({
+      where: { id: targetUserId, role: 'student', approval_status: 'pending' },
+      select: { id: true },
+    });
     if (!target) return res.status(404).json({ error: 'Pending student request not found' });
-    db.prepare('UPDATE users SET approval_status = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(status, status === 'approved' ? 1 : 0, target.id);
-    logAction(req.user.id, status === 'approved' ? 'approve_student_account' : 'reject_student_account', 'user', String(target.id), `Student account ${status}`);
-    res.json({ success: true, message: status === 'approved' ? 'Student account approved' : 'Student registration rejected' });
-  } catch (e: any) { res.status(500).json({ error: e.message }); }
+
+    await prisma.user.update({
+      where: { id: target.id },
+      data: {
+        approval_status: status,
+        is_active: status === 'approved',
+      },
+    });
+    await logAction(
+      req.user.id,
+      status === 'approved' ? 'approve_student_account' : 'reject_student_account',
+      'user',
+      String(target.id),
+      `Student account ${status}`
+    );
+    res.json({
+      success: true,
+      message: status === 'approved' ? 'Student account approved' : 'Student registration rejected',
+    });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
-router.post('/logout', authenticateToken, (req: any, res: Response) => {
-  db.prepare('DELETE FROM sessions WHERE id = ?').run(req.user.jti);
-  logAction(req.user.id, 'logout', 'user', req.user.id.toString(), 'User logged out');
-  res.json({ success: true, message: 'Logged out successfully' });
+router.post('/logout', authenticateToken, async (req: any, res: Response) => {
+  try {
+    await prisma.session.deleteMany({ where: { id: String(req.user.jti) } });
+    await logAction(req.user.id, 'logout', 'user', req.user.id.toString(), 'User logged out');
+    res.json({ success: true, message: 'Logged out successfully' });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
-router.post('/change-password', authenticateToken, (req: any, res: Response) => {
-  const { currentPassword, newPassword } = req.body;
-  if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') return res.status(400).json({ error: 'Current and new passwords are required' });
-  if (newPassword.length < 12 || newPassword.length > 128) return res.status(400).json({ error: 'New password must be between 12 and 128 characters' });
-  if (newPassword === currentPassword) return res.status(400).json({ error: 'Choose a password different from your current password' });
-
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id) as any;
-  if (!user || !bcrypt.compareSync(currentPassword, user.password_hash)) {
-    return res.status(401).json({ error: 'Invalid current password' });
+router.post('/change-password', authenticateToken, async (req: any, res: Response) => {
+  const { currentPassword, newPassword } = req.body || {};
+  if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
+    return res.status(400).json({ error: 'Current and new passwords are required' });
+  }
+  if (newPassword.length < 12 || newPassword.length > 128) {
+    return res.status(400).json({ error: 'New password must be between 12 and 128 characters' });
+  }
+  if (newPassword === currentPassword) {
+    return res.status(400).json({ error: 'Choose a password different from your current password' });
   }
 
-  const hash = bcrypt.hashSync(newPassword, 12);
-  db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(hash, req.user.id);
+  try {
+    const user = await prisma.user.findUnique({ where: { id: Number(req.user.id) } });
+    if (!user || !bcrypt.compareSync(currentPassword, user.password_hash)) {
+      return res.status(401).json({ error: 'Invalid current password' });
+    }
 
-  db.prepare('DELETE FROM sessions WHERE user_id = ? AND id != ?').run(req.user.id, req.user.jti);
-  logAction(req.user.id, 'change_password', 'user', req.user.id.toString(), 'User changed password');
-  res.json({ success: true, message: 'Password updated' });
+    const hash = bcrypt.hashSync(newPassword, 12);
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: Number(req.user.id) },
+        data: { password_hash: hash, must_change_password: false },
+      }),
+      prisma.session.deleteMany({
+        where: { user_id: Number(req.user.id), NOT: { id: String(req.user.jti) } },
+      }),
+    ]);
+
+    await logAction(req.user.id, 'change_password', 'user', req.user.id.toString(), 'User changed password');
+    res.json({ success: true, message: 'Password updated' });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
-router.post('/admin-reset-password/:userId', authenticateToken, requireAdmin, (req: any, res: Response) => {
-  const userId = req.params.userId;
-  const target = db.prepare('SELECT role FROM users WHERE id = ?').get(userId) as any;
-  if (!target) return res.status(404).json({ error: 'User not found' });
-  if (target.role === 'superadmin' || (target.role === 'admin' && req.user.role !== 'superadmin')) return res.status(403).json({ error: 'Cannot reset this privileged account' });
-  const resetPassword = target.role === 'student' ? '123' : req.body.newPassword;
-  if (target.role !== 'student' && (typeof resetPassword !== 'string' || resetPassword.length < 12)) return res.status(400).json({ error: 'Supply a temporary password of at least 12 characters' });
-  const hash = bcrypt.hashSync(resetPassword, 10);
-  
-  const result = db.prepare('UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(hash, userId);
-  if (result.changes === 0) return res.status(404).json({ error: 'User not found' });
+router.post('/admin-reset-password/:userId', authenticateToken, requireAdmin, async (req: any, res: Response) => {
+  const userId = Number(req.params.userId);
+  if (!Number.isInteger(userId) || userId <= 0) return res.status(404).json({ error: 'User not found' });
 
-  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
-  logAction(req.user.id, 'admin_reset_password', 'user', userId, 'Admin reset user password');
-  res.json({ success: true, message: target.role === 'student' ? 'Password reset to default' : 'Temporary password set' });
+  try {
+    const target = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, role: true },
+    });
+    if (!target) return res.status(404).json({ error: 'User not found' });
+    if (target.role === 'superadmin' || (target.role === 'admin' && req.user.role !== 'superadmin')) {
+      return res.status(403).json({ error: 'Cannot reset this privileged account' });
+    }
+
+    const resetPassword = target.role === 'student' ? '123' : req.body?.newPassword;
+    if (target.role !== 'student' && (typeof resetPassword !== 'string' || resetPassword.length < 12)) {
+      return res.status(400).json({ error: 'Supply a temporary password of at least 12 characters' });
+    }
+    const hash = bcrypt.hashSync(resetPassword, 10);
+
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: userId },
+        data: { password_hash: hash, must_change_password: true },
+      }),
+      prisma.session.deleteMany({ where: { user_id: userId } }),
+    ]);
+
+    await logAction(req.user.id, 'admin_reset_password', 'user', String(userId), 'Admin reset user password');
+    res.json({ success: true, message: target.role === 'student' ? 'Password reset to default' : 'Temporary password set' });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 export default router;

@@ -1,4 +1,5 @@
-import { db } from '../db/database';
+import { Prisma } from '@prisma/client';
+import { prisma } from '../db/database';
 
 function sanitizeDetails(raw: string): string {
   return String(raw || '')
@@ -6,10 +7,25 @@ function sanitizeDetails(raw: string): string {
     .slice(0, 500);
 }
 
-export function logAction(userId: number, action: string, entityType: string, entityId: string, details: string) {
+export async function logAction(
+  userId: number | null,
+  action: string,
+  entityType: string,
+  entityId: string,
+  details: string,
+  tx?: Prisma.TransactionClient
+): Promise<void> {
   try {
-    db.prepare('INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details) VALUES (?, ?, ?, ?, ?)')
-      .run(userId, String(action).toUpperCase().slice(0, 64), entityType, entityId, sanitizeDetails(details));
+    const client = tx ?? prisma;
+    await client.auditLog.create({
+      data: {
+        user_id: userId,
+        action: String(action).toUpperCase().slice(0, 64),
+        entity_type: entityType,
+        entity_id: entityId,
+        details: sanitizeDetails(details),
+      },
+    });
   } catch (e) {
     console.error('Audit log error:', e);
   }

@@ -1,39 +1,42 @@
 import express from 'express';
 import path from 'path';
-import { db, createDatabaseBackup } from '../db/database';
+import { prisma, createDatabaseBackup, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireAdmin, requireSuperAdmin } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
 import { invalidateCachePrefix } from '../lib/cache';
 
 const router = express.Router();
 
-router.get('/', authenticateToken, requireAdmin, (req, res) => {
+router.get('/', authenticateToken, requireAdmin, async (_req, res) => {
   try {
-    const settings = db.prepare('SELECT key, value FROM system_settings').all();
-    const result = (settings as any[]).reduce((acc, curr) => {
+    const settings = await prisma.systemSetting.findMany({ select: { key: true, value: true } });
+    const result = settings.reduce((acc, curr) => {
       acc[curr.key] = curr.value;
       return acc;
-    }, {} as any);
+    }, {} as Record<string, string | null>);
     res.json(result);
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.put('/', authenticateToken, requireSuperAdmin, (req: any, res) => {
+router.put('/', authenticateToken, requireSuperAdmin, async (req: any, res) => {
   try {
-    const settings = req.body;
-    const stmt = db.prepare('INSERT INTO system_settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP');
-    db.transaction(() => {
+    const settings = req.body || {};
+    await prisma.$transaction(async (tx) => {
       for (const [key, value] of Object.entries(settings)) {
-        stmt.run(key, String(value), req.user.id);
+        await tx.systemSetting.upsert({
+          where: { key },
+          update: { value: String(value), updated_by: req.user.id },
+          create: { key, value: String(value), updated_by: req.user.id },
+        });
       }
-    })();
+      await logAction(req.user.id, 'UPDATE', 'system_settings', 'ALL', 'Updated settings', tx);
+    });
     invalidateCachePrefix('teams:', 'points:');
-    logAction(req.user.id, 'UPDATE', 'system_settings', 'ALL', 'Updated settings');
     res.json({ success: true });
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -41,7 +44,7 @@ router.post('/backup', authenticateToken, requireSuperAdmin, async (req: any, re
   try {
     const backupPath = await createDatabaseBackup();
     const filename = path.basename(backupPath);
-    logAction(req.user.id, 'BACKUP', 'database', filename, `Created database backup ${filename}`);
+    await logAction(req.user.id, 'BACKUP', 'database', filename, `Created PostgreSQL backup ${filename}`);
     res.status(201).json({ success: true, filename });
   } catch (e: any) {
     res.status(500).json({ error: e.message || 'Database backup failed' });
@@ -49,4 +52,3 @@ router.post('/backup', authenticateToken, requireSuperAdmin, async (req: any, re
 });
 
 export default router;
-

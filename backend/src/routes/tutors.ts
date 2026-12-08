@@ -1,24 +1,58 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
-import { db } from '../db/database';
+import { prisma, pool, isUniqueViolation } from '../db/database';
 import { authenticateToken, requireAdmin, requireRole } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
 import { DEPARTMENTS } from '../lib/studentLogic';
 
 const router = express.Router();
 
-router.get('/departments', authenticateToken, requireAdmin, (_req, res) => {
-  res.json(DEPARTMENTS);
+router.get('/departments', authenticateToken, requireAdmin, async (_req, res) => {
+  try {
+    const depts = await prisma.department.findMany({
+      where: { is_active: true },
+      orderBy: { id: 'asc' },
+      select: { code: true, name: true },
+    });
+    res.json(depts.length > 0 ? depts : DEPARTMENTS);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
-router.get('/', authenticateToken, requireAdmin, (_req, res) => {
-  const rows = db.prepare(`
-    SELECT t.id, t.user_id, t.name, t.email, t.phone, t.department_code,
-           t.department_name, t.created_at, u.username, u.is_active
-    FROM tutors t JOIN users u ON u.id = t.user_id
-    ORDER BY t.department_name, t.name
-  `).all();
-  res.json(rows);
+router.post('/departments', authenticateToken, requireAdmin, async (req: any, res) => {
+  const rawCode = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+  const rawName = typeof req.body?.name === 'string' ? req.body.name.trim().toUpperCase() : '';
+  if (!/^[A-Z0-9]{2,12}$/.test(rawCode) || rawName.length < 2) {
+    return res.status(400).json({ error: 'Valid department code (2-12 alphanumeric) and name are required' });
+  }
+  try {
+    const dept = await prisma.department.create({
+      data: { code: rawCode, name: rawName, is_active: true },
+      select: { id: true, code: true, name: true },
+    });
+    await logAction(req.user.id, 'CREATE', 'departments', rawCode, `Created department ${rawCode} (${rawName})`);
+    res.status(201).json(dept);
+  } catch (e: any) {
+    if (isUniqueViolation(e)) return res.status(409).json({ error: `Department code "${rawCode}" already exists` });
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.get('/', authenticateToken, requireAdmin, async (_req, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT t.id, t.user_id, t.name, t.email, t.phone, t.department_code,
+              t.department_name, t.created_at, u.username,
+              CASE WHEN u.is_active THEN 1 ELSE 0 END AS is_active
+       FROM tutors t
+       JOIN users u ON u.id = t.user_id
+       ORDER BY t.department_name, t.name`
+    );
+    res.json(rows);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
@@ -26,113 +60,196 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
   if (typeof name !== 'string' || !name.trim() || typeof username !== 'string' || !username.trim() || typeof department_code !== 'string') {
     return res.status(400).json({ error: 'Name, username and department are required' });
   }
-  const department = DEPARTMENTS.find(d => d.code === department_code.trim().toUpperCase());
+  const cleanCode = department_code.trim().toUpperCase();
+  const department =
+    (await prisma.department.findUnique({ where: { code: cleanCode }, select: { code: true, name: true } })) ||
+    DEPARTMENTS.find((d) => d.code === cleanCode);
   if (!department) return res.status(400).json({ error: 'Select a valid department' });
+
   const temporaryPassword = password || 'Tutor@123';
   if (typeof temporaryPassword !== 'string' || temporaryPassword.length < 8) {
     return res.status(400).json({ error: 'Tutor password must be at least 8 characters' });
   }
+
   try {
     const hash = await bcrypt.hash(temporaryPassword, 10);
-    const created = db.transaction(() => {
-      const user = db.prepare(`
-        INSERT INTO users (username, email, password_hash, role, must_change_password)
-        VALUES (?, ?, ?, 'admin', 0)
-      `).run(username.trim(), email || null, hash);
-      const userId = Number(user.lastInsertRowid);
-      const profile = db.prepare(`
-        INSERT INTO tutors (user_id, name, email, phone, department_code, department_name)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `).run(userId, name.trim(), email || null, phone || null, department.code, department.name);
-      logAction(req.user.id, 'CREATE', 'tutors', String(profile.lastInsertRowid), `Created tutor ${username.trim()} for ${department.code}`);
-      return { id: Number(profile.lastInsertRowid), user_id: userId };
-    })();
-    res.status(201).json({ success: true, ...created, username: username.trim(), temporary_password: temporaryPassword, department_code: department.code, department_name: department.name });
+    const created = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          username: username.trim(),
+          email: email || null,
+          password_hash: hash,
+          role: 'admin',
+          must_change_password: false,
+        },
+      });
+      const profile = await tx.tutor.create({
+        data: {
+          user_id: user.id,
+          name: name.trim(),
+          email: email || null,
+          phone: phone || null,
+          department_code: department.code,
+          department_name: department.name,
+        },
+      });
+      await logAction(req.user.id, 'CREATE', 'tutors', String(profile.id), `Created tutor ${username.trim()} for ${department.code}`, tx);
+      return { id: profile.id, user_id: user.id };
+    });
+
+    res.status(201).json({
+      success: true,
+      ...created,
+      username: username.trim(),
+      temporary_password: temporaryPassword,
+      department_code: department.code,
+      department_name: department.name,
+    });
   } catch (error: any) {
-    res.status(error.code === 'SQLITE_CONSTRAINT_UNIQUE' ? 409 : 500).json({ error: error.code === 'SQLITE_CONSTRAINT_UNIQUE' ? 'Username or email already exists' : 'Failed to create tutor' });
+    res.status(isUniqueViolation(error) ? 409 : 500).json({
+      error: isUniqueViolation(error) ? 'Username or email already exists' : 'Failed to create tutor',
+    });
   }
 });
 
-
 const requireTutor = [authenticateToken, requireRole('tutor')];
 
-router.get('/my/profile', ...requireTutor, (req: any, res) => {
-  const profile = db.prepare('SELECT name, email, phone, department_code, department_name FROM tutors WHERE user_id = ?').get(req.user.id);
-  if (!profile) return res.status(404).json({ error: 'Tutor profile not found' });
-  res.json(profile);
+router.get('/my/profile', ...requireTutor, async (req: any, res) => {
+  try {
+    const profile = await prisma.tutor.findUnique({
+      where: { user_id: Number(req.user.id) },
+      select: { name: true, email: true, phone: true, department_code: true, department_name: true },
+    });
+    if (!profile) return res.status(404).json({ error: 'Tutor profile not found' });
+    res.json(profile);
+  } catch {
+    res.status(500).json({ error: 'Failed to load tutor profile' });
+  }
 });
 
-router.put('/my/profile', ...requireTutor, (req: any, res) => {
+router.put('/my/profile', ...requireTutor, async (req: any, res) => {
   const { name, email, phone } = req.body || {};
   if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'Name is required' });
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address' });
   try {
-    db.prepare('UPDATE tutors SET name = ?, email = ?, phone = ? WHERE user_id = ?')
-      .run(name.trim(), email || null, phone || null, req.user.id);
+    await prisma.tutor.update({
+      where: { user_id: Number(req.user.id) },
+      data: { name: name.trim(), email: email || null, phone: phone || null },
+    });
     res.json({ success: true, name: name.trim(), email: email || null, phone: phone || null });
   } catch {
     res.status(500).json({ error: 'Could not update tutor profile' });
   }
 });
 
-router.get('/my/student-approval-requests', ...requireTutor, (req: any, res) => {
-  const rows = db.prepare(`
-    SELECT u.id AS user_id, u.username, u.created_at, s.id AS student_id, s.student_id AS student_code,
-           s.prn, s.name, s.department_code, s.department_name, s.semester, s.phone, s.email
-    FROM users u JOIN students s ON s.user_id = u.id
-    WHERE u.role = 'student' AND u.approval_status = 'pending' AND s.department_code = ?
-    ORDER BY u.created_at ASC
-  `).all(req.user.departmentCode);
-  res.json(rows);
+router.get('/my/student-approval-requests', ...requireTutor, async (req: any, res) => {
+  try {
+    const { rows } = await pool.query(
+      `SELECT u.id AS user_id, u.username, u.created_at, s.id AS student_id, s.student_id AS student_code,
+              s.prn, s.name, s.department_code, s.department_name, s.semester, s.phone, s.email
+       FROM users u
+       JOIN students s ON s.user_id = u.id
+       WHERE u.role = 'student' AND u.approval_status = 'pending' AND s.department_code = $1
+       ORDER BY u.created_at ASC`,
+      [req.user.departmentCode]
+    );
+    res.json(rows);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
-router.put('/my/student-approval-requests/:userId', ...requireTutor, (req: any, res) => {
+router.put('/my/student-approval-requests/:userId', ...requireTutor, async (req: any, res) => {
   const { status } = req.body || {};
   if (!['approved', 'rejected'].includes(status)) return res.status(400).json({ error: 'Status must be approved or rejected' });
-  const target = db.prepare(`
-    SELECT u.id FROM users u JOIN students s ON s.user_id = u.id
-    WHERE u.id = ? AND u.role = 'student' AND u.approval_status = 'pending' AND s.department_code = ?
-  `).get(req.params.userId, req.user.departmentCode) as any;
-  if (!target) return res.status(404).json({ error: 'Pending student request not found in your department' });
+  const targetUserId = Number(req.params.userId);
+  if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+    return res.status(404).json({ error: 'Pending student request not found in your department' });
+  }
   try {
-    db.prepare('UPDATE users SET approval_status = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
-      .run(status, status === 'approved' ? 1 : 0, target.id);
-    logAction(req.user.id, status === 'approved' ? 'approve_student_account' : 'reject_student_account', 'user', String(target.id), `Tutor ${status} student registration for department ${req.user.departmentCode}`);
+    const { rows } = await pool.query(
+      `SELECT u.id
+       FROM users u
+       JOIN students s ON s.user_id = u.id
+       WHERE u.id = $1 AND u.role = 'student' AND u.approval_status = 'pending' AND s.department_code = $2`,
+      [targetUserId, req.user.departmentCode]
+    );
+    const target = rows[0];
+    if (!target) return res.status(404).json({ error: 'Pending student request not found in your department' });
+
+    await prisma.user.update({
+      where: { id: target.id },
+      data: { approval_status: status, is_active: status === 'approved' },
+    });
+    await logAction(
+      req.user.id,
+      status === 'approved' ? 'approve_student_account' : 'reject_student_account',
+      'user',
+      String(target.id),
+      `Tutor ${status} student registration for department ${req.user.departmentCode}`
+    );
     res.json({ success: true, message: status === 'approved' ? 'Student approved' : 'Student rejected' });
   } catch {
     res.status(500).json({ error: 'Could not update student approval' });
   }
 });
 
-router.put('/:id', authenticateToken, requireAdmin, (req: any, res) => {
+router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Tutor not found' });
+
   const { name, email, phone, department_code, is_active } = req.body || {};
-  const department = DEPARTMENTS.find(d => d.code === String(department_code || '').toUpperCase());
+  const cleanCode = String(department_code || '').toUpperCase();
+  const department = cleanCode
+    ? (await prisma.department.findUnique({ where: { code: cleanCode }, select: { code: true, name: true } })) ||
+      DEPARTMENTS.find((d) => d.code === cleanCode)
+    : undefined;
   if (department_code && !department) return res.status(400).json({ error: 'Select a valid department' });
-  const tutor = db.prepare('SELECT user_id FROM tutors WHERE id = ?').get(req.params.id) as any;
-  if (!tutor) return res.status(404).json({ error: 'Tutor not found' });
+
   try {
-    db.transaction(() => {
-      db.prepare(`UPDATE tutors SET name = COALESCE(?, name), email = ?, phone = ?, department_code = COALESCE(?, department_code), department_name = COALESCE(?, department_name) WHERE id = ?`)
-        .run(name?.trim() || null, email || null, phone || null, department?.code || null, department?.name || null, req.params.id);
+    const tutor = await prisma.tutor.findUnique({ where: { id }, select: { user_id: true } });
+    if (!tutor) return res.status(404).json({ error: 'Tutor not found' });
+
+    await prisma.$transaction(async (tx) => {
+      await tx.tutor.update({
+        where: { id },
+        data: {
+          ...(name?.trim() ? { name: name.trim() } : {}),
+          email: email ?? null,
+          phone: phone ?? null,
+          ...(department ? { department_code: department.code, department_name: department.name } : {}),
+        },
+      });
       if (typeof is_active === 'boolean') {
-        db.prepare('UPDATE users SET is_active = ? WHERE id = ?').run(is_active ? 1 : 0, tutor.user_id);
-        if (!is_active) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(tutor.user_id);
+        await tx.user.update({ where: { id: tutor.user_id }, data: { is_active } });
+        if (!is_active) {
+          await tx.session.deleteMany({ where: { user_id: tutor.user_id } });
+        }
       }
-      logAction(req.user.id, 'UPDATE', 'tutors', String(req.params.id), 'Updated tutor profile');
-    })();
+      await logAction(req.user.id, 'UPDATE', 'tutors', String(id), 'Updated tutor profile', tx);
+    });
     res.json({ success: true });
   } catch {
     res.status(500).json({ error: 'Failed to update tutor' });
   }
 });
 
-router.delete('/:id', authenticateToken, requireAdmin, (req: any, res) => {
-  const tutor = db.prepare('SELECT user_id FROM tutors WHERE id = ?').get(req.params.id) as any;
-  if (!tutor) return res.status(404).json({ error: 'Tutor not found' });
-  db.prepare('UPDATE users SET is_active = 0 WHERE id = ?').run(tutor.user_id);
-  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(tutor.user_id);
-  logAction(req.user.id, 'DEACTIVATE', 'tutors', String(req.params.id), 'Deactivated tutor');
-  res.json({ success: true });
+router.delete('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Tutor not found' });
+  try {
+    const tutor = await prisma.tutor.findUnique({ where: { id }, select: { user_id: true } });
+    if (!tutor) return res.status(404).json({ error: 'Tutor not found' });
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({ where: { id: tutor.user_id }, data: { is_active: false } });
+      await tx.session.deleteMany({ where: { user_id: tutor.user_id } });
+      await logAction(req.user.id, 'DEACTIVATE', 'tutors', String(id), 'Deactivated tutor', tx);
+    });
+    res.json({ success: true });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 export default router;

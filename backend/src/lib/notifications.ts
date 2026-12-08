@@ -1,4 +1,4 @@
-import { db } from '../db/database';
+import { prisma } from '../db/database';
 
 export interface NotificationInput {
   userId: number;
@@ -10,64 +10,61 @@ export interface NotificationInput {
   entityId?: string | number;
 }
 
-export function createNotification(input: NotificationInput) {
+export async function createNotification(input: NotificationInput): Promise<void> {
   try {
-    db.prepare(`
-      INSERT INTO notifications (user_id, type, title, message, link, entity_type, entity_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      input.userId,
-      input.type,
-      input.title,
-      input.message,
-      input.link || null,
-      input.entityType || null,
-      input.entityId !== undefined && input.entityId !== null ? String(input.entityId) : null
-    );
+    await prisma.notification.create({
+      data: {
+        user_id: input.userId,
+        type: input.type,
+        title: input.title,
+        message: input.message,
+        link: input.link || null,
+        entity_type: input.entityType || null,
+        entity_id: input.entityId !== undefined && input.entityId !== null ? String(input.entityId) : null,
+      },
+    });
   } catch (err) {
     console.error('Notification write failed:', err);
   }
 }
 
-export function notifyUsers(userIds: number[], payload: Omit<NotificationInput, 'userId'>) {
-  const uniqueIds = Array.from(new Set(userIds.filter(id => Number.isInteger(id) && id > 0)));
+export async function notifyUsers(userIds: number[], payload: Omit<NotificationInput, 'userId'>): Promise<void> {
+  const uniqueIds = Array.from(new Set(userIds.filter((id) => Number.isInteger(id) && id > 0)));
   if (uniqueIds.length === 0) return;
-  const stmt = db.prepare(`
-    INSERT INTO notifications (user_id, type, title, message, link, entity_type, entity_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-  const insertMany = db.transaction((ids: number[]) => {
-    for (const uid of ids) {
-      stmt.run(
-        uid,
-        payload.type,
-        payload.title,
-        payload.message,
-        payload.link || null,
-        payload.entityType || null,
-        payload.entityId !== undefined && payload.entityId !== null ? String(payload.entityId) : null
-      );
-    }
-  });
+
   try {
-    insertMany(uniqueIds);
+    await prisma.notification.createMany({
+      data: uniqueIds.map((uid) => ({
+        user_id: uid,
+        type: payload.type,
+        title: payload.title,
+        message: payload.message,
+        link: payload.link || null,
+        entity_type: payload.entityType || null,
+        entity_id: payload.entityId !== undefined && payload.entityId !== null ? String(payload.entityId) : null,
+      })),
+    });
   } catch (err) {
     console.error('Bulk notification write failed:', err);
   }
 }
 
-export function getStudentUserId(studentId: number): number | null {
-  const row = db.prepare('SELECT user_id FROM students WHERE id = ?').get(studentId) as { user_id: number } | undefined;
+export async function getStudentUserId(studentId: number): Promise<number | null> {
+  const row = await prisma.student.findUnique({
+    where: { id: studentId },
+    select: { user_id: true },
+  });
   return row ? row.user_id : null;
 }
 
-export function getTeamMemberUserIds(teamId: number): number[] {
-  const rows = db.prepare(`
-    SELECT s.user_id
-    FROM sports_team_members tm
-    JOIN students s ON s.id = tm.student_id
-    JOIN users u ON u.id = s.user_id
-    WHERE tm.team_id = ? AND tm.status = 'accepted' AND u.is_active = 1
-  `).all(teamId) as { user_id: number }[];
-  return rows.map(r => r.user_id);
+export async function getTeamMemberUserIds(teamId: number): Promise<number[]> {
+  const rows = await prisma.sportsTeamMember.findMany({
+    where: {
+      team_id: teamId,
+      status: 'accepted',
+      student: { user: { is_active: true } },
+    },
+    select: { student: { select: { user_id: true } } },
+  });
+  return rows.map((r) => r.student.user_id);
 }

@@ -1,6 +1,8 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
-import { db } from '../db/database';
+import { randomUUID } from 'crypto';
+import { Prisma } from '@prisma/client';
+import { prisma, pool, formatDateOnly, isUniqueViolation, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireStudentManager, requireStudent } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
 import { DEPARTMENTS, getBranchClassification, generateChestNumber } from '../lib/studentLogic';
@@ -8,365 +10,555 @@ import { invalidateCachePrefix } from '../lib/cache';
 
 const router = express.Router();
 
-function getStudentHistoricalSummary(studentId: number) {
-  const counts = db.prepare(`
-    SELECT
-      (SELECT COUNT(*) FROM event_registrations WHERE student_id = ?) as eventRegistrations,
-      (SELECT COUNT(*) FROM results WHERE student_id = ?) as results,
-      (SELECT COUNT(*) FROM scores WHERE student_id = ?) as scores,
-      (SELECT COUNT(*) FROM certificates WHERE student_id = ?) as certificates,
-      (SELECT COUNT(*) FROM group_registrations WHERE leader_student_id = ?) as groupLeaderships,
-      (SELECT COUNT(*) FROM group_members WHERE student_id = ?) as groupMemberships,
-      (SELECT COUNT(*) FROM sports_teams WHERE captain_student_id = ?) as teamCaptaincies,
-      (SELECT COUNT(*) FROM sports_team_members WHERE student_id = ?) as teamMemberships
-  `).get(studentId, studentId, studentId, studentId, studentId, studentId, studentId, studentId) as Record<string, number>;
+function parseOptionalDate(val: any): Date | null {
+  if (!val || typeof val !== 'string' || !val.trim()) return null;
+  const s = val.trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  return dt;
+}
 
-  const totalHistoricalRecords = Object.values(counts).reduce((sum, n) => sum + Number(n || 0), 0);
+function serializeStudentRow(row: any) {
+  if (!row) return row;
+  return {
+    ...row,
+    date_of_birth: formatDateOnly(row.date_of_birth),
+    is_active: row.is_active === undefined ? undefined : row.is_active ? 1 : 0,
+    must_change_password: row.must_change_password === undefined ? undefined : row.must_change_password ? 1 : 0,
+    total_points: row.total_points !== undefined ? Number(row.total_points || 0) : undefined,
+  };
+}
+
+async function getStudentHistoricalSummary(
+  studentId: number,
+  client: { query: (sql: string, params: any[]) => Promise<{ rows: any[] }> } | Prisma.TransactionClient = pool
+) {
+  if ('query' in client) {
+    const { rows } = await client.query(
+      `SELECT
+        (SELECT COUNT(*)::int FROM event_registrations WHERE student_id = $1) AS "eventRegistrations",
+        (SELECT COUNT(*)::int FROM results WHERE student_id = $1) AS "results",
+        (SELECT COUNT(*)::int FROM scores WHERE student_id = $1) AS "scores",
+        (SELECT COUNT(*)::int FROM certificates WHERE student_id = $1) AS "certificates",
+        (SELECT COUNT(*)::int FROM group_registrations WHERE leader_student_id = $1) AS "groupLeaderships",
+        (SELECT COUNT(*)::int FROM group_members WHERE student_id = $1) AS "groupMemberships",
+        (SELECT COUNT(*)::int FROM sports_teams WHERE captain_student_id = $1) AS "teamCaptaincies",
+        (SELECT COUNT(*)::int FROM sports_team_members WHERE student_id = $1) AS "teamMemberships"`,
+      [studentId]
+    );
+    const counts = rows[0] as Record<string, number>;
+    const totalHistoricalRecords = Object.values(counts).reduce((sum, n) => sum + Number(n || 0), 0);
+    return { ...counts, totalHistoricalRecords };
+  }
+
+  const [
+    eventRegistrations,
+    results,
+    scores,
+    certificates,
+    groupLeaderships,
+    groupMemberships,
+    teamCaptaincies,
+    teamMemberships,
+  ] = await Promise.all([
+    client.eventRegistration.count({ where: { student_id: studentId } }),
+    client.result.count({ where: { student_id: studentId } }),
+    client.score.count({ where: { student_id: studentId } }),
+    client.certificate.count({ where: { student_id: studentId } }),
+    client.groupRegistration.count({ where: { leader_student_id: studentId } }),
+    client.groupMember.count({ where: { student_id: studentId } }),
+    client.sportsTeam.count({ where: { captain_student_id: studentId } }),
+    client.sportsTeamMember.count({ where: { student_id: studentId } }),
+  ]);
+
+  const counts = {
+    eventRegistrations,
+    results,
+    scores,
+    certificates,
+    groupLeaderships,
+    groupMemberships,
+    teamCaptaincies,
+    teamMemberships,
+  };
+  const totalHistoricalRecords = Object.values(counts).reduce((sum, n) => sum + n, 0);
   return { ...counts, totalHistoricalRecords };
 }
 
-router.get('/next-chest', authenticateToken, requireStudentManager, (req, res) => {
+router.get('/next-chest', authenticateToken, requireStudentManager, async (_req, res) => {
   try {
-    const last = db.prepare('SELECT chest_number FROM students ORDER BY chest_number DESC LIMIT 1').get() as { chest_number: string };
+    const last = await prisma.student.findFirst({
+      where: { chest_number: { not: null } },
+      orderBy: { chest_number: 'desc' },
+      select: { chest_number: true },
+    });
     let nextNum = 1;
-    if (last && last.chest_number && last.chest_number.startsWith('C')) {
-      const numPart = parseInt(last.chest_number.substring(1));
+    if (last?.chest_number && last.chest_number.startsWith('C')) {
+      const numPart = parseInt(last.chest_number.substring(1), 10);
       if (!isNaN(numPart)) nextNum = numPart + 1;
     }
     const nextChest = 'C' + String(nextNum).padStart(3, '0');
     res.json({ chest_number: nextChest });
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.get('/export/csv', authenticateToken, requireStudentManager, (req: any, res) => {
+router.get('/export/csv', authenticateToken, requireStudentManager, async (req: any, res) => {
   try {
-    const students = db.prepare(`
-      SELECT s.*, u.username, u.is_active
-      FROM students s JOIN users u ON s.user_id = u.id
-      WHERE (? IS NULL OR s.department_code = ?)
-    `).all(req.user.departmentCode || null, req.user.departmentCode || null) as any[];
+    const deptFilter = req.user.departmentCode || null;
+    const { rows: students } = await pool.query(
+      `SELECT s.*, u.username, CASE WHEN u.is_active THEN 1 ELSE 0 END AS is_active
+       FROM students s
+       JOIN users u ON s.user_id = u.id
+       WHERE ($1::text IS NULL OR s.department_code = $1)`,
+      [deptFilter]
+    );
 
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename=students.csv');
 
-    const headers = ['student_id', 'prn', 'admission_number', 'name', 'username', 'department_code', 'division', 'semester', 'gender', 'phone', 'email', 'chest_number', 'is_active'];
+    const headers = [
+      'student_id', 'prn', 'admission_number', 'name', 'username',
+      'department_code', 'division', 'semester', 'gender', 'phone',
+      'email', 'chest_number', 'is_active',
+    ];
     res.write(headers.join(',') + '\n');
 
-    students.forEach(s => {
-      const row = headers.map(h => {
-        const val = s[h] || '';
+    students.forEach((s) => {
+      const row = headers.map((h) => {
+        const val = s[h] ?? '';
         return `"${String(val).replace(/"/g, '""')}"`;
       });
       res.write(row.join(',') + '\n');
     });
     res.end();
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.get('/me', authenticateToken, requireStudent, (req: any, res) => {
+router.get('/me', authenticateToken, requireStudent, async (req: any, res) => {
   try {
-    const student = db.prepare(`
-      SELECT s.*, u.username, u.must_change_password
-      FROM students s
-      JOIN users u ON s.user_id = u.id
-      WHERE u.id = ?
-    `).get(req.user.id) as any;
-
+    const { rows } = await pool.query(
+      `SELECT s.*, u.username,
+              CASE WHEN u.must_change_password THEN 1 ELSE 0 END AS must_change_password
+       FROM students s
+       JOIN users u ON s.user_id = u.id
+       WHERE u.id = $1`,
+      [req.user.id]
+    );
+    const student = serializeStudentRow(rows[0]);
     if (!student) return res.status(404).json({ error: 'Student not found' });
 
-    student.registered_events = db.prepare(`
-      SELECT e.name, e.date, er.status
-      FROM event_registrations er
-      JOIN events e ON er.event_id = e.id
-      WHERE er.student_id = ?
-    `).all(student.id);
+    const [regRes, resRes, certRes, catRes] = await Promise.all([
+      pool.query(
+        `SELECT e.name, e.date, er.status
+         FROM event_registrations er
+         JOIN events e ON er.event_id = e.id
+         WHERE er.student_id = $1`,
+        [student.id]
+      ),
+      pool.query(
+        `SELECT e.name AS event_name, r.final_score AS score, r.position, r.points_awarded AS points
+         FROM results r
+         JOIN events e ON r.event_id = e.id
+         WHERE r.student_id = $1 AND r.finalized = true`,
+        [student.id]
+      ),
+      pool.query(
+        `SELECT c.cert_id, e.name AS event_name, c.cert_type, c.issued_at
+         FROM certificates c
+         JOIN events e ON c.event_id = e.id
+         WHERE c.student_id = $1`,
+        [student.id]
+      ),
+      pool.query(
+        `SELECT c.name, COALESCE(SUM(r.points_awarded), 0)::int AS points
+         FROM results r
+         JOIN events e ON r.event_id = e.id
+         JOIN categories c ON e.category_id = c.id
+         WHERE r.student_id = $1 AND r.finalized = true
+         GROUP BY c.id, c.name`,
+        [student.id]
+      ),
+    ]);
 
-    student.results = db.prepare(`
-      SELECT e.name as event_name, r.final_score as score, r.position, r.points_awarded as points
-      FROM results r
-      JOIN events e ON r.event_id = e.id
-      WHERE r.student_id = ? AND r.finalized = 1
-    `).all(student.id);
-
-    student.certificates = db.prepare(`
-      SELECT c.cert_id, e.name as event_name, c.cert_type, c.issued_at
-      FROM certificates c
-      JOIN events e ON c.event_id = e.id
-      WHERE c.student_id = ?
-    `).all(student.id);
-    
-    const cats = db.prepare(`
-      SELECT c.name, SUM(r.points_awarded) as points
-      FROM results r
-      JOIN events e ON r.event_id = e.id
-      JOIN categories c ON e.category_id = c.id
-      WHERE r.student_id = ? AND r.finalized = 1
-      GROUP BY c.id
-    `).all(student.id);
-    
-    student.points_breakdown = cats;
+    student.registered_events = regRes.rows.map((r) => ({ ...r, date: formatDateOnly(r.date) }));
+    student.results = resRes.rows;
+    student.certificates = certRes.rows;
+    student.points_breakdown = catRes.rows;
 
     res.json(student);
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.put('/me', authenticateToken, requireStudent, (req: any, res) => {
-  const { phone, email, date_of_birth, gender } = req.body;
+router.put('/me', authenticateToken, requireStudent, async (req: any, res) => {
+  const { phone, email, date_of_birth, gender } = req.body || {};
   try {
-    const student = db.prepare('SELECT id FROM students WHERE user_id = ?').get(req.user.id) as any;
+    const student = await prisma.student.findUnique({ where: { user_id: Number(req.user.id) }, select: { id: true } });
     if (!student) return res.status(404).json({ error: 'Student not found' });
-    
-    db.prepare(`
-      UPDATE students 
-      SET phone = ?, email = ?, date_of_birth = ?, gender = ?
-      WHERE id = ?
-    `).run(phone || null, email || null, date_of_birth || null, gender || null, student.id);
-    
+
+    await prisma.student.update({
+      where: { id: student.id },
+      data: {
+        phone: phone || null,
+        email: email || null,
+        date_of_birth: parseOptionalDate(date_of_birth),
+        gender: gender || null,
+      },
+    });
     res.json({ success: true, message: 'Profile updated' });
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.get('/:id', authenticateToken, (req: any, res) => {
+router.get('/:id', authenticateToken, async (req: any, res) => {
+  const studentId = Number(req.params.id);
+  if (!Number.isInteger(studentId) || studentId <= 0) return res.status(404).json({ error: 'Student not found' });
+
   try {
-    const student = db.prepare(`
-      SELECT s.*, u.username, u.is_active,
-      (SELECT SUM(points_awarded) FROM results WHERE student_id = s.id AND finalized = 1) as total_points
-      FROM students s
-      JOIN users u ON s.user_id = u.id
-      WHERE s.id = ?
-    `).get(req.params.id) as any;
-
+    const { rows } = await pool.query(
+      `SELECT s.*, u.username,
+              CASE WHEN u.is_active THEN 1 ELSE 0 END AS is_active,
+              (SELECT COALESCE(SUM(points_awarded), 0)::int FROM results WHERE student_id = s.id AND finalized = true) AS total_points
+       FROM students s
+       JOIN users u ON s.user_id = u.id
+       WHERE s.id = $1`,
+      [studentId]
+    );
+    const student = serializeStudentRow(rows[0]);
     if (!student) return res.status(404).json({ error: 'Student not found' });
-    if (!['student', 'tutor', 'admin', 'superadmin'].includes(req.user.role)) return res.status(403).json({ error: 'Forbidden' });
 
-    if (req.user.role === 'tutor' && (!req.user.departmentCode || student.department_code !== req.user.departmentCode)) return res.status(403).json({ error: 'You can only access students in your assigned department' });
-
+    if (!['student', 'tutor', 'admin', 'superadmin'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    if (req.user.role === 'tutor' && (!req.user.departmentCode || student.department_code !== req.user.departmentCode)) {
+      return res.status(403).json({ error: 'You can only access students in your assigned department' });
+    }
     if (req.user.role === 'student') {
-      const myStudent = db.prepare('SELECT id FROM students WHERE user_id = ?').get(req.user.id) as any;
+      const myStudent = await prisma.student.findUnique({ where: { user_id: Number(req.user.id) }, select: { id: true } });
       if (!myStudent || myStudent.id !== student.id) {
         return res.status(403).json({ error: 'Forbidden' });
       }
     }
 
-    student.registered_events = db.prepare(`
-      SELECT e.name, e.date, er.status
-      FROM event_registrations er
-      JOIN events e ON er.event_id = e.id
-      WHERE er.student_id = ?
-    `).all(student.id);
+    const [regRes, resRes, certRes] = await Promise.all([
+      pool.query(
+        `SELECT e.name, e.date, er.status
+         FROM event_registrations er
+         JOIN events e ON er.event_id = e.id
+         WHERE er.student_id = $1`,
+        [student.id]
+      ),
+      pool.query(
+        `SELECT e.name AS event_name, r.final_score AS score, r.position, r.points_awarded AS points
+         FROM results r
+         JOIN events e ON r.event_id = e.id
+         WHERE r.student_id = $1 AND r.finalized = true`,
+        [student.id]
+      ),
+      pool.query(
+        `SELECT c.cert_id, e.name AS event_name, c.cert_type, c.issued_at
+         FROM certificates c
+         JOIN events e ON c.event_id = e.id
+         WHERE c.student_id = $1`,
+        [student.id]
+      ),
+    ]);
 
-    student.results = db.prepare(`
-      SELECT e.name as event_name, r.final_score as score, r.position, r.points_awarded as points
-      FROM results r
-      JOIN events e ON r.event_id = e.id
-      WHERE r.student_id = ? AND r.finalized = 1
-    `).all(student.id);
-
-    student.certificates = db.prepare(`
-      SELECT c.cert_id, e.name as event_name, c.cert_type, c.issued_at
-      FROM certificates c
-      JOIN events e ON c.event_id = e.id
-      WHERE c.student_id = ?
-    `).all(student.id);
-
+    student.registered_events = regRes.rows.map((r) => ({ ...r, date: formatDateOnly(r.date) }));
+    student.results = resRes.rows;
+    student.certificates = certRes.rows;
     res.json(student);
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.get('/', authenticateToken, requireStudentManager, (req: any, res) => {
+router.get('/', authenticateToken, requireStudentManager, async (req: any, res) => {
   const search = req.query.search as string;
   const classCourse = req.query.class_course as string;
   const semester = req.query.semester as string;
   const gender = req.query.gender as string;
-  const page = parseInt(req.query.page as string) || 1;
-  const limit = parseInt(req.query.limit as string) || 20;
+  const page = parseInt(req.query.page as string, 10) || 1;
+  const limit = parseInt(req.query.limit as string, 10) || 20;
   const offset = (page - 1) * limit;
 
   try {
-    let where = 'WHERE 1=1';
+    const conditions: string[] = ['1=1'];
     const params: any[] = [];
 
     if (search) {
-      where += ` AND (s.name LIKE ? OR s.student_id LIKE ? OR s.prn LIKE ? OR s.chest_number LIKE ?)`;
-      params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
+      params.push(`%${search}%`);
+      const idx = params.length;
+      conditions.push(`(s.name ILIKE $${idx} OR s.student_id ILIKE $${idx} OR s.prn ILIKE $${idx} OR s.chest_number ILIKE $${idx})`);
     }
-    if (classCourse) { where += ` AND s.class_course = ?`; params.push(classCourse); }
-    if (semester) { where += ` AND s.semester = ?`; params.push(semester); }
-    if (gender) { where += ` AND s.gender = ?`; params.push(gender); }
+    if (classCourse) {
+      params.push(classCourse);
+      conditions.push(`s.class_course = $${params.length}`);
+    }
+    if (semester) {
+      const semNum = parseInt(semester, 10);
+      if (!isNaN(semNum)) {
+        params.push(semNum);
+        conditions.push(`s.semester = $${params.length}`);
+      }
+    }
+    if (gender) {
+      params.push(gender);
+      conditions.push(`s.gender = $${params.length}`);
+    }
     const department = req.query.department as string;
-    if (department) { where += ` AND s.department_code = ?`; params.push(department); }
+    if (department) {
+      params.push(department);
+      conditions.push(`s.department_code = $${params.length}`);
+    }
     if (req.user.role === 'tutor') {
       if (!req.user.departmentCode) return res.status(403).json({ error: 'Tutor department is not configured' });
-      where += ` AND s.department_code = ?`; params.push(req.user.departmentCode);
+      params.push(req.user.departmentCode);
+      conditions.push(`s.department_code = $${params.length}`);
     }
     const statusFilter = typeof req.query.status === 'string' ? req.query.status.trim().toLowerCase() : 'active';
     if (statusFilter === 'inactive') {
-      where += ` AND u.is_active = 0`;
+      conditions.push('u.is_active = false');
     } else if (statusFilter !== 'all') {
-      where += ` AND u.is_active = 1`;
+      conditions.push('u.is_active = true');
     }
 
-    const baseQuery = `
-      FROM students s
-      JOIN users u ON s.user_id = u.id
-      ${where}
-    `;
+    const where = `WHERE ${conditions.join(' AND ')}`;
+    const baseQuery = `FROM students s JOIN users u ON s.user_id = u.id ${where}`;
 
-    const total = (db.prepare(`SELECT COUNT(*) as c ${baseQuery}`).get(...params) as any).c;
-    const students = db.prepare(`
-      SELECT s.*, u.username, u.is_active, u.must_change_password,
-        COALESCE((SELECT SUM(points_awarded) FROM results WHERE student_id = s.id AND finalized = 1), 0) as total_points
-      ${baseQuery}
-      ORDER BY total_points DESC, s.name ASC
-      LIMIT ? OFFSET ?
-    `).all(...params, limit, offset);
+    const [totalRes, listRes] = await Promise.all([
+      pool.query(`SELECT COUNT(*)::int AS c ${baseQuery}`, params),
+      pool.query(
+        `SELECT s.*, u.username,
+                CASE WHEN u.is_active THEN 1 ELSE 0 END AS is_active,
+                CASE WHEN u.must_change_password THEN 1 ELSE 0 END AS must_change_password,
+                COALESCE((SELECT SUM(points_awarded)::int FROM results WHERE student_id = s.id AND finalized = true), 0) AS total_points
+         ${baseQuery}
+         ORDER BY total_points DESC, s.name ASC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit, offset]
+      ),
+    ]);
 
-    res.json({ data: students, total, page, limit });
+    res.json({
+      data: listRes.rows.map(serializeStudentRow),
+      total: Number(totalRes.rows[0]?.c || 0),
+      page,
+      limit,
+    });
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.post('/', authenticateToken, requireStudentManager, (req: any, res) => {
-  let { name, prn, admission_number, class_course, division, semester, gender, date_of_birth, phone, email } = req.body;
+router.post('/', authenticateToken, requireStudentManager, async (req: any, res) => {
+  let { name, prn, admission_number, class_course, division, semester, gender, date_of_birth, phone, email } = req.body || {};
   if (!name || !prn) return res.status(400).json({ error: 'Name and PRN are required' });
-  name = name.toUpperCase();
-  
-  const semInt = parseInt(semester, 10);
+
+  const cleanName = String(name).trim().toUpperCase();
+  const cleanPrn = String(prn).trim();
+  const semInt = semester !== undefined ? parseInt(semester, 10) : 1;
   if (semester !== undefined && (isNaN(semInt) || semInt < 1 || semInt > 6)) {
     return res.status(400).json({ error: 'Semester must be between 1 and 6' });
   }
 
-  // Ensure department is valid
   const deptCode = class_course?.toUpperCase() || 'CHE';
-  const officialDept = DEPARTMENTS.find(d => d.code === deptCode);
+  const officialDept =
+    (await prisma.department.findUnique({ where: { code: deptCode }, select: { code: true, name: true } })) ||
+    DEPARTMENTS.find((d) => d.code === deptCode);
   if (!officialDept) return res.status(400).json({ error: 'Select a valid department' });
-  if (req.user.role === 'tutor' && officialDept.code !== req.user.departmentCode) return res.status(403).json({ error: 'You can only create students in your assigned department' });
+  if (req.user.role === 'tutor' && officialDept.code !== req.user.departmentCode) {
+    return res.status(403).json({ error: 'You can only create students in your assigned department' });
+  }
 
   try {
-    db.exec('BEGIN TRANSACTION');
-
-    const year = new Date().getFullYear();
-    const maxId = (db.prepare('SELECT MAX(id) as max FROM users').get() as any)?.max || 0;
-    const studentId = `STU${year}${(maxId + 1).toString().padStart(3, '0')}`;
-    
-    let baseUser = name.split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '') || 'student';
-    let username = `${baseUser}${(maxId + 1).toString().padStart(3, '0')}`;
-
-    // Generate custom chest number
-    const finalChest = generateChestNumber(officialDept.code, semInt || 1);
-    
-    // Get branch classification
-    const { branchCode, branchName } = getBranchClassification(officialDept.code, semInt || 1);
+    const existingPrn = await prisma.student.findFirst({
+      where: { prn: { equals: cleanPrn, mode: 'insensitive' } },
+      select: { id: true },
+    });
+    if (existingPrn) {
+      return res.status(409).json({ error: `Duplicate PRN: "${cleanPrn}" is already assigned to another student` });
+    }
 
     const hash = bcrypt.hashSync('123', 10);
-    const uRes = db.prepare('INSERT INTO users (username, password_hash, role, must_change_password) VALUES (?, ?, ?, 0)').run(username, hash, 'student');
-    const userId = uRes.lastInsertRowid;
+    const year = new Date().getFullYear();
 
-    const sRes = db.prepare(`
-      INSERT INTO students (user_id, student_id, prn, admission_number, name, department_code, department_name, branch_code, branch_name, division, semester, gender, date_of_birth, phone, email, chest_number)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(userId, studentId, prn, admission_number || null, name, officialDept.code, officialDept.name, branchCode, branchName, division || null, semInt || 1, gender || null, date_of_birth || null, phone || null, email || null, finalChest);
+    const created = await prisma.$transaction(async (tx) => {
+      const finalChest = await generateChestNumber(officialDept.code, semInt || 1, tx);
+      const { branchCode, branchName } = getBranchClassification(officialDept.code, semInt || 1);
 
-    db.exec('COMMIT');
-    logAction(req.user.id, 'create_student', 'student', sRes.lastInsertRowid.toString(), `Created student ${name}`);
-    res.status(201).json({ success: true, id: sRes.lastInsertRowid, username, chest_number: finalChest });
+      const baseUser = cleanName.split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '') || 'student';
+      const tempUsername = `__stu_${randomUUID()}`;
+      const uRes = await tx.user.create({
+        data: { username: tempUsername, password_hash: hash, role: 'student', must_change_password: false },
+      });
+
+      const seq = String(uRes.id).padStart(3, '0');
+      let username = `${baseUser}${seq}`;
+      let suffix = 1;
+      while (await tx.user.findUnique({ where: { username }, select: { id: true } })) {
+        username = `${baseUser}${seq}${suffix++}`;
+      }
+      await tx.user.update({ where: { id: uRes.id }, data: { username } });
+
+      const studentId = `STU${year}${seq}`;
+      const sRes = await tx.student.create({
+        data: {
+          user_id: uRes.id,
+          student_id: studentId,
+          prn: cleanPrn,
+          admission_number: admission_number || null,
+          name: cleanName,
+          department_code: officialDept.code,
+          department_name: officialDept.name,
+          branch_code: branchCode,
+          branch_name: branchName,
+          division: division || null,
+          semester: semInt || 1,
+          gender: gender || null,
+          date_of_birth: parseOptionalDate(date_of_birth),
+          phone: phone || null,
+          email: email || null,
+          chest_number: finalChest,
+        },
+      });
+
+      await logAction(req.user.id, 'create_student', 'student', String(sRes.id), `Created student ${cleanName}`, tx);
+      return { id: sRes.id, username, chest_number: finalChest };
+    });
+
+    res.status(201).json({ success: true, ...created });
   } catch (e: any) {
-    db.exec('ROLLBACK');
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    if (isUniqueViolation(e)) {
+      return res.status(409).json({ error: 'Duplicate PRN, admission number, or username already exists' });
+    }
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.put('/:id', authenticateToken, requireStudentManager, (req: any, res) => {
-  let { name, prn, admission_number, class_course, division, semester, gender, date_of_birth, phone, email, chest_number, username } = req.body;
+router.put('/:id', authenticateToken, requireStudentManager, async (req: any, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Not found' });
+
+  let { name, prn, admission_number, class_course, division, semester, gender, date_of_birth, phone, email, username } = req.body || {};
   if (!name || !prn) return res.status(400).json({ error: 'Name and PRN are required' });
-  name = name.toUpperCase();
-  
-  const semInt = parseInt(semester, 10);
+
+  const cleanName = String(name).trim().toUpperCase();
+  const cleanPrn = String(prn).trim();
+  const semInt = semester !== undefined ? parseInt(semester, 10) : 1;
   if (semester !== undefined && (isNaN(semInt) || semInt < 1 || semInt > 6)) {
     return res.status(400).json({ error: 'Semester must be between 1 and 6' });
   }
 
-  // Ensure department is valid
   const deptCode = class_course?.toUpperCase() || 'CHE';
-  const officialDept = DEPARTMENTS.find(d => d.code === deptCode) || DEPARTMENTS[0];
+  const officialDept =
+    (await prisma.department.findUnique({ where: { code: deptCode }, select: { code: true, name: true } })) ||
+    DEPARTMENTS.find((d) => d.code === deptCode) ||
+    DEPARTMENTS[0];
   const { branchCode, branchName } = getBranchClassification(officialDept.code, semInt || 1);
 
   try {
-    db.exec('BEGIN TRANSACTION');
-    
-    const student = db.prepare('SELECT user_id, department_code, semester, chest_number FROM students WHERE id = ?').get(req.params.id) as any;
-    if (!student) { db.exec('ROLLBACK'); return res.status(404).json({ error: 'Not found' }); }
-    if (req.user.role === 'tutor' && (student.department_code !== req.user.departmentCode || deptCode !== req.user.departmentCode)) { db.exec('ROLLBACK'); return res.status(403).json({ error: 'You can only manage students in your assigned department' }); }
+    const outcome = await prisma.$transaction(async (tx) => {
+      const student = await tx.student.findUnique({
+        where: { id },
+        select: { user_id: true, department_code: true, semester: true, chest_number: true },
+      });
+      if (!student) return { status: 404 as const, error: 'Not found' };
+      if (req.user.role === 'tutor' && (student.department_code !== req.user.departmentCode || deptCode !== req.user.departmentCode)) {
+        return { status: 403 as const, error: 'You can only manage students in your assigned department' };
+      }
 
-    let finalChestNumber = student.chest_number;
-    if (student.department_code !== officialDept.code || student.semester !== semInt) {
-      finalChestNumber = generateChestNumber(officialDept.code, semInt || 1);
-    }
+      let finalChestNumber = student.chest_number;
+      if (student.department_code !== officialDept.code || student.semester !== semInt) {
+        finalChestNumber = await generateChestNumber(officialDept.code, semInt || 1, tx);
+      }
 
-    db.prepare(`
-      UPDATE students SET name = ?, prn = ?, admission_number = ?, department_code = ?, department_name = ?, branch_code = ?, branch_name = ?, division = ?, semester = ?, gender = ?, date_of_birth = ?, phone = ?, email = ?, chest_number = ?
-      WHERE id = ?
-    `).run(name, prn, admission_number || null, officialDept.code, officialDept.name, branchCode, branchName, division || null, semInt || 1, gender || null, date_of_birth || null, phone || null, email || null, finalChestNumber, req.params.id);
+      await tx.student.update({
+        where: { id },
+        data: {
+          name: cleanName,
+          prn: cleanPrn,
+          admission_number: admission_number || null,
+          department_code: officialDept.code,
+          department_name: officialDept.name,
+          branch_code: branchCode,
+          branch_name: branchName,
+          division: division || null,
+          semester: semInt || 1,
+          gender: gender || null,
+          date_of_birth: parseOptionalDate(date_of_birth),
+          phone: phone || null,
+          email: email || null,
+          chest_number: finalChestNumber,
+        },
+      });
 
-    if (username) {
-      db.prepare('UPDATE users SET username = ? WHERE id = ?').run(username, student.user_id);
-    }
+      if (username) {
+        await tx.user.update({ where: { id: student.user_id }, data: { username } });
+      }
+      await logAction(req.user.id, 'update_student', 'student', String(id), `Updated student ${cleanName}`, tx);
+      return { status: 200 as const };
+    });
 
-    db.exec('COMMIT');
-    logAction(req.user.id, 'update_student', 'student', req.params.id, `Updated student ${name}`);
+    if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error });
     res.json({ success: true });
   } catch (e: any) {
-    db.exec('ROLLBACK');
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    if (isUniqueViolation(e)) {
+      return res.status(409).json({ error: 'Duplicate PRN, admission number, or username already exists' });
+    }
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-router.delete('/:id', authenticateToken, requireStudentManager, (req: any, res) => {
+router.delete('/:id', authenticateToken, requireStudentManager, async (req: any, res) => {
   const studentId = Number(req.params.id);
   if (!Number.isInteger(studentId) || studentId <= 0) {
     return res.status(400).json({ error: 'Invalid student ID' });
   }
 
   try {
-    const student = db.prepare(`
-      SELECT s.id, s.user_id, s.name, s.prn, s.department_code, u.is_active
-      FROM students s
-      JOIN users u ON u.id = s.user_id
-      WHERE s.id = ?
-    `).get(studentId) as { id: number; user_id: number; name: string; prn: string; department_code: string; is_active: number } | undefined;
+    const student = await prisma.student.findUnique({
+      where: { id: studentId },
+      select: {
+        id: true,
+        user_id: true,
+        name: true,
+        prn: true,
+        department_code: true,
+        user: { select: { is_active: true } },
+      },
+    });
 
     if (!student) return res.status(404).json({ error: 'Student not found' });
     if (req.user.role === 'tutor' && (!req.user.departmentCode || student.department_code !== req.user.departmentCode)) {
       return res.status(403).json({ error: 'You can only manage students in your assigned department' });
     }
-    if (!student.is_active) {
+    if (!student.user.is_active) {
       return res.status(409).json({ error: 'Student is already deactivated', alreadyInactive: true });
     }
 
-    const summary = db.transaction(() => {
-      const history = getStudentHistoricalSummary(student.id);
-      db.prepare('UPDATE users SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(student.user_id);
-      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(student.user_id);
-      logAction(
+    const summary = await prisma.$transaction(async (tx) => {
+      const history = await getStudentHistoricalSummary(student.id, tx);
+      await tx.user.update({ where: { id: student.user_id }, data: { is_active: false } });
+      await tx.session.deleteMany({ where: { user_id: student.user_id } });
+      await logAction(
         req.user.id,
         'DELETE',
         'students',
         String(student.id),
-        `Deactivated student ${student.name} (PRN: ${student.prn}); preserved ${history.totalHistoricalRecords} related record(s)`
+        `Deactivated student ${student.name} (PRN: ${student.prn}); preserved ${history.totalHistoricalRecords} related record(s)`,
+        tx
       );
       return history;
-    })();
+    });
 
     invalidateCachePrefix('points:');
     res.json({
@@ -379,34 +571,39 @@ router.delete('/:id', authenticateToken, requireStudentManager, (req: any, res) 
       message: `${student.name} (PRN: ${student.prn}) deactivated. Historical records preserved.`,
     });
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message || 'Failed to deactivate student' });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message || 'Failed to deactivate student' });
   }
 });
 
-router.post('/bulk-delete', authenticateToken, requireStudentManager, (req: any, res) => {
+router.post('/bulk-delete', authenticateToken, requireStudentManager, async (req: any, res) => {
   const { studentIds } = req.body || {};
   if (!Array.isArray(studentIds) || studentIds.length === 0) {
     return res.status(400).json({ error: 'studentIds array is required' });
   }
 
   const normalizedIds = Array.from(new Set(studentIds.map(Number)));
-  if (normalizedIds.some(id => !Number.isInteger(id) || id <= 0)) {
+  if (normalizedIds.some((id) => !Number.isInteger(id) || id <= 0)) {
     return res.status(400).json({ error: 'All studentIds must be valid positive integers' });
   }
 
   try {
-    const result = db.transaction(() => {
+    const result = await prisma.$transaction(async (tx) => {
       let deactivatedCount = 0;
       let skippedInactive = 0;
       const deactivatedPrns: string[] = [];
 
       for (const id of normalizedIds) {
-        const student = db.prepare(`
-          SELECT s.id, s.user_id, s.name, s.prn, s.department_code, u.is_active
-          FROM students s
-          JOIN users u ON u.id = s.user_id
-          WHERE s.id = ?
-        `).get(id) as { id: number; user_id: number; name: string; prn: string; department_code: string; is_active: number } | undefined;
+        const student = await tx.student.findUnique({
+          where: { id },
+          select: {
+            id: true,
+            user_id: true,
+            name: true,
+            prn: true,
+            department_code: true,
+            user: { select: { is_active: true } },
+          },
+        });
 
         if (!student) {
           throw Object.assign(new Error(`Student ID ${id} not found`), { statusCode: 404 });
@@ -414,13 +611,13 @@ router.post('/bulk-delete', authenticateToken, requireStudentManager, (req: any,
         if (req.user.role === 'tutor' && (!req.user.departmentCode || student.department_code !== req.user.departmentCode)) {
           throw Object.assign(new Error('You can only manage students in your assigned department'), { statusCode: 403 });
         }
-        if (!student.is_active) {
+        if (!student.user.is_active) {
           skippedInactive++;
           continue;
         }
 
-        db.prepare('UPDATE users SET is_active = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(student.user_id);
-        db.prepare('DELETE FROM sessions WHERE user_id = ?').run(student.user_id);
+        await tx.user.update({ where: { id: student.user_id }, data: { is_active: false } });
+        await tx.session.deleteMany({ where: { user_id: student.user_id } });
         deactivatedCount++;
         deactivatedPrns.push(student.prn);
       }
@@ -429,15 +626,16 @@ router.post('/bulk-delete', authenticateToken, requireStudentManager, (req: any,
         throw Object.assign(new Error('Selected student(s) are already deactivated'), { statusCode: 409 });
       }
 
-      logAction(
+      await logAction(
         req.user.id,
         'DELETE',
         'students',
         normalizedIds.join(','),
-        `Bulk deactivated ${deactivatedCount} student(s) (${deactivatedPrns.join(', ')})`
+        `Bulk deactivated ${deactivatedCount} student(s) (${deactivatedPrns.join(', ')})`,
+        tx
       );
       return { deactivatedCount, skippedInactive };
-    })();
+    });
 
     invalidateCachePrefix('points:');
     res.json({
@@ -448,23 +646,29 @@ router.post('/bulk-delete', authenticateToken, requireStudentManager, (req: any,
       message: `Deactivated ${result.deactivatedCount} student(s). Historical records preserved.`,
     });
   } catch (e: any) {
-    const status = e.statusCode || (e.message?.includes('assigned department') ? 403 : e.message?.includes('roster is locked') ? 409 : 500);
+    const status = e.statusCode || (e.message?.includes('assigned department') ? 403 : isRosterLockedError(e) ? 409 : 500);
     res.status(status).json({ error: e.message || 'Failed to deactivate students' });
   }
 });
 
 router.post('/:id/reset-password', authenticateToken, requireStudentManager, async (req: any, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Not found' });
   try {
-    const student = db.prepare('SELECT user_id, department_code FROM students WHERE id = ?').get(req.params.id) as { user_id: number; department_code: string };
-    if (student && req.user.role === 'tutor' && student.department_code !== req.user.departmentCode) return res.status(403).json({ error: 'You can only manage students in your assigned department' });
+    const student = await prisma.student.findUnique({ where: { id }, select: { user_id: true, department_code: true } });
     if (!student) return res.status(404).json({ error: 'Not found' });
+    if (req.user.role === 'tutor' && student.department_code !== req.user.departmentCode) {
+      return res.status(403).json({ error: 'You can only manage students in your assigned department' });
+    }
     const hash = await bcrypt.hash('123', 10);
-    db.prepare('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?').run(hash, student.user_id);
-    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(student.user_id);
-    logAction(req.user.id, 'UPDATE', 'users', student.user_id.toString(), 'Reset student password');
+    await prisma.$transaction([
+      prisma.user.update({ where: { id: student.user_id }, data: { password_hash: hash, must_change_password: true } }),
+      prisma.session.deleteMany({ where: { user_id: student.user_id } }),
+    ]);
+    await logAction(req.user.id, 'UPDATE', 'users', student.user_id.toString(), 'Reset student password');
     res.json({ success: true });
   } catch (e: any) {
-    res.status(e.message?.includes('roster is locked') ? 409 : 500).json({ error: e.message });
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
@@ -488,7 +692,31 @@ interface ValidatedImportRow {
   existing_department?: string;
 }
 
-function validateImportRows(rawRows: any[], user: any): ValidatedImportRow[] {
+async function validateImportRows(rawRows: any[], user: any): Promise<ValidatedImportRow[]> {
+  const depts = await prisma.department.findMany({ where: { is_active: true }, select: { code: true, name: true } });
+  const activeDepts = depts.length > 0 ? depts : DEPARTMENTS;
+
+  const prnsToCheck = Array.from(
+    new Set(
+      rawRows
+        .map((r) => (typeof r?.prn === 'string' || typeof r?.prn === 'number' ? String(r.prn).trim().toLowerCase() : ''))
+        .filter(Boolean)
+    )
+  );
+
+  const existingByPrn = new Map<string, { id: number; name: string; department_code: string | null }>();
+  if (prnsToCheck.length > 0) {
+    const { rows: existingRows } = await pool.query(
+      `SELECT id, name, department_code, LOWER(prn) AS prn_lower
+       FROM students
+       WHERE LOWER(prn) = ANY($1::text[])`,
+      [prnsToCheck]
+    );
+    for (const r of existingRows) {
+      existingByPrn.set(r.prn_lower, { id: r.id, name: r.name, department_code: r.department_code });
+    }
+  }
+
   const seenPrns = new Set<string>();
   return rawRows.map((raw, idx) => {
     const rowNumber = idx + 1;
@@ -504,7 +732,7 @@ function validateImportRows(rawRows: any[], user: any): ValidatedImportRow[] {
     if (!name || name.length < 2) reasons.push('Student name is required');
     if (!prn || !/^[A-Za-z0-9-]{3,32}$/.test(prn)) reasons.push('Valid PRN (3-32 alphanumeric/dash chars) is required');
 
-    const officialDept = DEPARTMENTS.find(d => d.code === rawDept || d.name.toUpperCase() === rawDept);
+    const officialDept = activeDepts.find((d) => d.code === rawDept || d.name.toUpperCase() === rawDept);
     if (!officialDept) {
       reasons.push(`Invalid or missing department (${rawDept || 'empty'})`);
     } else if (user.role === 'tutor' && officialDept.code !== user.departmentCode) {
@@ -528,10 +756,7 @@ function validateImportRows(rawRows: any[], user: any): ValidatedImportRow[] {
       seenPrns.add(prnKey);
     }
 
-    const existing = prn
-      ? (db.prepare('SELECT id, name, department_code FROM students WHERE UPPER(prn) = UPPER(?)').get(prn) as any)
-      : null;
-
+    const existing = prn ? existingByPrn.get(prn.toLowerCase()) || null : null;
     if (existing && user.role === 'tutor' && existing.department_code !== user.departmentCode) {
       reasons.push(`Existing PRN belongs to ${existing.department_code}, outside your department`);
     }
@@ -557,28 +782,30 @@ function validateImportRows(rawRows: any[], user: any): ValidatedImportRow[] {
       reasons,
       existing_student_id: existing?.id,
       existing_name: existing?.name,
-      existing_department: existing?.department_code,
+      existing_department: existing?.department_code ?? undefined,
     };
   });
 }
 
-// POST /api/students/import/preview — Validate CSV/Excel rows without modifying database
-router.post('/import/preview', authenticateToken, requireStudentManager, (req: any, res) => {
+router.post('/import/preview', authenticateToken, requireStudentManager, async (req: any, res) => {
   const { students } = req.body || {};
   if (!Array.isArray(students)) return res.status(400).json({ error: 'students array required' });
   if (students.length > 1000) return res.status(400).json({ error: 'Maximum 1000 rows per import batch' });
 
-  const validated = validateImportRows(students, req.user);
-  res.json({
-    total: validated.length,
-    validCount: validated.filter(r => r.status === 'valid_new').length,
-    existingCount: validated.filter(r => r.status === 'existing_prn').length,
-    invalidCount: validated.filter(r => r.status === 'invalid').length,
-    rows: validated,
-  });
+  try {
+    const validated = await validateImportRows(students, req.user);
+    res.json({
+      total: validated.length,
+      validCount: validated.filter((r) => r.status === 'valid_new').length,
+      existingCount: validated.filter((r) => r.status === 'existing_prn').length,
+      invalidCount: validated.filter((r) => r.status === 'invalid').length,
+      rows: validated,
+    });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
-// POST /api/students/import — Transactional bulk student import with overwrite confirmation guard
 router.post('/import', authenticateToken, requireStudentManager, async (req: any, res) => {
   const { students, updateExisting = false, confirmOverwrite = false } = req.body || {};
   if (!Array.isArray(students)) return res.status(400).json({ error: 'students array required' });
@@ -587,84 +814,123 @@ router.post('/import', authenticateToken, requireStudentManager, async (req: any
     return res.status(400).json({ error: 'Explicit overwrite confirmation is required before updating existing students' });
   }
 
-  const validated = validateImportRows(students, req.user);
-  const hash = await bcrypt.hash('123', 10);
-  const year = new Date().getFullYear();
-
-  const errors: { rowNumber: number; prn: string; name: string; reason: string }[] = [];
-  let created = 0;
-  let updated = 0;
-  let skipped = 0;
-
   try {
-    db.transaction(() => {
-      for (const row of validated) {
-        if (row.status === 'invalid') {
-          errors.push({ rowNumber: row.rowNumber, prn: row.prn, name: row.name, reason: row.reasons.join('; ') });
-          continue;
-        }
+    const validated = await validateImportRows(students, req.user);
+    const hash = await bcrypt.hash('123', 10);
+    const year = new Date().getFullYear();
 
-        if (row.status === 'existing_prn' && row.existing_student_id) {
-          if (!updateExisting) {
-            skipped++;
-            errors.push({ rowNumber: row.rowNumber, prn: row.prn, name: row.name, reason: 'Duplicate PRN already exists (skipped without overwrite confirmation)' });
+    const errors: { rowNumber: number; prn: string; name: string; reason: string }[] = [];
+    let created = 0;
+    let updated = 0;
+    let skipped = 0;
+
+    await prisma.$transaction(
+      async (tx) => {
+        for (const row of validated) {
+          if (row.status === 'invalid') {
+            errors.push({ rowNumber: row.rowNumber, prn: row.prn, name: row.name, reason: row.reasons.join('; ') });
             continue;
           }
+
+          if (row.status === 'existing_prn' && row.existing_student_id) {
+            if (!updateExisting) {
+              skipped++;
+              errors.push({
+                rowNumber: row.rowNumber,
+                prn: row.prn,
+                name: row.name,
+                reason: 'Duplicate PRN already exists (skipped without overwrite confirmation)',
+              });
+              continue;
+            }
+            const { branchCode, branchName } = getBranchClassification(row.department_code, row.semester);
+            const cur = await tx.student.findUnique({ where: { id: row.existing_student_id } });
+            if (cur) {
+              await tx.student.update({
+                where: { id: row.existing_student_id },
+                data: {
+                  name: row.name,
+                  admission_number: row.admission_number ?? cur.admission_number,
+                  division: row.division ?? cur.division,
+                  semester: row.semester,
+                  gender: row.gender ?? cur.gender,
+                  phone: row.phone ?? cur.phone,
+                  email: row.email ?? cur.email,
+                  branch_code: branchCode,
+                  branch_name: branchName,
+                },
+              });
+              updated++;
+            }
+            continue;
+          }
+
           const { branchCode, branchName } = getBranchClassification(row.department_code, row.semester);
-          db.prepare(`
-            UPDATE students
-            SET name = ?, admission_number = COALESCE(?, admission_number),
-                division = COALESCE(?, division), semester = ?, gender = COALESCE(?, gender),
-                phone = COALESCE(?, phone), email = COALESCE(?, email),
-                branch_code = ?, branch_name = ?
-            WHERE id = ?
-          `).run(
-            row.name, row.admission_number, row.division, row.semester,
-            row.gender, row.phone, row.email, branchCode, branchName, row.existing_student_id
-          );
-          updated++;
-          continue;
+          const chestNumber = await generateChestNumber(row.department_code, row.semester, tx);
+          const baseUser = row.name.split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '') || 'student';
+
+          const tempUser = await tx.user.create({
+            data: {
+              username: `__imp_${randomUUID()}`,
+              email: row.email,
+              password_hash: hash,
+              role: 'student',
+              must_change_password: false,
+            },
+          });
+
+          const seq = String(tempUser.id).padStart(3, '0');
+          const studentId = `STU${year}${seq}`;
+          let username = `${baseUser}${seq}`;
+          let suffix = 1;
+          while (await tx.user.findUnique({ where: { username }, select: { id: true } })) {
+            username = `${baseUser}${seq}${suffix++}`;
+          }
+          await tx.user.update({ where: { id: tempUser.id }, data: { username } });
+
+          await tx.student.create({
+            data: {
+              user_id: tempUser.id,
+              student_id: studentId,
+              prn: row.prn,
+              admission_number: row.admission_number,
+              name: row.name,
+              department_code: row.department_code,
+              department_name: row.department_name,
+              branch_code: branchCode,
+              branch_name: branchName,
+              class_course: row.department_code,
+              division: row.division,
+              semester: row.semester,
+              gender: row.gender,
+              date_of_birth: parseOptionalDate(row.date_of_birth),
+              phone: row.phone,
+              email: row.email,
+              chest_number: chestNumber,
+            },
+          });
+          created++;
         }
 
-        const maxUserId = ((db.prepare('SELECT MAX(id) as m FROM users').get() as any)?.m || 0) + 1;
-        const seq = String(maxUserId).padStart(3, '0');
-        const studentId = `STU${year}${seq}`;
-        const baseUser = row.name.split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '') || 'student';
-        let username = `${baseUser}${seq}`;
-        let suffix = 1;
-        while (db.prepare('SELECT id FROM users WHERE username = ?').get(username)) {
-          username = `${baseUser}${seq}${suffix++}`;
-        }
-
-        const { branchCode, branchName } = getBranchClassification(row.department_code, row.semester);
-        const chestNumber = generateChestNumber(row.department_code, row.semester);
-
-        const userRes = db.prepare(
-          'INSERT INTO users (username, email, password_hash, role, must_change_password) VALUES (?, ?, ?, ?, 0)'
-        ).run(username, row.email, hash, 'student');
-
-        db.prepare(`
-          INSERT INTO students (user_id, student_id, prn, admission_number, name, department_code, department_name, branch_code, branch_name, class_course, division, semester, gender, date_of_birth, phone, email, chest_number)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          userRes.lastInsertRowid, studentId, row.prn, row.admission_number, row.name,
-          row.department_code, row.department_name, branchCode, branchName,
-          row.department_code, row.division, row.semester, row.gender, row.date_of_birth,
-          row.phone, row.email, chestNumber
+        await logAction(
+          req.user.id,
+          'IMPORT',
+          'students',
+          'batch',
+          `Imported ${created} created, ${updated} updated, ${skipped} skipped, ${errors.length} errors`,
+          tx
         );
-        created++;
-      }
-    })();
+      },
+      { timeout: 60000 }
+    );
 
-    logAction(req.user.id, 'IMPORT', 'students', 'batch', `Imported ${created} created, ${updated} updated, ${skipped} skipped, ${errors.length} errors`);
     res.json({ created, updated, skipped, errors });
   } catch (e: any) {
-    res.status(e.code === 'SQLITE_CONSTRAINT_UNIQUE' ? 409 : 500).json({ error: e.message });
+    res.status(isUniqueViolation(e) ? 409 : 500).json({ error: e.message });
   }
 });
 
-// POST /api/students/bulk-update — Transactional bulk update of semester, division, or status
-router.post('/bulk-update', authenticateToken, requireStudentManager, (req: any, res) => {
+router.post('/bulk-update', authenticateToken, requireStudentManager, async (req: any, res) => {
   const { studentIds, semester, division, is_active } = req.body || {};
   if (!Array.isArray(studentIds) || studentIds.length === 0) {
     return res.status(400).json({ error: 'studentIds array is required' });
@@ -680,32 +946,45 @@ router.post('/bulk-update', authenticateToken, requireStudentManager, (req: any,
 
   try {
     let updatedCount = 0;
-    db.transaction(() => {
-      for (const id of studentIds) {
-        const student = db.prepare('SELECT id, user_id, department_code, semester, chest_number FROM students WHERE id = ?').get(id) as any;
+    await prisma.$transaction(async (tx) => {
+      for (const rawId of studentIds) {
+        const id = Number(rawId);
+        const student = await tx.student.findUnique({
+          where: { id },
+          select: { id: true, user_id: true, department_code: true, semester: true, chest_number: true },
+        });
         if (!student) continue;
         if (req.user.role === 'tutor' && student.department_code !== req.user.departmentCode) {
           throw new Error('You can only update students in your assigned department');
         }
 
         if (semInt !== undefined && semInt !== student.semester) {
-          const { branchCode, branchName } = getBranchClassification(student.department_code, semInt);
-          const nextChest = generateChestNumber(student.department_code, semInt);
-          db.prepare('UPDATE students SET semester = ?, branch_code = ?, branch_name = ?, chest_number = ? WHERE id = ?')
-            .run(semInt, branchCode, branchName, nextChest, student.id);
+          const deptCode = student.department_code || 'CHE';
+          const { branchCode, branchName } = getBranchClassification(deptCode, semInt);
+          const nextChest = await generateChestNumber(deptCode, semInt, tx);
+          await tx.student.update({
+            where: { id: student.id },
+            data: { semester: semInt, branch_code: branchCode, branch_name: branchName, chest_number: nextChest },
+          });
         }
         if (division !== undefined) {
-          db.prepare('UPDATE students SET division = ? WHERE id = ?').run(division ? String(division).trim() : null, student.id);
+          await tx.student.update({
+            where: { id: student.id },
+            data: { division: division ? String(division).trim() : null },
+          });
         }
         if (typeof is_active === 'boolean') {
-          db.prepare('UPDATE users SET is_active = ? WHERE id = ?').run(is_active ? 1 : 0, student.user_id);
-          if (!is_active) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(student.user_id);
+          await tx.user.update({ where: { id: student.user_id }, data: { is_active } });
+          if (!is_active) {
+            await tx.session.deleteMany({ where: { user_id: student.user_id } });
+          }
         }
         updatedCount++;
       }
-    })();
 
-    logAction(req.user.id, 'BULK_UPDATE', 'students', String(updatedCount), `Bulk updated ${updatedCount} student(s)`);
+      await logAction(req.user.id, 'BULK_UPDATE', 'students', String(updatedCount), `Bulk updated ${updatedCount} student(s)`, tx);
+    });
+
     res.json({ success: true, count: updatedCount });
   } catch (e: any) {
     const status = e.message?.includes('assigned department') ? 403 : 500;
@@ -714,4 +993,3 @@ router.post('/bulk-update', authenticateToken, requireStudentManager, (req: any,
 });
 
 export default router;
-
