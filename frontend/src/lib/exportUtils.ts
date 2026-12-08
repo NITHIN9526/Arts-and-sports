@@ -3,6 +3,19 @@ import { saveAs } from 'file-saver';
 import { jsPDF } from 'jspdf';
 import { formatDateTime } from './utils';
 
+function sanitizeCsvCell(raw: any): string {
+  const str = raw == null ? '' : String(raw);
+  const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+export const exportToCSV = (data: any[], columns: { header: string; key: string }[], filename: string) => {
+  const headerLine = columns.map((c) => sanitizeCsvCell(c.header)).join(',');
+  const rows = data.map((item) => columns.map((c) => sanitizeCsvCell(item[c.key] ?? '')).join(','));
+  const csv = [headerLine, ...rows].join('\r\n');
+  saveAs(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' }), `${filename}.csv`);
+};
+
 export const exportToExcel = async (data: any[], columns: { header: string; key: string }[], filename: string) => {
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Data');

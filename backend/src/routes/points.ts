@@ -354,13 +354,13 @@ router.get('/', authenticateToken, requireAdmin, async (req: any, res) => {
     const { rows: results } = await pool.query(
       `SELECT s.id AS student_id, s.name AS student_name, s.chest_number,
               s.department_code AS class_course,
-              COALESCE(SUM(CASE WHEN c.name = 'Arts' THEN r.points_awarded ELSE 0 END), 0)::int AS arts_points,
-              COALESCE(SUM(CASE WHEN c.name = 'Sports' THEN r.points_awarded ELSE 0 END), 0)::int AS sports_points,
-              COALESCE(SUM(CASE WHEN c.name = 'Track & Field' THEN r.points_awarded ELSE 0 END), 0)::int AS track_points,
-              COALESCE(SUM(r.points_awarded), 0)::int AS total_points
+              COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND c.name = 'Arts' THEN r.points_awarded ELSE 0 END), 0)::int AS arts_points,
+              COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND c.name = 'Sports' THEN r.points_awarded ELSE 0 END), 0)::int AS sports_points,
+              COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND c.name = 'Track & Field' THEN r.points_awarded ELSE 0 END), 0)::int AS track_points,
+              COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN r.points_awarded ELSE 0 END), 0)::int AS total_points
        FROM students s
        LEFT JOIN results r ON r.student_id = s.id AND r.finalized = true
-       LEFT JOIN events e ON r.event_id = e.id
+       LEFT JOIN events e ON r.event_id = e.id AND e.is_active = true
        LEFT JOIN categories c ON e.category_id = c.id
        ${where}
        GROUP BY s.id, s.name, s.chest_number, s.department_code

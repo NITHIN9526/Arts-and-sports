@@ -22,16 +22,17 @@ function parseOptionalDate(val: any): Date | null {
 
 router.post('/login', async (req: any, res: Response) => {
   const { username, password } = req.body || {};
-  if (typeof username !== 'string' || typeof password !== 'string' || !username || !password) {
+  const cleanUsername = typeof username === 'string' ? username.trim() : '';
+  if (!cleanUsername || typeof password !== 'string' || !password) {
     return res.status(400).json({ error: 'Missing username or password' });
   }
 
   try {
-    let user = await prisma.user.findUnique({ where: { username } });
+    let user = await prisma.user.findUnique({ where: { username: cleanUsername } });
 
     if (!user) {
-      const student = await prisma.student.findUnique({
-        where: { prn: username },
+      const student = await prisma.student.findFirst({
+        where: { prn: { equals: cleanUsername, mode: 'insensitive' } },
         select: { user_id: true },
       });
       if (student) {

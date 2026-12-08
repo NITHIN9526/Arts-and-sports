@@ -341,11 +341,20 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
 
 router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid tournament ID' });
   try {
     const t = await prisma.tournament.findUnique({ where: { id } });
     if (!t) return res.status(404).json({ error: 'Tournament not found' });
 
     const { name, start_date, end_date, venue, status, max_teams, department_scope } = req.body || {};
+    const nextMaxTeams = max_teams !== undefined ? Number(max_teams) : t.max_teams;
+    if (!Number.isInteger(nextMaxTeams) || nextMaxTeams < 2 || nextMaxTeams > 128) {
+      return res.status(400).json({ error: 'max_teams must be an integer between 2 and 128' });
+    }
+    const registeredCount = await prisma.tournamentTeam.count({ where: { tournament_id: t.id, status: 'registered' } });
+    if (nextMaxTeams < registeredCount) {
+      return res.status(409).json({ error: `Cannot reduce max_teams below currently registered teams (${registeredCount})` });
+    }
     const nextStatus = ['draft', 'registration_open', 'ongoing', 'completed', 'cancelled'].includes(status) ? status : t.status;
     const nextScope =
       department_scope === undefined
@@ -362,11 +371,12 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
         end_date: end_date !== undefined ? parseOptionalDate(end_date) : t.end_date,
         venue: venue !== undefined ? (venue || null) : t.venue,
         status: nextStatus,
-        max_teams: max_teams !== undefined ? Number(max_teams) : t.max_teams,
+        max_teams: nextMaxTeams,
         department_scope: nextScope,
       },
     });
 
+    invalidateCachePrefix('points:');
     await logAction(req.user.id, 'UPDATE', 'tournaments', String(t.id), `Updated tournament ${t.name}`);
     res.json(await hydrateTournament(updated));
   } catch (e: any) {
@@ -376,10 +386,12 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
 
 router.delete('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid tournament ID' });
   try {
     const t = await prisma.tournament.findUnique({ where: { id } });
     if (!t) return res.status(404).json({ error: 'Tournament not found' });
     await prisma.tournament.update({ where: { id: t.id }, data: { status: 'cancelled' } });
+    invalidateCachePrefix('points:');
     await logAction(req.user.id, 'CANCEL', 'tournaments', String(t.id), `Cancelled tournament ${t.name}`);
     res.json({ success: true });
   } catch (e: any) {
@@ -711,9 +723,15 @@ router.put('/:id/matches/:matchId', authenticateToken, requireAdmin, async (req:
 router.post('/:id/matches/:matchId/result', authenticateToken, async (req: any, res) => {
   const tournamentId = Number(req.params.id);
   const matchId = Number(req.params.matchId);
+  if (!Number.isInteger(tournamentId) || tournamentId <= 0 || !Number.isInteger(matchId) || matchId <= 0) {
+    return res.status(400).json({ error: 'Invalid tournament or match ID' });
+  }
   try {
     const tournament = await prisma.tournament.findUnique({ where: { id: tournamentId } });
     if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+    if (tournament.status === 'cancelled') {
+      return res.status(409).json({ error: 'Cannot record results for a cancelled tournament' });
+    }
 
     const match = await prisma.tournamentMatch.findFirst({ where: { id: matchId, tournament_id: tournamentId } });
     if (!match) return res.status(404).json({ error: 'Match not found' });
@@ -755,6 +773,18 @@ router.post('/:id/matches/:matchId/result', authenticateToken, async (req: any, 
       winnerTeamId = tieWinner;
     } else {
       isDraw = true;
+    }
+
+    if (tournament.format === 'knockout' && match.status === 'completed' && match.next_match_id && match.winner_team_id !== winnerTeamId) {
+      const downstream = await prisma.tournamentMatch.findUnique({
+        where: { id: match.next_match_id },
+        select: { status: true },
+      });
+      if (downstream && downstream.status !== 'scheduled') {
+        return res.status(409).json({
+          error: 'Cannot change knockout winner because the next-round match has already started or completed',
+        });
+      }
     }
 
     await prisma.$transaction(async (tx) => {

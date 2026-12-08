@@ -156,7 +156,7 @@ router.get('/lookup-prn/:prn', authenticateToken, async (req: any, res) => {
       `SELECT s.id, s.name, s.prn, s.department_code, s.department_name, s.semester, s.chest_number
        FROM students s
        JOIN users u ON u.id = s.user_id
-       WHERE s.prn = $1 AND u.is_active = true AND u.approval_status = 'approved'`,
+       WHERE LOWER(s.prn) = LOWER($1) AND u.is_active = true AND u.approval_status = 'approved'`,
       [prn]
     );
     const student = rows[0];
@@ -330,7 +330,7 @@ router.post('/', authenticateToken, async (req: any, res) => {
       const { rows: capRows } = await pool.query(
         `SELECT s.* FROM students s
          JOIN users u ON u.id = s.user_id
-         WHERE s.prn = $1 AND u.is_active = true AND u.approval_status = 'approved'`,
+         WHERE LOWER(s.prn) = LOWER($1) AND u.is_active = true AND u.approval_status = 'approved'`,
         [captain_prn.trim()]
       );
       captain = capRows[0];
@@ -535,7 +535,7 @@ router.post('/:id/invite', authenticateToken, async (req: any, res) => {
       `SELECT s.*, u.is_active, u.approval_status
        FROM students s
        JOIN users u ON u.id = s.user_id
-       WHERE s.prn = $1`,
+       WHERE LOWER(s.prn) = LOWER($1)`,
       [prn]
     );
     const student = stuRows[0];
@@ -625,30 +625,36 @@ router.post('/:id/respond', authenticateToken, requireStudent, async (req: any, 
       return res.status(404).json({ error: 'No pending invitation found for this team' });
     }
 
-    if (action === 'accept') {
-      if (me.department_code !== team.department_code) {
-        return res.status(403).json({ error: 'Your department does not match this team' });
-      }
-      const acceptedCount = await prisma.sportsTeamMember.count({ where: { team_id: team.id, status: 'accepted' } });
-      if (acceptedCount >= team.max_members) {
-        return res.status(409).json({ error: 'This team is already full' });
-      }
-      const { rows: conflictRows } = await pool.query(
-        `SELECT t.name
-         FROM sports_team_members tm
-         JOIN sports_teams t ON t.id = tm.team_id
-         WHERE tm.student_id = $1 AND tm.team_id != $2 AND tm.status = 'accepted' AND t.status = 'active' AND LOWER(t.sport) = LOWER($3)`,
-        [me.id, team.id, team.sport]
-      );
-      if (conflictRows[0]) {
-        return res.status(409).json({ error: `You already belong to active ${team.sport} team "${conflictRows[0].name}"` });
-      }
-    }
-
     const nextStatus = action === 'accept' ? 'accepted' : 'rejected';
-    await prisma.sportsTeamMember.update({
-      where: { id: membership.id },
-      data: { status: nextStatus, responded_at: new Date() },
+    await prisma.$transaction(async (tx) => {
+      if (action === 'accept') {
+        await tx.$queryRaw`SELECT id FROM sports_teams WHERE id = ${team.id} FOR UPDATE`;
+        if (me.department_code !== team.department_code) {
+          throw Object.assign(new Error('Your department does not match this team'), { statusCode: 403 });
+        }
+        const acceptedCount = await tx.sportsTeamMember.count({ where: { team_id: team.id, status: 'accepted' } });
+        if (acceptedCount >= team.max_members) {
+          throw Object.assign(new Error('This team is already full'), { statusCode: 409 });
+        }
+        const conflicts: Array<{ name: string }> = await tx.$queryRaw`
+          SELECT t.name
+          FROM sports_team_members tm
+          JOIN sports_teams t ON t.id = tm.team_id
+          WHERE tm.student_id = ${me.id} AND tm.team_id != ${team.id} AND tm.status = 'accepted' AND t.status = 'active' AND LOWER(t.sport) = LOWER(${team.sport})
+        `;
+        if (conflicts[0]) {
+          throw Object.assign(new Error(`You already belong to active ${team.sport} team "${conflicts[0].name}"`), { statusCode: 409 });
+        }
+      }
+
+      const updated = await tx.sportsTeamMember.updateMany({
+        where: { id: membership.id, status: 'pending' },
+        data: { status: nextStatus, responded_at: new Date() },
+      });
+      if (updated.count === 0) {
+        throw Object.assign(new Error('No pending invitation found for this team'), { statusCode: 404 });
+      }
+      await logAction(req.user.id, 'UPDATE', 'sports_team_members', String(membership.id), `Student ${nextStatus} invitation for team ${team.name}`, tx);
     });
 
     const captainUserId = await getStudentUserId(team.captain_student_id);
@@ -664,10 +670,9 @@ router.post('/:id/respond', authenticateToken, requireStudent, async (req: any, 
       });
     }
 
-    await logAction(req.user.id, 'UPDATE', 'sports_team_members', String(membership.id), `Student ${nextStatus} invitation for team ${team.name}`);
     res.json({ success: true, status: nextStatus });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e?.statusCode || 500).json({ error: e.message });
   }
 });
 

@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import api from '../../lib/api';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { CertificatePreview } from '../../components/CertificatePreview';
 import { Modal } from '../../components/ui/Modal';
+import { VirtualTableBody } from '../../components/ui/VirtualTableBody';
+import { useProgressiveList } from '../../hooks/useProgressiveList';
 import { Certificate } from '../../types';
 import { X, Award, Search, Upload, Image as ImageIcon, PenLine, ShieldCheck, ShieldOff, History, RotateCcw, ExternalLink } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -16,8 +18,8 @@ function IssueCertModal({ onClose }: { onClose: () => void }) {
   const user = useAuthStore(state => state.user);
   const [form, setForm] = useState({ studentId: '', eventId: '', certType: 'participation' });
 
-  const { data: students } = useQuery({ queryKey: ['students'], queryFn: async () => (await api.get('/students', { params: { limit: 1000 } })).data?.data || [] });
-  const { data: events } = useQuery({ queryKey: ['events'], queryFn: async () => (await api.get('/events')).data || [] });
+  const { data: students } = useQuery({ queryKey: ['students', 'cert-picker'], queryFn: async () => (await api.get('/students', { params: { limit: 1000 } })).data?.data || [] });
+  const { data: events } = useQuery({ queryKey: ['events', 'cert-picker'], queryFn: async () => (await api.get('/events')).data || [] });
 
   const mut = useMutation({
     mutationFn: () => api.post('/certificates', form),
@@ -123,6 +125,8 @@ export function CertificatesPage() {
     queryKey: ['certificates'],
     queryFn: async () => (await api.get('/certificates')).data as Certificate[]
   });
+  const certRows = useMemo(() => certs || [], [certs]);
+  const mobileCerts = useProgressiveList(certRows, 25, 25);
 
   const { data: historyData, isLoading: historyLoading } = useQuery({
     queryKey: ['cert-history', historyCertId],
@@ -177,7 +181,7 @@ export function CertificatesPage() {
         {isLoading ? <LoadingSpinner /> : (
           <>
             <div className="md:hidden divide-y divide-gray-100">
-              {certs?.map((c: Certificate) => (
+              {mobileCerts.visibleItems.map((c: Certificate) => (
                 <div key={c.id} className="p-4 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono text-xs text-gray-600">{c.cert_id}</span>
@@ -197,14 +201,25 @@ export function CertificatesPage() {
                   </div>
                 </div>
               ))}
-              {!certs?.length && <p className="text-center py-8 text-sm text-gray-500">No certificates issued yet.</p>}
+              {!certRows.length && <p className="text-center py-8 text-sm text-gray-500">No certificates issued yet.</p>}
+              {mobileCerts.hasMore && (
+                <div ref={mobileCerts.sentinelRef} className="p-4 text-center">
+                  <button type="button" onClick={mobileCerts.showMore} className="btn-secondary btn-sm">
+                    Show more ({mobileCerts.remainingCount} remaining)
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="hidden md:block table-container border-0 rounded-none">
               <table className="table">
                 <thead><tr><th>Cert & Verification ID</th><th>Student</th><th>Event</th><th>Type</th><th>Status</th><th>Issued</th><th>Actions</th></tr></thead>
-                <tbody>
-                  {certs?.map((c: Certificate) => (
+                <VirtualTableBody
+                  items={certRows}
+                  colSpan={7}
+                  rowHeight={64}
+                  emptyState={<tr><td colSpan={7} className="text-center py-8 text-gray-500">No certificates issued yet.</td></tr>}
+                  renderRow={(c: Certificate) => (
                     <tr key={c.id}>
                       <td>
                         <div className="font-mono text-xs text-gray-700">{c.cert_id}</div>
@@ -232,9 +247,8 @@ export function CertificatesPage() {
                         </div>
                       </td>
                     </tr>
-                  ))}
-                  {!certs?.length && <tr><td colSpan={7} className="text-center py-8 text-gray-500">No certificates issued yet.</td></tr>}
-                </tbody>
+                  )}
+                />
               </table>
             </div>
           </>

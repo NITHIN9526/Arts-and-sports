@@ -29,6 +29,7 @@ import calendarRoutes from './routes/calendar';
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 
 const configuredOrigins = process.env.APP_ORIGINS;
 if (process.env.NODE_ENV === 'production' && !configuredOrigins?.trim()) {
@@ -84,6 +85,17 @@ app.use(
 
 export const dbReady = initDB();
 
+app.get(['/health', '/api/health'], async (_req: Request, res: Response) => {
+  try {
+    await dbReady;
+    const { prisma } = await import('./db/database');
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({ status: 'ok', database: 'connected', uptime: Math.round(process.uptime()) });
+  } catch {
+    res.status(503).json({ status: 'error', database: 'disconnected' });
+  }
+});
+
 app.use('/api', async (_req: Request, _res: Response, next: NextFunction) => {
   try {
     await dbReady;
@@ -135,6 +147,7 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   if (process.env.NODE_ENV !== 'production') console.error(err);
   if (err?.message === 'Origin not allowed by CORS') return res.status(403).json({ error: 'Origin not allowed' });
   if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Request body is too large' });
+  if (err?.type === 'entity.parse.failed' || err instanceof SyntaxError) return res.status(400).json({ error: 'Malformed JSON request body' });
   res.status(500).json({ error: 'Internal server error' });
 });
 

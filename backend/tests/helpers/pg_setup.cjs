@@ -33,11 +33,22 @@ async function prepareTestDatabase(suiteName) {
   process.env.JWT_SECRET =
     process.env.JWT_SECRET || 'test-only-secret-that-is-at-least-thirty-two-characters';
 
-  const migrationPath = path.join(__dirname, '../../prisma/migrations/0001_init/migration.sql');
-  const migrationSql = fs.readFileSync(migrationPath, 'utf8');
+  const migrationsRoot = path.join(__dirname, '../../prisma/migrations');
+  const migrationDirs = fs
+    .readdirSync(migrationsRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+
   const suitePool = new Pool({ connectionString: suiteUrl.toString() });
   try {
-    await suitePool.query(migrationSql);
+    for (const dir of migrationDirs) {
+      const migrationPath = path.join(migrationsRoot, dir, 'migration.sql');
+      if (fs.existsSync(migrationPath)) {
+        const migrationSql = fs.readFileSync(migrationPath, 'utf8');
+        await suitePool.query(migrationSql);
+      }
+    }
   } finally {
     await suitePool.end();
   }

@@ -133,7 +133,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
         `SELECT e.*, c.name AS category_name
          FROM events e
          JOIN categories c ON c.id = e.category_id
-         WHERE e.is_active = true AND e.status != 'cancelled'`
+         WHERE e.is_active = true`
       ),
       pool.query(
         `SELECT tm.*, t.name AS tournament_name, t.sport, t.format, t.department_scope,

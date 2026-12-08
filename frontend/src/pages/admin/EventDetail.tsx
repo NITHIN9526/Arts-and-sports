@@ -90,8 +90,16 @@ export function EventDetail() {
   });
 
   const finalizeMutation = useMutation({
-    mutationFn: () => api.post(`/results/${id}/finalize`),
-    onSuccess: () => { toast.success('Results finalized!'); queryClient.invalidateQueries({ queryKey: ['event', id] }); },
+    mutationFn: () => api.post(`/results/event/${id}/finalize`),
+    onSuccess: () => {
+      toast.success('Results finalized!');
+      queryClient.invalidateQueries({ queryKey: ['event', id] });
+      queryClient.invalidateQueries({ queryKey: ['events'] });
+      queryClient.invalidateQueries({ queryKey: ['results'] });
+      queryClient.invalidateQueries({ queryKey: ['points'] });
+      queryClient.invalidateQueries({ queryKey: ['dept-leaderboard'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
     onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to finalize')
   });
 

@@ -2,8 +2,10 @@ import express from 'express';
 import { prisma, pool, formatDateOnly, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireStudent } from '../middleware/auth';
 import { DEPARTMENTS } from '../lib/studentLogic';
+import analyticsRouter from './analytics';
 
 const router = express.Router();
+router.use('/admin-analytics', analyticsRouter);
 
 router.get('/', authenticateToken, async (req: any, res) => {
   try {

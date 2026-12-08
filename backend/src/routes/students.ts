@@ -199,6 +199,12 @@ router.get('/me', authenticateToken, requireStudent, async (req: any, res) => {
 
 router.put('/me', authenticateToken, requireStudent, async (req: any, res) => {
   const { phone, email, date_of_birth, gender } = req.body || {};
+  if (gender !== undefined && gender !== null && gender !== '' && !['male', 'female', 'other'].includes(String(gender))) {
+    return res.status(400).json({ error: 'Gender must be male, female, or other' });
+  }
+  if (email !== undefined && email !== null && String(email).trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim())) {
+    return res.status(400).json({ error: 'Invalid email address format' });
+  }
   try {
     const student = await prisma.student.findUnique({ where: { user_id: Number(req.user.id) }, select: { id: true } });
     if (!student) return res.status(404).json({ error: 'Student not found' });
@@ -206,8 +212,8 @@ router.put('/me', authenticateToken, requireStudent, async (req: any, res) => {
     await prisma.student.update({
       where: { id: student.id },
       data: {
-        phone: phone || null,
-        email: email || null,
+        phone: phone ? String(phone).trim() : null,
+        email: email ? String(email).trim() : null,
         date_of_birth: parseOptionalDate(date_of_birth),
         gender: gender || null,
       },
@@ -365,6 +371,15 @@ router.post('/', authenticateToken, requireStudentManager, async (req: any, res)
 
   const cleanName = String(name).trim().toUpperCase();
   const cleanPrn = String(prn).trim();
+  if (!/^[A-Za-z0-9-]{3,32}$/.test(cleanPrn)) {
+    return res.status(400).json({ error: 'PRN must be 3–32 alphanumeric characters or hyphens' });
+  }
+  if (gender !== undefined && gender !== null && gender !== '' && !['male', 'female', 'other'].includes(String(gender))) {
+    return res.status(400).json({ error: 'Gender must be male, female, or other' });
+  }
+  if (email !== undefined && email !== null && String(email).trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim())) {
+    return res.status(400).json({ error: 'Invalid email address format' });
+  }
   const semInt = semester !== undefined ? parseInt(semester, 10) : 1;
   if (semester !== undefined && (isNaN(semInt) || semInt < 1 || semInt > 6)) {
     return res.status(400).json({ error: 'Semester must be between 1 and 6' });
@@ -435,6 +450,7 @@ router.post('/', authenticateToken, requireStudentManager, async (req: any, res)
       return { id: sRes.id, username, chest_number: finalChest };
     });
 
+    invalidateCachePrefix('points:');
     res.status(201).json({ success: true, ...created });
   } catch (e: any) {
     if (isUniqueViolation(e)) {
@@ -453,6 +469,15 @@ router.put('/:id', authenticateToken, requireStudentManager, async (req: any, re
 
   const cleanName = String(name).trim().toUpperCase();
   const cleanPrn = String(prn).trim();
+  if (!/^[A-Za-z0-9-]{3,32}$/.test(cleanPrn)) {
+    return res.status(400).json({ error: 'PRN must be 3–32 alphanumeric characters or hyphens' });
+  }
+  if (gender !== undefined && gender !== null && gender !== '' && !['male', 'female', 'other'].includes(String(gender))) {
+    return res.status(400).json({ error: 'Gender must be male, female, or other' });
+  }
+  if (email !== undefined && email !== null && String(email).trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim())) {
+    return res.status(400).json({ error: 'Invalid email address format' });
+  }
   const semInt = semester !== undefined ? parseInt(semester, 10) : 1;
   if (semester !== undefined && (isNaN(semInt) || semInt < 1 || semInt > 6)) {
     return res.status(400).json({ error: 'Semester must be between 1 and 6' });
@@ -509,6 +534,7 @@ router.put('/:id', authenticateToken, requireStudentManager, async (req: any, re
     });
 
     if (outcome.status !== 200) return res.status(outcome.status).json({ error: outcome.error });
+    invalidateCachePrefix('points:');
     res.json({ success: true });
   } catch (e: any) {
     if (isUniqueViolation(e)) {
@@ -935,6 +961,10 @@ router.post('/bulk-update', authenticateToken, requireStudentManager, async (req
   if (!Array.isArray(studentIds) || studentIds.length === 0) {
     return res.status(400).json({ error: 'studentIds array is required' });
   }
+  const normalizedIds = Array.from(new Set(studentIds.map(Number)));
+  if (normalizedIds.some((id) => !Number.isInteger(id) || id <= 0)) {
+    return res.status(400).json({ error: 'All studentIds must be valid positive integers' });
+  }
 
   let semInt: number | undefined;
   if (semester !== undefined && semester !== '') {
@@ -947,8 +977,7 @@ router.post('/bulk-update', authenticateToken, requireStudentManager, async (req
   try {
     let updatedCount = 0;
     await prisma.$transaction(async (tx) => {
-      for (const rawId of studentIds) {
-        const id = Number(rawId);
+      for (const id of normalizedIds) {
         const student = await tx.student.findUnique({
           where: { id },
           select: { id: true, user_id: true, department_code: true, semester: true, chest_number: true },
@@ -985,6 +1014,7 @@ router.post('/bulk-update', authenticateToken, requireStudentManager, async (req
       await logAction(req.user.id, 'BULK_UPDATE', 'students', String(updatedCount), `Bulk updated ${updatedCount} student(s)`, tx);
     });
 
+    invalidateCachePrefix('points:');
     res.json({ success: true, count: updatedCount });
   } catch (e: any) {
     const status = e.message?.includes('assigned department') ? 403 : 500;

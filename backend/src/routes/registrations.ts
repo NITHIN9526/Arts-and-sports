@@ -107,6 +107,7 @@ router.get('/event/:eventId', authenticateToken, async (req: any, res) => {
 
 router.post('/event/:eventId', authenticateToken, requireStudent, async (req: any, res) => {
   const eventId = Number(req.params.eventId);
+  if (!Number.isInteger(eventId) || eventId <= 0) return res.status(400).json({ error: 'Invalid event ID' });
   try {
     const student = await prisma.student.findUnique({
       where: { user_id: Number(req.user.id) },
@@ -115,13 +116,18 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
     if (!student) return res.status(404).json({ error: 'Student profile not found' });
 
     const { rows } = await pool.query(
-      `SELECT name, status, allowed_semesters, allowed_departments, max_participants
+      `SELECT name, status, allowed_semesters, allowed_departments, max_participants, registration_deadline
        FROM events
-       WHERE id = $1`,
+       WHERE id = $1 AND is_active = true`,
       [eventId]
     );
     const event = rows[0];
     if (!event) return res.status(404).json({ error: 'Event not found' });
+
+    const deadlineStr = formatDateOnly(event.registration_deadline);
+    if (deadlineStr && deadlineStr < new Date().toISOString().slice(0, 10)) {
+      return res.status(400).json({ error: 'Registration deadline for this event has passed' });
+    }
 
     const hasBoys = /\bboys\b/i.test(event.name);
     const hasGirls = /\bgirls\b/i.test(event.name);
@@ -240,8 +246,7 @@ router.get('/me', authenticateToken, requireStudent, async (req: any, res) => {
        FROM event_registrations er
        JOIN events e ON er.event_id = e.id
        JOIN categories c ON e.category_id = c.id
-       LEFT JOIN group_members gm ON gm.student_id = er.student_id
-       LEFT JOIN group_registrations gr ON gr.id = gm.group_id AND gr.event_id = e.id
+       LEFT JOIN group_registrations gr ON gr.id = er.group_reg_id AND gr.event_id = e.id
        WHERE er.student_id = $1`,
       [student.id]
     );
@@ -253,6 +258,7 @@ router.get('/me', authenticateToken, requireStudent, async (req: any, res) => {
 
 router.get('/student/:studentId', authenticateToken, async (req: any, res) => {
   const targetStudentId = Number(req.params.studentId);
+  if (!Number.isInteger(targetStudentId) || targetStudentId <= 0) return res.status(400).json({ error: 'Invalid student ID' });
   try {
     if (!['student', 'tutor', 'admin', 'superadmin'].includes(req.user.role)) {
       return res.status(403).json({ error: 'Forbidden' });
@@ -273,8 +279,7 @@ router.get('/student/:studentId', authenticateToken, async (req: any, res) => {
        FROM event_registrations er
        JOIN events e ON er.event_id = e.id
        JOIN categories c ON e.category_id = c.id
-       LEFT JOIN group_members gm ON gm.student_id = er.student_id
-       LEFT JOIN group_registrations gr ON gr.id = gm.group_id AND gr.event_id = e.id
+       LEFT JOIN group_registrations gr ON gr.id = er.group_reg_id AND gr.event_id = e.id
        WHERE er.student_id = $1`,
       [targetStudentId]
     );

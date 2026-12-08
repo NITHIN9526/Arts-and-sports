@@ -126,9 +126,12 @@ router.get('/event/:eventId', authenticateToken, async (req: any, res) => {
 
 router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, async (req: any, res) => {
   const eventId = Number(req.params.eventId);
+  if (!Number.isInteger(eventId) || eventId <= 0) {
+    return res.status(400).json({ error: 'Invalid event ID' });
+  }
   try {
     const event = await prisma.event.findUnique({ where: { id: eventId } });
-    if (!event) return res.status(404).json({ error: 'Event not found' });
+    if (!event || !event.is_active) return res.status(404).json({ error: 'Event not found' });
 
     if (event.results_finalized) return res.status(409).json({ error: 'Results already finalized' });
     if (event.status === 'cancelled') return res.status(409).json({ error: 'Event cancelled' });
@@ -152,6 +155,14 @@ router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, async (
     const ranked = rankScores(avgScores.filter((s) => eligibleSet.has(s.student_id)));
 
     await prisma.$transaction(async (tx) => {
+      const lockRes = await tx.event.updateMany({
+        where: { id: event.id, results_finalized: false, is_active: true, status: { not: 'cancelled' } },
+        data: { results_finalized: true, status: 'completed' },
+      });
+      if (lockRes.count === 0) {
+        throw Object.assign(new Error('Results already finalized'), { statusCode: 409 });
+      }
+
       await tx.result.deleteMany({ where: { event_id: event.id } });
       for (const s of ranked) {
         const position = s.position;
@@ -182,10 +193,6 @@ router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, async (
         });
       }
 
-      await tx.event.update({
-        where: { id: event.id },
-        data: { results_finalized: true, status: 'completed' },
-      });
       await logAction(req.user.id, 'UPDATE', 'events', String(event.id), `Finalized results for event ${event.id}`, tx);
     });
 
@@ -208,7 +215,8 @@ router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, async (
     });
     res.json(finalResults.map(formatResultRow));
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    const code = e?.statusCode || (isRosterLockedError(e) ? 409 : 500);
+    res.status(code).json({ error: e.message });
   }
 });
 

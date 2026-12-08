@@ -157,6 +157,8 @@ model Student {
   attendance_records  Attendance[]
 
   @@index([department_code], map: "idx_students_dept")
+  @@index([department_code, semester], map: "idx_students_dept_sem")
+  @@index([name], map: "idx_students_name")
   @@index([prn], map: "idx_students_prn")
   @@map("students")
 }
@@ -266,6 +268,8 @@ model EventRegistration {
   @@unique([student_id, event_id])
   @@index([event_id, approval_status, status], map: "idx_event_regs_event_approval")
   @@index([student_id, status, approval_status], map: "idx_event_regs_student_status")
+  @@index([registered_at], map: "idx_event_regs_registered_at")
+  @@index([group_reg_id], map: "idx_event_regs_group_reg")
   @@map("event_registrations")
 }
 
@@ -602,6 +606,7 @@ model Notification {
   user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id, is_read, created_at], map: "idx_notifications_user")
+  @@index([user_id, type, entity_type, entity_id], map: "idx_notifications_dedup")
   @@map("notifications")
 }
 

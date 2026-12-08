@@ -14,6 +14,7 @@ async function getMyStudent(userId: number) {
 
 router.post('/event/:eventId', authenticateToken, requireStudent, async (req: any, res) => {
   const eventId = Number(req.params.eventId);
+  if (!Number.isInteger(eventId) || eventId <= 0) return res.status(400).json({ error: 'Invalid event ID' });
   const { prns, team_name } = req.body || {};
   if (!Array.isArray(prns)) return res.status(400).json({ error: 'prns must be an array' });
 
@@ -28,6 +29,10 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
     if (!event) return res.status(404).json({ error: 'Event not found' });
     if (event.group_size <= 1) return res.status(400).json({ error: 'This is not a group event' });
     if (event.status !== 'upcoming') return res.status(400).json({ error: 'Event is not upcoming' });
+    const deadlineStr = formatDateOnly(event.registration_deadline);
+    if (deadlineStr && deadlineStr < new Date().toISOString().slice(0, 10)) {
+      return res.status(400).json({ error: 'Registration deadline for this event has passed' });
+    }
 
     if (event.allowed_semesters) {
       try {

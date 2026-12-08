@@ -199,7 +199,7 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
     const year = new Date().getFullYear();
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     let randomStr = '';
-    for (let i = 0; i < 6; i++) randomStr += chars.charAt(Math.floor(Math.random() * chars.length));
+    for (let i = 0; i < 6; i++) randomStr += chars.charAt(crypto.randomInt(0, chars.length));
     const cert_id = `CERT-${year}-${randomStr}`;
     const verification_code = generateVerificationCode(year);
 
@@ -251,6 +251,7 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
 
 router.post('/:id/verify', authenticateToken, requireAdmin, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid certificate ID' });
   const notes = typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 300) : 'Verified by administrator';
   try {
     const cert = await prisma.certificate.findUnique({ where: { id } });
@@ -277,6 +278,7 @@ router.post('/:id/verify', authenticateToken, requireAdmin, async (req: any, res
 
 router.post('/:id/revoke', authenticateToken, requireAdmin, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid certificate ID' });
   const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
   if (reason.length < 3) {
     return res.status(400).json({ error: 'A revocation reason (at least 3 characters) is required' });
@@ -327,6 +329,7 @@ router.post('/:id/revoke', authenticateToken, requireAdmin, async (req: any, res
 
 router.post('/:id/restore', authenticateToken, requireAdmin, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid certificate ID' });
   const reason = typeof req.body?.reason === 'string' && req.body.reason.trim() ? req.body.reason.trim() : 'Restored by administrator';
   try {
     const cert = await prisma.certificate.findUnique({ where: { id } });
@@ -360,6 +363,7 @@ router.post('/:id/restore', authenticateToken, requireAdmin, async (req: any, re
 
 router.get('/:id/history', authenticateToken, requireAdmin, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid certificate ID' });
   try {
     const cert = await prisma.certificate.findUnique({
       where: { id },
@@ -430,11 +434,15 @@ router.get('/student/:studentId', authenticateToken, async (req: any, res) => {
   }
 });
 
-router.get('/:certId', authenticateToken, async (req, res) => {
+router.get('/:certId', authenticateToken, async (req: any, res) => {
   try {
+    if (!['student', 'tutor', 'admin', 'superadmin'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     const { rows } = await pool.query(
-      `SELECT c.cert_id, c.verification_code, c.status, c.revoked_at, c.revoke_reason,
-              s.name AS student_name, s.chest_number, e.name AS event_name, cat.name AS category_name, c.cert_type, c.issued_at
+      `SELECT c.cert_id, c.verification_code, c.status, c.revoked_at, c.revoke_reason, c.student_id,
+              s.name AS student_name, s.chest_number, s.department_code,
+              e.name AS event_name, cat.name AS category_name, c.cert_type, c.issued_at
        FROM certificates c
        JOIN students s ON c.student_id = s.id
        JOIN events e ON c.event_id = e.id
@@ -442,9 +450,19 @@ router.get('/:certId', authenticateToken, async (req, res) => {
        WHERE c.cert_id = $1`,
       [req.params.certId]
     );
-    const cert = rows[0];
-    if (!cert) return res.status(404).json({ error: 'Not found' });
+    const row = rows[0];
+    if (!row) return res.status(404).json({ error: 'Not found' });
 
+    if (req.user.role === 'student') {
+      const student = await prisma.student.findUnique({ where: { user_id: Number(req.user.id) }, select: { id: true } });
+      if (!student || student.id !== row.student_id) return res.status(403).json({ error: 'Forbidden' });
+    } else if (req.user.role === 'tutor') {
+      if (!req.user.departmentCode || row.department_code !== req.user.departmentCode) {
+        return res.status(403).json({ error: 'You can only view certificates for students in your assigned department' });
+      }
+    }
+
+    const { student_id: _sid, department_code: _dept, ...cert } = row;
     const settings = await prisma.systemSetting.findUnique({ where: { key: 'institution_name' }, select: { value: true } });
     cert.institution_name = settings ? settings.value : 'Institution';
     res.json(cert);
@@ -455,7 +473,10 @@ router.get('/:certId', authenticateToken, async (req, res) => {
 
 router.put('/:id/mark-printed', authenticateToken, requireAdmin, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid certificate ID' });
   try {
+    const existing = await prisma.certificate.findUnique({ where: { id }, select: { id: true } });
+    if (!existing) return res.status(404).json({ error: 'Certificate not found' });
     await prisma.certificate.update({ where: { id }, data: { is_printed: true } });
     await logAction(req.user.id, 'UPDATE', 'certificates', String(id), 'Marked certificate as printed');
     res.json({ success: true });

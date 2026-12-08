@@ -37,12 +37,15 @@ router.get('/event/:eventId/judge', requireJudge, async (req: any, res) => {
 
 async function save(req: any, res: any, rows: any) {
   const eventId = Number(req.params.eventId);
+  if (!Number.isInteger(eventId) || eventId <= 0) {
+    return res.status(400).json({ error: 'Invalid event ID' });
+  }
   try {
     const judge = await assignedJudge(req.user.id, eventId);
     if (!judge) return res.status(403).json({ error: 'Not assigned to this event' });
 
     const event = await prisma.event.findUnique({ where: { id: eventId } });
-    if (!event || event.results_finalized || event.status === 'cancelled') {
+    if (!event || !event.is_active || event.results_finalized || event.status === 'cancelled') {
       return res.status(409).json({ error: 'Event is closed' });
     }
 
@@ -52,14 +55,16 @@ async function save(req: any, res: any, rows: any) {
     });
     if (lockedScore) return res.status(409).json({ error: 'Submitted scores are locked' });
 
-    if (!Array.isArray(rows) || !rows.length || new Set(rows.map((r: any) => r.student_id)).size !== rows.length) {
+    if (!Array.isArray(rows) || !rows.length || new Set(rows.map((r: any) => Number(r.student_id))).size !== rows.length) {
       return res.status(400).json({ error: 'Supply unique participant scores' });
     }
 
     const eligible = new Set((await participants(eventId)).map((p) => p.student_id));
     for (const row of rows) {
+      const sid = Number(row.student_id);
       if (
-        !eligible.has(row.student_id) ||
+        !Number.isInteger(sid) ||
+        !eligible.has(sid) ||
         (row.score !== null && (typeof row.score !== 'number' || !Number.isFinite(row.score) || row.score < 0 || row.score > 100)) ||
         (row.remarks != null && (typeof row.remarks !== 'string' || row.remarks.length > 2000))
       ) {
