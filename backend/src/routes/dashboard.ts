@@ -340,7 +340,11 @@ router.get('/', authenticateToken, async (req: any, res) => {
         personalActivityRes,
       ] = await Promise.all([
         prisma.eventRegistration.count({
-          where: { student_id: student.id, status: { in: ['registered', 'confirmed', 'pending_group'] } },
+          where: {
+            student_id: student.id,
+            status: { in: ['registered', 'confirmed', 'pending_group'] },
+            approval_status: { not: 'rejected' },
+          },
         }),
         pool.query(
           `SELECT

@@ -119,7 +119,13 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
       if (r) return res.status(400).json({ error: `${m.name} is already registered or has a pending invite for this event` });
     }
 
-    const currentCount = await prisma.eventRegistration.count({ where: { event_id: eventId } });
+    const currentCount = await prisma.eventRegistration.count({
+      where: {
+        event_id: eventId,
+        status: { not: 'withdrawn' },
+        approval_status: { not: 'rejected' },
+      },
+    });
     if (currentCount + event.group_size > event.max_participants) {
       return res.status(400).json({ error: 'Not enough spots available for your group' });
     }

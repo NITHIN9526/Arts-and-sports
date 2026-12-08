@@ -6,6 +6,7 @@ import api from '../../lib/api';
 import { Event, Registration, Result, Category } from '../../types';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { StatusBadge } from '../../components/ui/StatusBadge';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { formatDateTime } from '../../lib/utils';
 import toast from 'react-hot-toast';
 import { X } from 'lucide-react';
@@ -80,6 +81,7 @@ export function EventDetail() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [showEdit, setShowEdit] = useState(false);
+  const [confirmRegAction, setConfirmRegAction] = useState<{ kind: 'approve' | 'reject'; studentId: number; studentName: string } | null>(null);
 
   const { data: event, isLoading: eventLoading } = useQuery({
     queryKey: ['event', id], queryFn: async () => (await api.get(`/events/${id}`)).data as Event
@@ -95,26 +97,49 @@ export function EventDetail() {
     onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to finalize')
   });
 
+  const invalidateRegistrationQueries = () => {
+    queryClient.invalidateQueries({ queryKey: ['eventParticipants', id] });
+    queryClient.invalidateQueries({ queryKey: ['event', id] });
+    queryClient.invalidateQueries({ queryKey: ['registrations-global'] });
+  };
+
+  const approveRegistrationMut = useMutation({
+    mutationFn: (studentId: number) => api.put(`/registrations/event/${id}/student/${studentId}`, { approval_status: 'approved' }),
+    onSuccess: () => { toast.success('Registration approved'); setConfirmRegAction(null); invalidateRegistrationQueries(); },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to approve registration'),
+  });
+
+  const rejectRegistrationMut = useMutation({
+    mutationFn: (studentId: number) => api.put(`/registrations/event/${id}/student/${studentId}`, { approval_status: 'rejected' }),
+    onSuccess: () => { toast.success('Registration rejected'); setConfirmRegAction(null); invalidateRegistrationQueries(); },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to reject registration'),
+  });
+
   const approveWithdrawMut = useMutation({
     mutationFn: (studentId: number) => api.put(`/registrations/event/${id}/student/${studentId}`, { status: 'withdrawn' }),
-    onSuccess: () => { toast.success('Withdrawal approved'); queryClient.invalidateQueries({ queryKey: ['eventParticipants', id] }); },
+    onSuccess: () => { toast.success('Withdrawal approved'); invalidateRegistrationQueries(); },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to approve withdrawal'),
   });
 
   const rejectWithdrawMut = useMutation({
     mutationFn: (studentId: number) => api.put(`/registrations/event/${id}/student/${studentId}`, { status: 'registered' }),
-    onSuccess: () => { toast.success('Withdrawal rejected'); queryClient.invalidateQueries({ queryKey: ['eventParticipants', id] }); },
+    onSuccess: () => { toast.success('Withdrawal rejected'); invalidateRegistrationQueries(); },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to reject withdrawal'),
   });
 
   const removeParticipantMut = useMutation({
     mutationFn: (studentId: number) => api.put(`/registrations/event/${id}/student/${studentId}`, { status: 'withdrawn' }),
-    onSuccess: () => { toast.success('Participant removed'); queryClient.invalidateQueries({ queryKey: ['eventParticipants', id] }); },
+    onSuccess: () => { toast.success('Participant removed'); invalidateRegistrationQueries(); },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to remove participant'),
   });
 
   if (eventLoading || partsLoading) return <LoadingSpinner />;
   if (!event) return <div>Event not found</div>;
 
   const isGroup = (event.group_size || 1) > 1;
+  const isRegMutating = approveRegistrationMut.isPending || rejectRegistrationMut.isPending;
   const activeParticipants = participants?.filter(p => p.approval_status === 'approved' && !['withdrawn'].includes(p.status)) || [];
+  const pendingApprovals = participants?.filter(p => p.approval_status === 'pending' && p.status === 'registered') || [];
   const pendingWithdrawals = participants?.filter(p => p.status === 'withdrawal_pending') || [];
 
   return (
@@ -132,6 +157,23 @@ export function EventDetail() {
         </div>
         <button onClick={() => setShowEdit(true)} className="btn-secondary flex items-center gap-2"><Edit2 size={16} /> Edit</button>
       </div>
+
+      {pendingApprovals.length > 0 && (
+        <div className="card border-l-4 border-amber-400 bg-amber-50/50">
+          <h4 className="font-bold text-amber-800 mb-3">Pending Admin Approval Requests ({pendingApprovals.length})</h4>
+          <div className="space-y-2">
+            {pendingApprovals.map(p => (
+              <div key={p.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white/80 rounded-lg p-2.5 border border-amber-100">
+                <span className="font-medium text-sm">{p.student_name} <span className="text-gray-500">(Chest {p.chest_number || '-'})</span></span>
+                <div className="flex gap-2">
+                  <button type="button" disabled={isRegMutating} onClick={() => setConfirmRegAction({ kind: 'approve', studentId: p.student_id, studentName: p.student_name || 'this student' })} className="btn-sm btn-primary disabled:opacity-50">Approve</button>
+                  <button type="button" disabled={isRegMutating} onClick={() => setConfirmRegAction({ kind: 'reject', studentId: p.student_id, studentName: p.student_name || 'this student' })} className="btn-sm btn-secondary disabled:opacity-50">Reject</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {pendingWithdrawals.length > 0 && (
         <div className="card border-l-4 border-amber-400 bg-amber-50/50">
@@ -183,7 +225,7 @@ export function EventDetail() {
             <div className="space-y-3 text-sm">
               <div className="flex justify-between"><span className="text-gray-500">Category</span><span className="font-medium">{event.category_name}</span></div>
               <div className="flex justify-between"><span className="text-gray-500">Type</span><span className="font-medium">{isGroup ? `Group (${event.group_size} members)` : 'Individual'}</span></div>
-              <div className="flex justify-between"><span className="text-gray-500">Date & Time</span><span className="font-medium">{formatDateTime(event.date + 'T' + (event.time || '00:00'))}</span></div>
+              <div className="flex justify-between"><span className="text-gray-500">Date & Time</span><span className="font-medium">{event.date ? formatDateTime(event.date + 'T' + (event.time || '00:00')) : 'Date TBA'}</span></div>
               <div className="flex justify-between"><span className="text-gray-500">Venue</span><span className="font-medium">{event.venue || 'TBA'}</span></div>
               <div className="flex justify-between"><span className="text-gray-500">Capacity</span><span className="font-medium">{event.participant_count || 0} / {event.max_participants}</span></div>
               <div className="flex justify-between"><span className="text-gray-500">Points (1st/2nd/3rd)</span><span className="font-medium text-amber-600">{event.first_place_points} / {event.second_place_points} / {event.third_place_points}</span></div>
@@ -209,6 +251,25 @@ export function EventDetail() {
       </div>
 
       {showEdit && <EditEventModal event={event} onClose={() => setShowEdit(false)} />}
+      {confirmRegAction && (
+        <ConfirmDialog
+          isOpen={!!confirmRegAction}
+          onClose={() => { if (!isRegMutating) setConfirmRegAction(null); }}
+          onConfirm={() => {
+            if (confirmRegAction.kind === 'approve') approveRegistrationMut.mutate(confirmRegAction.studentId);
+            else rejectRegistrationMut.mutate(confirmRegAction.studentId);
+          }}
+          title={confirmRegAction.kind === 'approve' ? 'Approve Registration' : 'Reject Registration'}
+          message={
+            confirmRegAction.kind === 'approve'
+              ? `Approve ${confirmRegAction.studentName}'s registration for "${event.name}"?`
+              : `Reject ${confirmRegAction.studentName}'s registration for "${event.name}"?`
+          }
+          confirmLabel={confirmRegAction.kind === 'approve' ? 'Approve' : 'Reject'}
+          variant={confirmRegAction.kind === 'approve' ? 'warning' : 'danger'}
+          isLoading={isRegMutating}
+        />
+      )}
     </div>
   );
 }

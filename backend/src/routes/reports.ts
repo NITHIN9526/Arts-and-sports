@@ -57,6 +57,8 @@ router.get('/events', authenticateToken, requireAdmin, async (req, res) => {
        LEFT JOIN (
          SELECT event_id, COUNT(*)::int AS participant_count
          FROM event_registrations
+         WHERE status IN ('registered','confirmed','pending_group')
+           AND approval_status != 'rejected'
          GROUP BY event_id
        ) er_counts ON er_counts.event_id = e.id`
     );

@@ -115,8 +115,12 @@ export function StudentDashboard() {
                     <p className="font-semibold text-gray-900 truncate">{e.name}</p>
                     <p className="text-xs text-gray-500">{e.category_name} · {e.date || 'Date TBD'} {e.venue ? `· ${e.venue}` : ''}</p>
                   </div>
-                  <span className={`badge ${e.approval_status === 'approved' ? 'badge-green' : 'badge-amber'}`}>
-                    {e.approval_status || e.registration_status}
+                  <span className={`badge shrink-0 ${e.approval_status === 'approved' ? 'badge-green' : e.approval_status === 'rejected' ? 'badge-red' : 'badge-amber'}`}>
+                    {e.approval_status === 'approved'
+                      ? 'Registration Approved'
+                      : e.approval_status === 'rejected'
+                      ? 'Registration Rejected'
+                      : 'Waiting for Admin Approval'}
                   </span>
                 </div>
               ))}

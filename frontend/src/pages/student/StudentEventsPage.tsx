@@ -6,14 +6,16 @@ import { StatusBadge } from '../../components/ui/StatusBadge';
 import { formatDateTime } from '../../lib/utils';
 import { Event } from '../../types';
 import { GroupRegistrationModal } from '../../components/GroupRegistrationModal';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { useProgressiveList } from '../../hooks/useProgressiveList';
 import { useAuthStore } from '../../store/authStore';
 import toast from 'react-hot-toast';
-import { Users, CalendarX, AlertTriangle } from 'lucide-react';
+import { Users, CalendarX, AlertTriangle, CheckCircle } from 'lucide-react';
 
 export function StudentEventsPage() {
   const [filter, setFilter] = useState('All');
   const [groupModalEvent, setGroupModalEvent] = useState<Event | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{ kind: 'register' | 'withdraw'; event: Event } | null>(null);
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
 
@@ -29,7 +31,8 @@ export function StudentEventsPage() {
   const registerMut = useMutation({
     mutationFn: (id: number) => api.post(`/registrations/event/${id}`),
     onSuccess: () => {
-      toast.success('Registration submitted. Wait for admin approval.');
+      toast.success('Registration submitted. Waiting for Admin Approval.');
+      setConfirmAction(null);
       queryClient.invalidateQueries({ queryKey: ['student-events'] });
       queryClient.invalidateQueries({ queryKey: ['my-registrations'] });
     },
@@ -40,6 +43,7 @@ export function StudentEventsPage() {
     mutationFn: (id: number) => api.delete(`/registrations/event/${id}`),
     onSuccess: () => {
       toast.success('Withdrawal request submitted');
+      setConfirmAction(null);
       queryClient.invalidateQueries({ queryKey: ['student-events'] });
       queryClient.invalidateQueries({ queryKey: ['my-registrations'] });
     },
@@ -146,35 +150,42 @@ export function StudentEventsPage() {
 
               {/* Action button logic */}
               {isApprovalPending ? (
-                <button disabled className="btn-secondary w-full opacity-75 cursor-not-allowed text-amber-700 bg-amber-50 border-amber-200">⏳ Waiting for Admin Approval</button>
+                <button disabled className="btn-secondary w-full opacity-85 cursor-not-allowed text-amber-800 bg-amber-50 border-amber-200">⏳ Waiting for Admin Approval</button>
               ) : isRejected ? (
-                <button disabled className="btn-secondary w-full opacity-75 cursor-not-allowed text-red-700 bg-red-50 border-red-200">Registration Rejected</button>
+                <button disabled className="btn-secondary w-full opacity-85 cursor-not-allowed text-red-700 bg-red-50 border-red-200">❌ Registration Rejected</button>
               ) : isWithdrawalPending ? (
-                <button disabled className="btn-secondary w-full opacity-75 cursor-not-allowed text-amber-700 bg-amber-50 border-amber-200">
+                <button disabled className="btn-secondary w-full opacity-85 cursor-not-allowed text-amber-700 bg-amber-50 border-amber-200">
                   ⏳ Withdrawal Requested
                 </button>
               ) : isPendingGroup ? (
-                <button disabled className="btn-secondary w-full opacity-75 cursor-not-allowed text-violet-700 bg-violet-50 border-violet-200 flex items-center justify-center gap-2">
+                <button disabled className="btn-secondary w-full opacity-85 cursor-not-allowed text-violet-700 bg-violet-50 border-violet-200 flex items-center justify-center gap-2">
                   <Users size={14} /> Waiting for Members…
                 </button>
               ) : isRegistered ? (
                 isGroup ? (
-                  <button disabled className="btn-secondary w-full opacity-75 cursor-not-allowed text-emerald-700 bg-emerald-50 border-emerald-200 flex items-center justify-center gap-2">
-                    <Users size={14} /> Group Registered ✓
+                  <button disabled className="btn-secondary w-full opacity-85 cursor-not-allowed text-emerald-700 bg-emerald-50 border-emerald-200 flex items-center justify-center gap-2">
+                    <CheckCircle size={14} /> Registration Approved (Group)
                   </button>
                 ) : (
-                  <button
-                    onClick={() => { if (window.confirm(`Request withdrawal from "${e.name}"? An admin will need to approve.`)) withdrawMut.mutate(e.id); }}
-                    disabled={withdrawMut.isPending}
-                    className="btn-danger w-full"
-                  >
-                    Request Withdrawal
-                  </button>
+                  <div className="space-y-2">
+                    <div className="w-full py-1.5 px-3 rounded-lg text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 flex items-center justify-center gap-1.5">
+                      <CheckCircle size={13} /> Registration Approved
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmAction({ kind: 'withdraw', event: e })}
+                      disabled={withdrawMut.isPending}
+                      className="btn-danger w-full disabled:opacity-50"
+                    >
+                      {withdrawMut.isPending ? 'Submitting...' : 'Request Withdrawal'}
+                    </button>
+                  </div>
                 )
               ) : isFull ? (
                 <button disabled className="btn-secondary w-full opacity-75 cursor-not-allowed">Event Full</button>
               ) : isGroup ? (
                 <button
+                  type="button"
                   onClick={() => setGroupModalEvent(e)}
                   className="btn-primary w-full flex items-center justify-center gap-2"
                 >
@@ -182,11 +193,12 @@ export function StudentEventsPage() {
                 </button>
               ) : (
                 <button
-                  onClick={() => { if (window.confirm(`Register for "${e.name}"?`)) registerMut.mutate(e.id); }}
+                  type="button"
+                  onClick={() => setConfirmAction({ kind: 'register', event: e })}
                   disabled={registerMut.isPending}
-                  className="btn-primary w-full"
+                  className="btn-primary w-full disabled:opacity-50"
                 >
-                  Register
+                  {registerMut.isPending ? 'Submitting...' : 'Register'}
                 </button>
               )}
             </div>
@@ -214,6 +226,26 @@ export function StudentEventsPage() {
           isOpen={!!groupModalEvent}
           onClose={() => setGroupModalEvent(null)}
           event={groupModalEvent}
+        />
+      )}
+
+      {confirmAction && (
+        <ConfirmDialog
+          isOpen={!!confirmAction}
+          onClose={() => { if (!registerMut.isPending && !withdrawMut.isPending) setConfirmAction(null); }}
+          onConfirm={() => {
+            if (confirmAction.kind === 'register') registerMut.mutate(confirmAction.event.id);
+            else withdrawMut.mutate(confirmAction.event.id);
+          }}
+          title={confirmAction.kind === 'register' ? 'Confirm Event Registration' : 'Request Withdrawal'}
+          message={
+            confirmAction.kind === 'register'
+              ? `Submit registration for "${confirmAction.event.name}"? An administrator will review and approve your registration.`
+              : `Request withdrawal from "${confirmAction.event.name}"? An administrator must approve this request.`
+          }
+          confirmLabel={confirmAction.kind === 'register' ? 'Submit Registration' : 'Request Withdrawal'}
+          variant={confirmAction.kind === 'register' ? 'warning' : 'danger'}
+          isLoading={registerMut.isPending || withdrawMut.isPending}
         />
       )}
     </div>
