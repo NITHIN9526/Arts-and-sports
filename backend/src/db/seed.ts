@@ -20,7 +20,7 @@ export async function seed(): Promise<void> {
     const settings = [
       { key: 'institution_name', value: 'Springfield Academy' },
       { key: 'institution_logo', value: '' },
-      { key: 'academic_year', value: '2024-2025' },
+      { key: 'academic_year', value: '2026-2027' },
       { key: 'first_place_points', value: '5' },
       { key: 'second_place_points', value: '3' },
       { key: 'third_place_points', value: '1' },
