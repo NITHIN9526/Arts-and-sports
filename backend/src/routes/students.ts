@@ -398,7 +398,7 @@ router.post('/', authenticateToken, requireStudentManager, async (req: any, res)
       const baseUser = cleanName.split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '') || 'student';
       const tempUsername = `__stu_${randomUUID()}`;
       const uRes = await tx.user.create({
-        data: { username: tempUsername, password_hash: hash, role: 'student', must_change_password: false },
+        data: { username: tempUsername, password_hash: hash, role: 'student', must_change_password: true },
       });
 
       const seq = String(uRes.id).padStart(3, '0');
@@ -875,7 +875,7 @@ router.post('/import', authenticateToken, requireStudentManager, async (req: any
               email: row.email,
               password_hash: hash,
               role: 'student',
-              must_change_password: false,
+              must_change_password: true,
             },
           });
 

@@ -143,7 +143,7 @@ router.post('/register', async (req: any, res: Response) => {
           username: tempUsername,
           password_hash: hash,
           role: 'student',
-          must_change_password: false,
+          must_change_password: true,
           is_active: false,
           approval_status: 'pending',
         },
