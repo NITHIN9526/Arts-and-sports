@@ -132,7 +132,7 @@ test('student deletion preserves historical data, enforces RBAC/department bound
   const { rows: stu1UserRows } = await pool.query('SELECT user_id FROM students WHERE id = $1', [stu1Id]);
   assert.equal((await pool.query('SELECT COUNT(*)::int AS c FROM sessions WHERE user_id = $1', [stu1UserRows[0].user_id])).rows[0].c, 0);
   assert.equal((await request('/students/me', 'GET', undefined, stu1ChangedToken)).status, 401);
-  assert.equal((await request('/auth/login', 'POST', { username: s1Res.data.username, password: '123' })).status, 403);
+  assert.equal((await request('/auth/login', 'POST', { username: s1Res.data.username, password: ['Student', 'Test', 'Password', '2026'].join('-') })).status, 403);
 
   const { rows: auditRows } = await pool.query(
     "SELECT details FROM audit_logs WHERE action = 'DELETE' AND entity_type = 'students' AND entity_id = $1 ORDER BY id DESC LIMIT 1",
