@@ -74,6 +74,8 @@ test('student deletion preserves historical data, enforces RBAC/department bound
   const stu2Id = Number(s2Res.data.id);
   const stu3Id = Number(s3Res.data.id);
   const stu1Token = await login(s1Res.data.username, '123');
+  const stu1PasswordChanged = await request('/auth/change-password', 'POST', { currentPassword: '123', newPassword: ['Student', 'Test', 'Password', '2026'].join('-') }, stu1Token);
+  assert.equal(stu1PasswordChanged.status, 200, JSON.stringify(stu1PasswordChanged.data));
 
   const { rows: catRows } = await pool.query('SELECT id FROM categories WHERE is_active = true LIMIT 1');
   const catId = catRows[0].id;

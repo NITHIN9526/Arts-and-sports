@@ -107,6 +107,10 @@ test('department leaderboard, activity timeline, calendar, certificate verificat
   const tokAlice = await login(aliceRow.username, '123');
   const tokBob = await login(bobRow.username, '123');
   const tokCharlie = await login(charlieRow.username, '123');
+  for (const token of [tokAlice, tokBob, tokCharlie]) {
+    const changed = await request('/auth/change-password', 'POST', { currentPassword: '123', newPassword: ['Student', 'Test', 'Password', '2026'].join('-') }, token);
+    assert.equal(changed.status, 200, JSON.stringify(changed.data));
+  }
 
   assert.equal((await request('/calendar', 'POST', { title: 'Invalid Date', event_type: 'arts', event_date: '2026-02-30' }, admin)).status, 400);
   assert.equal((await request('/calendar', 'POST', { title: 'Bad Range', event_type: 'arts', event_date: '2026-12-20', end_date: '2026-12-19' }, admin)).status, 400);

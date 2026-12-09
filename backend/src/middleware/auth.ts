@@ -52,7 +52,7 @@ export async function authenticateToken(req: any, res: Response, next: NextFunct
       mustChangePassword: Boolean(user.must_change_password),
     };
 
-    if (user.role !== 'student' && user.must_change_password && !['/change-password', '/logout'].includes(req.path)) {
+    if (user.must_change_password && !['/change-password', '/logout'].includes(req.path)) {
       return res.status(403).json({ error: 'Change your password before continuing' });
     }
     next();
