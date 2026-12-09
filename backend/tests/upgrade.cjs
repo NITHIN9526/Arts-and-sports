@@ -76,6 +76,10 @@ test('department sports teams, PRN invites, tournaments, event registrations, no
   const tokChe3 = await login(s3.username, '123');
   const tokCe1 = await login(sCe1.username, '123');
   const tokMe1 = await login(sMe1.username, '123');
+  for (const token of [tokChe1, tokChe2, tokChe3, tokCe1, tokMe1]) {
+    const changed = await request('/auth/change-password', 'POST', { currentPassword: '123', newPassword: ['Student', 'Test', 'Password', '2026'].join('-') }, token);
+    assert.equal(changed.status, 200, JSON.stringify(changed.data));
+  }
 
   const teamCheRes = await request('/teams', 'POST', { name: 'CHE United', sport: 'Football', max_members: 2, allow_member_leave: true }, tokChe1);
   assert.equal(teamCheRes.status, 201, JSON.stringify(teamCheRes.data));
