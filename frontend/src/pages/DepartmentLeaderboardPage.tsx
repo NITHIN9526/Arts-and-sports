@@ -174,20 +174,29 @@ export function DepartmentLeaderboardPage() {
 
       {/* Filters */}
       <div className="card !p-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <select value={academicYear} onChange={e => setAcademicYear(e.target.value)} className="form-input">
-          <option value="">All Academic Years</option>
-          {(filters?.years || []).map((y: string) => <option key={y} value={y}>{y}</option>)}
-        </select>
-        <select value={categoryId} onChange={e => { setCategoryId(e.target.value); setEventId(''); }} className="form-input">
-          <option value="">All Categories (Arts + Sports)</option>
-          {(filters?.categories || []).map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-        <select value={eventId} onChange={e => setEventId(e.target.value)} className="form-input">
-          <option value="">All Events</option>
-          {(filters?.events || [])
-            .filter((ev: any) => !categoryId || String(ev.category_id) === String(categoryId))
-            .map((ev: any) => <option key={ev.id} value={ev.id}>{ev.name} ({ev.category_name})</option>)}
-        </select>
+        <div>
+          <label htmlFor="leaderboard-year" className="block text-xs font-semibold text-gray-600 mb-1">Academic Year</label>
+          <select id="leaderboard-year" value={academicYear} onChange={e => setAcademicYear(e.target.value)} className="form-input">
+            <option value="">All Academic Years</option>
+            {(filters?.years || []).map((y: string) => <option key={y} value={y}>{y}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="leaderboard-category" className="block text-xs font-semibold text-gray-600 mb-1">Category</label>
+          <select id="leaderboard-category" value={categoryId} onChange={e => { setCategoryId(e.target.value); setEventId(''); }} className="form-input">
+            <option value="">All Categories (Arts + Sports)</option>
+            {(filters?.categories || []).map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="leaderboard-event" className="block text-xs font-semibold text-gray-600 mb-1">Event</label>
+          <select id="leaderboard-event" value={eventId} onChange={e => setEventId(e.target.value)} className="form-input">
+            <option value="">All Events</option>
+            {(filters?.events || [])
+              .filter((ev: any) => !categoryId || String(ev.category_id) === String(categoryId))
+              .map((ev: any) => <option key={ev.id} value={ev.id}>{ev.name} ({ev.category_name})</option>)}
+          </select>
+        </div>
       </div>
 
       {isLoading ? (
@@ -227,7 +236,14 @@ export function DepartmentLeaderboardPage() {
           {/* Mobile cards */}
           <div className="md:hidden space-y-3">
             {rows.map(d => (
-              <div key={d.department_code} onClick={() => setSelectedDept(d.department_code)} className="card space-y-2 cursor-pointer">
+              <div
+                key={d.department_code}
+                role="button"
+                tabIndex={0}
+                onClick={() => setSelectedDept(d.department_code)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedDept(d.department_code); } }}
+                className="card space-y-2 cursor-pointer hover:border-indigo-300 transition-colors"
+              >
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-gray-900">#{d.rank} · {d.department_code}</span>
                   <span className="text-lg font-bold text-indigo-600">{d.total_points} pts</span>

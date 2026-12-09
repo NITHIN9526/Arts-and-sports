@@ -292,6 +292,9 @@ router.get('/student/:studentId', authenticateToken, async (req: any, res) => {
 router.put('/event/:eventId/student/:studentId', authenticateToken, requireAdmin, async (req: any, res) => {
   const eventId = Number(req.params.eventId);
   const studentId = Number(req.params.studentId);
+  if (!Number.isInteger(eventId) || eventId <= 0 || !Number.isInteger(studentId) || studentId <= 0) {
+    return res.status(404).json({ error: 'Registration not found' });
+  }
   const { status } = req.body || {};
 
   if (!['registered', 'confirmed', 'withdrawn'].includes(status)) {

@@ -15,15 +15,29 @@ import { FilterPanel, FilterConfig } from '../../components/ui/FilterPanel';
 import { useAuthStore } from '../../store/authStore';
 import ExcelJS from 'exceljs';
 
-function AddStudentModal({ onClose, departmentCode }: { onClose: () => void; departmentCode?: string }) {
+function AddStudentModal({
+  onClose,
+  departmentCode,
+  onCreated,
+}: {
+  onClose: () => void;
+  departmentCode?: string;
+  onCreated: (creds: { name: string; username: string; chest_number: string; temporary_password: string }) => void;
+}) {
   const queryClient = useQueryClient();
   const [form, setForm] = useState({ name: '', prn: '', admission_number: '', class_course: departmentCode || '', division: '', semester: '1', gender: '', phone: '', email: '' });
 
   const mut = useMutation({
     mutationFn: () => api.post('/students', form),
     onSuccess: (res) => {
-      toast.success(`Student created! Username: ${res.data.username}, Chest: ${res.data.chest_number}, Default password: 123`);
+      toast.success(`Student created! Username: ${res.data.username}, Chest: ${res.data.chest_number}`);
       queryClient.invalidateQueries({ queryKey: ['students'] });
+      onCreated({
+        name: form.name,
+        username: res.data.username,
+        chest_number: res.data.chest_number,
+        temporary_password: res.data.temporary_password,
+      });
       onClose();
     },
     onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to add student')
@@ -34,41 +48,41 @@ function AddStudentModal({ onClose, departmentCode }: { onClose: () => void; dep
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl max-h-[90dvh] flex flex-col">
         <div className="flex items-center justify-between p-6 border-b">
           <h2 className="text-xl font-bold flex items-center gap-2"><UserPlus size={20} /> Add Student</h2>
-          <button onClick={onClose} className="p-1 hover:bg-gray-100 rounded-lg"><X size={20} /></button>
+          <button type="button" onClick={onClose} aria-label="Close modal" className="p-1 hover:bg-gray-100 rounded-lg"><X size={20} /></button>
         </div>
         <div className="p-6 overflow-y-auto flex-1 grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="sm:col-span-2"><label className="form-label">Full Name *</label><input className="form-input" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="JOHN DOE" /></div>
-          <div><label className="form-label">PRN *</label><input className="form-input" value={form.prn} onChange={e => setForm({ ...form, prn: e.target.value })} /></div>
-          <div><label className="form-label">Admission Number</label><input className="form-input" value={form.admission_number} onChange={e => setForm({ ...form, admission_number: e.target.value })} /></div>
+          <div className="sm:col-span-2"><label htmlFor="add-student-name" className="form-label">Full Name *</label><input id="add-student-name" className="form-input" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="JOHN DOE" /></div>
+          <div><label htmlFor="add-student-prn" className="form-label">PRN *</label><input id="add-student-prn" className="form-input" value={form.prn} onChange={e => setForm({ ...form, prn: e.target.value })} /></div>
+          <div><label htmlFor="add-student-adm" className="form-label">Admission Number</label><input id="add-student-adm" className="form-input" value={form.admission_number} onChange={e => setForm({ ...form, admission_number: e.target.value })} /></div>
           <div>
-            <label className="form-label">Department *</label>
-            <select disabled={!!departmentCode} className="form-input bg-white" value={form.class_course} onChange={e => setForm({ ...form, class_course: e.target.value })} required>
+            <label htmlFor="add-student-dept" className="form-label">Department *</label>
+            <select id="add-student-dept" disabled={!!departmentCode} className="form-input bg-white" value={form.class_course} onChange={e => setForm({ ...form, class_course: e.target.value })} required>
               <option value="" disabled>-- Select Department --</option>
               {DEPARTMENTS.map(d => (
                 <option key={d.code} value={d.code}>{d.name} ({d.code})</option>
               ))}
             </select>
           </div>
-          <div><label className="form-label">Division</label><input className="form-input" value={form.division} onChange={e => setForm({ ...form, division: e.target.value })} placeholder="e.g. A" /></div>
+          <div><label htmlFor="add-student-div" className="form-label">Division</label><input id="add-student-div" className="form-input" value={form.division} onChange={e => setForm({ ...form, division: e.target.value })} placeholder="e.g. A" /></div>
           <div>
-            <label className="form-label">Semester *</label>
-            <select className="form-input bg-white" value={form.semester} onChange={e => setForm({ ...form, semester: e.target.value })}>
+            <label htmlFor="add-student-sem" className="form-label">Semester *</label>
+            <select id="add-student-sem" className="form-input bg-white" value={form.semester} onChange={e => setForm({ ...form, semester: e.target.value })}>
               {SEMESTERS.map(s => (
                 <option key={s} value={s.toString()}>Semester {s}</option>
               ))}
             </select>
           </div>
-          <div><label className="form-label">Gender</label>
-            <select className="form-input" value={form.gender} onChange={e => setForm({ ...form, gender: e.target.value })}>
+          <div><label htmlFor="add-student-gender" className="form-label">Gender</label>
+            <select id="add-student-gender" className="form-input" value={form.gender} onChange={e => setForm({ ...form, gender: e.target.value })}>
               <option value="">-- Select --</option><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option>
             </select>
           </div>
-          <div><label className="form-label">Phone</label><input className="form-input" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} /></div>
-          <div><label className="form-label">Email</label><input type="email" className="form-input" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} /></div>
+          <div><label htmlFor="add-student-phone" className="form-label">Phone</label><input id="add-student-phone" className="form-input" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} /></div>
+          <div><label htmlFor="add-student-email" className="form-label">Email</label><input id="add-student-email" type="email" className="form-input" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} /></div>
         </div>
         <div className="flex gap-3 p-6 border-t">
-          <button onClick={onClose} className="flex-1 btn-secondary">Cancel</button>
-          <button onClick={() => mut.mutate()} disabled={!form.name || !form.prn || mut.isPending} className="flex-1 btn-primary">{mut.isPending ? 'Creating...' : 'Create Student'}</button>
+          <button type="button" onClick={onClose} className="flex-1 btn-secondary">Cancel</button>
+          <button type="button" onClick={() => mut.mutate()} disabled={!form.name || !form.prn || !form.class_course || mut.isPending} className="flex-1 btn-primary">{mut.isPending ? 'Creating...' : 'Create Student'}</button>
         </div>
       </div>
     </div>
@@ -290,9 +304,25 @@ function BulkImportModal({ onClose, departmentCode }: { onClose: () => void; dep
             </div>
 
             {importSummary && (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 flex items-center gap-2">
-                <CheckCircle size={18} />
-                <span>Import complete: <strong>{importSummary.created}</strong> created, <strong>{importSummary.updated}</strong> updated, <strong>{importSummary.skipped}</strong> skipped.</span>
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CheckCircle size={18} />
+                  <span>Import complete: <strong>{importSummary.created}</strong> created, <strong>{importSummary.updated}</strong> updated, <strong>{importSummary.skipped}</strong> skipped.</span>
+                </div>
+                {Array.isArray(importSummary.generatedCredentials) && importSummary.generatedCredentials.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => exportToExcel(importSummary.generatedCredentials, [
+                      { header: 'PRN / Username', key: 'username' },
+                      { header: 'Name', key: 'name' },
+                      { header: 'Chest Number', key: 'chest_number' },
+                      { header: 'Temporary Password', key: 'temporary_password' },
+                    ], 'student_temporary_passwords')}
+                    className="btn-secondary btn-sm shrink-0"
+                  >
+                    <Download size={14} /> Download Credentials ({importSummary.generatedCredentials.length})
+                  </button>
+                )}
               </div>
             )}
 
@@ -333,6 +363,7 @@ export function StudentsPage() {
   const [bulkActive, setBulkActive] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [confirmResetId, setConfirmResetId] = useState<Student | null>(null);
+  const [issuedCreds, setIssuedCreds] = useState<{ title: string; name: string; username: string; chest_number?: string; temporary_password: string } | null>(null);
   const [confirmDeactivate, setConfirmDeactivate] = useState<Student | null>(null);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
@@ -355,16 +386,26 @@ export function StudentsPage() {
     status: activeFilters.status || 'active'
   };
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['students', queryParams],
     queryFn: async () => (await api.get('/students', { params: queryParams })).data
   });
 
   const resetPasswordMut = useMutation({
     mutationFn: (id: number) => api.post(`/students/${id}/reset-password`),
-    onSuccess: () => {
-      toast.success('Password reset to "123". Student must change on next login.');
+    onSuccess: (res) => {
+      const target = confirmResetId;
+      toast.success('Temporary password generated. Student must change password on next login.');
       setConfirmResetId(null);
+      if (res.data?.temporary_password) {
+        setIssuedCreds({
+          title: 'Temporary Password Generated',
+          name: target?.name || 'Student',
+          username: res.data.username || target?.username || target?.prn || '',
+          chest_number: target?.chest_number,
+          temporary_password: res.data.temporary_password,
+        });
+      }
     },
     onError: (err: any) => toast.error(err.response?.data?.error || 'Failed')
   });
@@ -474,6 +515,12 @@ export function StudentsPage() {
   };
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load students. Please try again.</p>
+      <button onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
 
   return (
     <div className="space-y-4">
@@ -484,10 +531,10 @@ export function StudentsPage() {
             <Upload size={16} /> Bulk Import
           </button>
           <div className="dropdown relative group">
-            <button className="btn-secondary flex items-center gap-2"><Download size={16} /> Export</button>
-            <div className="absolute right-0 mt-2 w-48 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50">
-              <button onClick={async () => exportToExcel(await fetchAllFiltered(), exportColumns, 'Filtered_Students')} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><FileSpreadsheet size={16} /> Export Excel</button>
-              <button onClick={async () => exportToPDF(await fetchAllFiltered(), exportColumns, 'Filtered_Students', 'Students Report', getFilterSubtitle())} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><PdfIcon size={16} /> Export PDF</button>
+            <button type="button" className="btn-secondary flex items-center gap-2"><Download size={16} /> Export</button>
+            <div className="absolute right-0 mt-2 w-48 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-all z-50">
+              <button type="button" onClick={async () => exportToExcel(await fetchAllFiltered(), exportColumns, 'Filtered_Students')} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><FileSpreadsheet size={16} /> Export Excel</button>
+              <button type="button" onClick={async () => exportToPDF(await fetchAllFiltered(), exportColumns, 'Filtered_Students', 'Students Report', getFilterSubtitle())} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><PdfIcon size={16} /> Export PDF</button>
             </div>
           </div>
           <button onClick={() => setShowAdd(true)} className="btn-primary flex items-center gap-2"><UserPlus size={16} /> Add Student</button>
@@ -583,6 +630,7 @@ export function StudentsPage() {
                 <th className="w-10">
                   <input
                     type="checkbox"
+                    aria-label="Select all students on this page"
                     className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
                     checked={data?.data?.length > 0 && data.data.every((s: Student) => selectedIds.has(s.id))}
                     onChange={toggleSelectAll}
@@ -597,6 +645,7 @@ export function StudentsPage() {
                   <td>
                     <input
                       type="checkbox"
+                      aria-label={`Select ${s.name}`}
                       className="rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
                       checked={selectedIds.has(s.id)}
                       onChange={() => toggleSelect(s.id)}
@@ -642,25 +691,31 @@ export function StudentsPage() {
         <Pagination page={page} total={data?.total || 0} limit={20} onChange={setPage} />
       </div>
 
-      {showAdd && <AddStudentModal onClose={() => setShowAdd(false)} departmentCode={user?.role === 'tutor' ? user.departmentCode : undefined} />}
+      {showAdd && (
+        <AddStudentModal
+          onClose={() => setShowAdd(false)}
+          departmentCode={user?.role === 'tutor' ? user.departmentCode : undefined}
+          onCreated={(creds) => setIssuedCreds({ title: 'Student Created — Temporary Credentials', ...creds })}
+        />
+      )}
       {showImport && <BulkImportModal onClose={() => setShowImport(false)} departmentCode={user?.role === 'tutor' ? user.departmentCode : undefined} />}
 
       <Modal isOpen={showBulkUpdate} onClose={() => setShowBulkUpdate(false)} title={`Bulk Update (${selectedIds.size} Students)`} size="sm">
         <form onSubmit={e => { e.preventDefault(); bulkUpdateMut.mutate(); }} className="space-y-4">
           <div>
-            <label className="form-label">Update Semester (leave blank to keep)</label>
-            <select value={bulkSemester} onChange={e => setBulkSemester(e.target.value)} className="form-input">
+            <label htmlFor="bulk-update-semester" className="form-label">Update Semester (leave blank to keep)</label>
+            <select id="bulk-update-semester" value={bulkSemester} onChange={e => setBulkSemester(e.target.value)} className="form-input">
               <option value="">-- Unchanged --</option>
               {SEMESTERS.map(s => <option key={s} value={s}>Semester {s}</option>)}
             </select>
           </div>
           <div>
-            <label className="form-label">Update Division (leave blank to keep)</label>
-            <input value={bulkDivision} onChange={e => setBulkDivision(e.target.value)} className="form-input" placeholder="e.g. A" />
+            <label htmlFor="bulk-update-division" className="form-label">Update Division (leave blank to keep)</label>
+            <input id="bulk-update-division" value={bulkDivision} onChange={e => setBulkDivision(e.target.value)} className="form-input" placeholder="e.g. A" />
           </div>
           <div>
-            <label className="form-label">Account Status</label>
-            <select value={bulkActive} onChange={e => setBulkActive(e.target.value)} className="form-input">
+            <label htmlFor="bulk-update-active" className="form-label">Account Status</label>
+            <select id="bulk-update-active" value={bulkActive} onChange={e => setBulkActive(e.target.value)} className="form-input">
               <option value="">-- Unchanged --</option>
               <option value="true">Active</option>
               <option value="false">Inactive</option>
@@ -673,13 +728,41 @@ export function StudentsPage() {
         </form>
       </Modal>
 
+      <Modal isOpen={!!issuedCreds} onClose={() => setIssuedCreds(null)} title={issuedCreds?.title || 'Temporary Credentials'} size="sm">
+        {issuedCreds && (
+          <div className="space-y-4">
+            <p className="text-sm text-gray-600">
+              Share these one-time credentials privately with <strong>{issuedCreds.name}</strong>. They will be required to set a new password upon signing in.
+            </p>
+            <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 space-y-1.5 text-sm font-mono">
+              <div><span className="text-gray-500 font-sans">PRN / Username:</span> <strong>{issuedCreds.username}</strong></div>
+              {issuedCreds.chest_number && <div><span className="text-gray-500 font-sans">Chest #:</span> <strong>{issuedCreds.chest_number}</strong></div>}
+              <div><span className="text-gray-500 font-sans">Temporary Password:</span> <strong className="text-emerald-700 select-all">{issuedCreds.temporary_password}</strong></div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard?.writeText(`Username: ${issuedCreds.username}\nTemporary Password: ${issuedCreds.temporary_password}`);
+                  toast.success('Credentials copied to clipboard');
+                }}
+                className="btn-secondary"
+              >
+                Copy
+              </button>
+              <button type="button" onClick={() => setIssuedCreds(null)} className="btn-primary">Done</button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       <ConfirmDialog
         isOpen={!!confirmResetId}
         onClose={() => setConfirmResetId(null)}
         onConfirm={() => confirmResetId && resetPasswordMut.mutate(confirmResetId.id)}
         title="Reset Student Password"
-        message={`Reset password for ${confirmResetId?.name} to default "123"?`}
-        confirmLabel="Reset Password"
+        message={`Generate a new unique temporary password for ${confirmResetId?.name}? Any active sessions for this student will be signed out and they must change their password on next login.`}
+        confirmLabel="Generate Temporary Password"
         variant="warning"
         isLoading={resetPasswordMut.isPending}
       />

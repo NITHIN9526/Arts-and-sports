@@ -65,10 +65,11 @@ test('health endpoint, malformed JSON rejection, and case-insensitive PRN login'
     body: { name: 'Case Login Stu', prn: 'CASEPRN01', class_course: 'CHE', semester: 1, gender: 'male' },
   });
   assert.equal(s1.status, 201);
+  assert.ok(s1.data.temporary_password);
 
   const loginLower = await rawRequest('/auth/login', {
     method: 'POST',
-    body: { username: '  caseprn01 ', password: '123' },
+    body: { username: '  caseprn01 ', password: s1.data.temporary_password },
   });
   assert.equal(loginLower.status, 200);
   assert.equal(loginLower.data.user.role, 'student');
@@ -78,8 +79,24 @@ test('certificate RBAC isolation, registration deadline/no-duplicate-group rows,
   const { prisma } = require('../dist/db/database');
   const { createNotification, notifyUsers } = require('../dist/lib/notifications');
 
+  async function loginAndActivate(username, tempPassword, newPassword) {
+    const token = await login(username, tempPassword);
+    const ch = await rawRequest('/auth/change-password', {
+      method: 'POST',
+      token,
+      body: { currentPassword: tempPassword, newPassword },
+    });
+    assert.equal(ch.status, 200, JSON.stringify(ch.data));
+    return token;
+  }
+
   const admin = await login('admin1', 'Admin@123');
   const judge = await login('judge1', 'Judge@123');
+  assert.equal((await rawRequest('/judges/my/profile', {
+    method: 'PUT',
+    token: judge,
+    body: { name: 'Judge 1', email: 'judge1@example.test', phone: '9000000001' },
+  })).status, 200);
 
   // Create two tutors in CHE and CE, plus students in CHE and CE
   const tutChe = await rawRequest('/tutors', {
@@ -95,8 +112,8 @@ test('certificate RBAC isolation, registration deadline/no-duplicate-group rows,
   });
   assert.equal(tutCe.status, 201);
 
-  const tutCheToken = await login('tut_che_reg', 'Password@123');
-  const tutCeToken = await login('tut_ce_reg', 'Password@123');
+  const tutCheToken = await loginAndActivate('tut_che_reg', tutChe.data.temporary_password || 'Password@123', 'Password@1234');
+  const tutCeToken = await loginAndActivate('tut_ce_reg', tutCe.data.temporary_password || 'Password@123', 'Password@1234');
 
   const stuCheA = await rawRequest('/students', {
     method: 'POST',
@@ -117,9 +134,9 @@ test('certificate RBAC isolation, registration deadline/no-duplicate-group rows,
   assert.equal(stuCheB.status, 201);
   assert.equal(stuCheC.status, 201);
 
-  const stuAToken = await login('REGCHE01', '123');
-  const stuBToken = await login('REGCHE02', '123');
-  const stuCToken = await login('REGCHE03', '123');
+  const stuAToken = await loginAndActivate('REGCHE01', stuCheA.data.temporary_password, 'Student@12345');
+  const stuBToken = await loginAndActivate('REGCHE02', stuCheB.data.temporary_password, 'Student@12345');
+  const stuCToken = await loginAndActivate('REGCHE03', stuCheC.data.temporary_password, 'Student@12345');
 
   const cats = await rawRequest('/categories', { token: admin });
   const artsCat = cats.data.find((c) => c.name === 'Arts') || cats.data[0];
@@ -175,10 +192,14 @@ test('certificate RBAC isolation, registration deadline/no-duplicate-group rows,
   assert.equal((await rawRequest(`/registrations/event/${soloEv.data.id}`, { method: 'POST', token: stuAToken })).status, 201);
   const judgeMe = await rawRequest('/judges/my/profile', { token: judge });
   assert.equal((await rawRequest(`/events/${soloEv.data.id}/judges`, { method: 'POST', token: admin, body: { judge_id: judgeMe.data.id } })).status, 201);
+  assert.equal((await rawRequest(`/scores/event/${soloEv.data.id}/judge`, {
+    method: 'PUT',
+    token: judge,
+    body: { scores: [{ student_id: stuCheA.data.id, score: 95, remarks: 'Great' }] },
+  })).status, 200);
   assert.equal((await rawRequest(`/scores/event/${soloEv.data.id}/submit`, {
     method: 'POST',
     token: judge,
-    body: { rows: [{ student_id: stuCheA.data.id, score: 95, remarks: 'Great' }] },
   })).status, 200);
   assert.equal((await rawRequest(`/results/event/${soloEv.data.id}/finalize`, { method: 'POST', token: admin })).status, 200);
 

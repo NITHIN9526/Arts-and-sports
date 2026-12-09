@@ -179,7 +179,7 @@ const EventCard = React.memo(function EventCard({
       <div className="space-y-2 mb-6 flex-1">
         <div className="flex items-center gap-2 text-sm text-gray-600"><MapPin size={14} />{e.venue || 'TBA'}</div>
         <div className="flex items-center gap-2 text-sm text-gray-600"><Users size={14} />{e.participant_count || 0} / {e.max_participants} Participants</div>
-        <div className="text-sm text-gray-600 font-medium">{formatDateTime(e.date + 'T' + (e.time || '00:00'))}</div>
+        <div className="text-sm text-gray-600 font-medium">{e.date ? formatDateTime(e.date + 'T' + (e.time || '00:00')) : 'Date TBD'}</div>
       </div>
       <div className="flex gap-2 mt-auto">
         <button onClick={() => onOpen(e.id)} className="flex-1 btn-secondary">View Details</button>
@@ -213,7 +213,7 @@ export function EventsPage() {
 
   const queryParams = useMemo(() => ({ search, ...activeFilters }), [search, activeFilters]);
 
-  const { data: events, isLoading } = useQuery({
+  const { data: events, isLoading, isError, refetch } = useQuery({
     queryKey: ['events', queryParams],
     queryFn: async () => (await api.get('/events', { params: queryParams })).data
   });
@@ -245,6 +245,12 @@ export function EventsPage() {
   }, [navigate]);
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load events. Please try again.</p>
+      <button onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
 
   const toggleSelectAll = () => {
     const pageIds = filtered.map((e: Event) => e.id);

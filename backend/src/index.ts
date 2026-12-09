@@ -85,6 +85,38 @@ app.use(
 
 export const dbReady = initDB();
 
+app.get('/robots.txt', (_req: Request, res: Response) => {
+  res.type('text/plain; charset=utf-8').send(
+    [
+      'User-agent: *',
+      'Allow: /login',
+      'Allow: /verify-certificate',
+      'Disallow: /api/',
+      'Disallow: /admin/',
+      'Disallow: /superadmin/',
+      'Disallow: /judge/',
+      'Disallow: /tutor/',
+      'Disallow: /student/',
+      'Sitemap: /sitemap.xml',
+    ].join('\n')
+  );
+});
+
+app.get('/sitemap.xml', (req: Request, res: Response) => {
+  const host = req.get('host');
+  const proto = req.protocol || 'https';
+  const baseUrl = host ? `${proto}://${host}` : '';
+  const urls = ['/login', '/tutor/login', '/verify-certificate'];
+  const xml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...urls.map((u) => `  <url><loc>${baseUrl}${u}</loc><changefreq>weekly</changefreq></url>`),
+    '</urlset>',
+  ].join('\n');
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.send(xml);
+});
+
 app.get(['/health', '/api/health'], async (_req: Request, res: Response) => {
   try {
     await dbReady;
@@ -109,11 +141,31 @@ app.use(
   '/api/auth/login',
   rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit: 10,
+    limit: 15,
     skipSuccessfulRequests: true,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { error: 'Too many login attempts; try again later' },
+  })
+);
+app.use(
+  '/api/auth/change-password',
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 20,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Too many password change attempts; try again later' },
+  })
+);
+app.use(
+  '/api/certificates/verify',
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 60,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Too many verification attempts; try again later' },
   })
 );
 app.use('/api/auth/register', rateLimit({ windowMs: 60 * 60 * 1000, limit: 30, message: { error: 'Too many registrations; try again later' } }));

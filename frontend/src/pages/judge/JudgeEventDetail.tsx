@@ -60,7 +60,7 @@ export function JudgeEventDetail() {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <button onClick={() => navigate('..')} className="p-2 bg-white rounded-lg border shadow-sm hover:bg-gray-50"><ArrowLeft size={20} /></button>
+        <button onClick={() => navigate('..', { relative: 'path' })} className="p-2 bg-white rounded-lg border shadow-sm hover:bg-gray-50"><ArrowLeft size={20} /></button>
         <div className="flex-1 min-w-0">
           <h2 className="text-xl sm:text-2xl font-bold truncate">{event?.name} - Scoring</h2>
           <p className="text-xs text-gray-500">{event?.date || 'Date TBD'} {event?.time || ''} {event?.venue ? `· ${event.venue}` : ''}</p>
@@ -76,8 +76,9 @@ export function JudgeEventDetail() {
               <span className="badge badge-indigo font-mono">{p.chest_number || '-'}</span>
             </div>
             <div>
-              <label className="form-label">Score (0 - 100)</label>
+              <label htmlFor={`score-mobile-${p.student_id}`} className="form-label">Score (0 - 100)</label>
               <input
+                id={`score-mobile-${p.student_id}`}
                 type="number"
                 min="0"
                 max="100"
@@ -89,8 +90,9 @@ export function JudgeEventDetail() {
               />
             </div>
             <div>
-              <label className="form-label">Remarks</label>
+              <label htmlFor={`remarks-mobile-${p.student_id}`} className="form-label">Remarks</label>
               <input
+                id={`remarks-mobile-${p.student_id}`}
                 type="text"
                 disabled={isSubmitted}
                 value={scores[p.student_id]?.remarks ?? ''}
@@ -115,12 +117,14 @@ export function JudgeEventDetail() {
                   <td className="font-medium">{p.student_name}</td>
                   <td>
                     <input type="number" min="0" max="100" step="0.1" disabled={isSubmitted}
+                      aria-label={`Score for ${p.student_name}`}
                       value={scores[p.student_id]?.score ?? ''}
                       onChange={e => setScores(s => ({ ...s, [p.student_id]: { ...s[p.student_id], score: e.target.value } }))}
                       className="form-input max-w-[120px]" />
                   </td>
                   <td>
                     <input type="text" disabled={isSubmitted}
+                      aria-label={`Remarks for ${p.student_name}`}
                       value={scores[p.student_id]?.remarks ?? ''}
                       onChange={e => setScores(s => ({ ...s, [p.student_id]: { ...s[p.student_id], remarks: e.target.value } }))}
                       className="form-input" placeholder="Optional" />

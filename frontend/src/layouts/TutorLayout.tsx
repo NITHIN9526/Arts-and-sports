@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useState } from 'react';
-import { Routes, Route, NavLink, useNavigate, Navigate, useLocation } from 'react-router-dom';
+import { Routes, Route, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { LayoutDashboard, Users, LogOut, Award, UserRound, KeyRound, UserCheck, MoreHorizontal, X, Trophy, ClipboardList, Bell, Shield, CalendarDays, Medal } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import api from '../lib/api';
@@ -20,6 +20,7 @@ const ReportsPage = lazyNamed(() => import('../pages/admin/ReportsPage'), 'Repor
 const NotificationsPage = lazyNamed(() => import('../pages/NotificationsPage'), 'NotificationsPage');
 const DepartmentLeaderboardPage = lazyNamed(() => import('../pages/DepartmentLeaderboardPage'), 'DepartmentLeaderboardPage');
 const EventCalendarPage = lazyNamed(() => import('../pages/EventCalendarPage'), 'EventCalendarPage');
+const NotFoundPage = lazyNamed(() => import('../pages/NotFoundPage'), 'NotFoundPage');
 
 function TutorHome() {
   const { data, isLoading } = useQuery({
@@ -124,6 +125,7 @@ function TutorHome() {
 
 export default function TutorLayout() {
   const [moreOpen, setMoreOpen] = useState(false);
+  useScrollLock(moreOpen);
   const { user, logout } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
@@ -187,7 +189,7 @@ export default function TutorLayout() {
           <Route path="profile" element={<TutorAccountPage section="profile"/>}/>
           <Route path="change-password" element={<TutorAccountPage section="password"/>}/>
           <Route path="student-approvals" element={<TutorAccountPage section="approvals"/>}/>
-          <Route path="*" element={<Navigate to="/tutor" replace/>}/>
+          <Route path="*" element={<NotFoundPage embedded />}/>
           </Routes>
         </Suspense>
       </main>

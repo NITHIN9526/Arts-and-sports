@@ -116,10 +116,10 @@ export function ResultsPage() {
         <h2 className="text-2xl font-bold">Results</h2>
         <div className="flex gap-2">
           <div className="dropdown relative group">
-            <button className="btn-secondary flex items-center gap-2"><Download size={16} /> Export Filtered</button>
-            <div className="absolute right-0 mt-2 w-48 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50">
-              <button onClick={async () => exportToExcel(await fetchAllFiltered(), exportColumns, 'Filtered_Results')} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><FileSpreadsheet size={16}/> Export Excel</button>
-              <button onClick={async () => exportToPDF(await fetchAllFiltered(), exportColumns, 'Filtered_Results', 'Results Report', getFilterSubtitle())} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><PdfIcon size={16}/> Export PDF</button>
+            <button type="button" className="btn-secondary flex items-center gap-2"><Download size={16} /> Export Filtered</button>
+            <div className="absolute right-0 mt-2 w-48 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-all z-50">
+              <button type="button" onClick={async () => exportToExcel(await fetchAllFiltered(), exportColumns, 'Filtered_Results')} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><FileSpreadsheet size={16}/> Export Excel</button>
+              <button type="button" onClick={async () => exportToPDF(await fetchAllFiltered(), exportColumns, 'Filtered_Results', 'Results Report', getFilterSubtitle())} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><PdfIcon size={16}/> Export PDF</button>
             </div>
           </div>
         </div>
@@ -133,11 +133,14 @@ export function ResultsPage() {
         {pendingEvents.length === 0 ? (
           <p className="text-sm text-gray-500">There are no events awaiting result finalization.</p>
         ) : (
-          <div className="flex flex-col sm:flex-row gap-3">
-            <select className="form-input max-w-xl" value={selectedFinalizeEvent} onChange={e => setSelectedFinalizeEvent(e.target.value)}>
-              <option value="">-- Select an event with pending results --</option>
-              {pendingEvents.map(event => <option key={event.id} value={event.id}>{event.name}</option>)}
-            </select>
+          <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+            <div className="flex-1 max-w-xl">
+              <label htmlFor="finalize-event-select" className="form-label">Event Pending Finalization</label>
+              <select id="finalize-event-select" className="form-input" value={selectedFinalizeEvent} onChange={e => setSelectedFinalizeEvent(e.target.value)}>
+                <option value="">-- Select an event with pending results --</option>
+                {pendingEvents.map(event => <option key={event.id} value={event.id}>{event.name}</option>)}
+              </select>
+            </div>
             <button type="button" className="btn-secondary" disabled={!selectedFinalizeEvent || judgeStatusesLoading} onClick={() => queryClient.invalidateQueries({ queryKey: ['judge-status', selectedFinalizeEvent] })}>
               {judgeStatusesLoading ? 'Checking...' : 'Refresh Submission Status'}
             </button>

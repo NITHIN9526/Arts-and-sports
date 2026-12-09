@@ -93,6 +93,9 @@ router.get('/results', authenticateToken, requireAdmin, async (_req, res) => {
 });
 
 router.get('/points', authenticateToken, requireStudentManager, async (req: any, res) => {
+  if (req.user.role === 'tutor' && !req.user.departmentCode) {
+    return res.status(403).json({ error: 'Tutor department is not configured' });
+  }
   const dept =
     req.user.role === 'tutor'
       ? req.user.departmentCode
@@ -102,7 +105,7 @@ router.get('/points', authenticateToken, requireStudentManager, async (req: any,
 
   try {
     const params: any[] = [];
-    let where = 'WHERE 1=1';
+    let where = 'WHERE u.is_active = true';
     if (dept) {
       params.push(dept);
       where += ` AND s.department_code = $${params.length}`;
@@ -116,6 +119,7 @@ router.get('/points', authenticateToken, requireStudentManager, async (req: any,
               COALESCE(SUM(CASE WHEN c.name = 'Track & Field' THEN r.points_awarded ELSE 0 END), 0)::int AS track_points,
               COALESCE(SUM(r.points_awarded), 0)::int AS total_points
        FROM students s
+       JOIN users u ON u.id = s.user_id
        LEFT JOIN results r ON r.student_id = s.id AND r.finalized = true
        LEFT JOIN events e ON r.event_id = e.id
        LEFT JOIN categories c ON e.category_id = c.id
@@ -124,8 +128,15 @@ router.get('/points', authenticateToken, requireStudentManager, async (req: any,
        ORDER BY total_points DESC, s.name ASC`,
       params
     );
-    let rank = 1;
-    results.forEach((r) => (r.rank = rank++));
+    let currentRank = 0;
+    let lastPts: number | null = null;
+    results.forEach((r, idx) => {
+      if (lastPts === null || r.total_points !== lastPts) {
+        currentRank = idx + 1;
+        lastPts = r.total_points;
+      }
+      r.rank = currentRank;
+    });
     res.json(results);
   } catch (e: any) {
     res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
@@ -162,6 +173,9 @@ router.get('/judges', authenticateToken, requireAdmin, async (_req, res) => {
 });
 
 router.get('/department-participation', authenticateToken, requireStudentManager, async (req: any, res) => {
+  if (req.user.role === 'tutor' && !req.user.departmentCode) {
+    return res.status(403).json({ error: 'Tutor department is not configured' });
+  }
   const dept = req.user.role === 'tutor' ? req.user.departmentCode : '';
   try {
     const params: any[] = [];
@@ -247,6 +261,9 @@ router.get('/tournament-results', authenticateToken, requireStudentManager, asyn
 });
 
 router.get('/student-performance', authenticateToken, requireStudentManager, async (req: any, res) => {
+  if (req.user.role === 'tutor' && !req.user.departmentCode) {
+    return res.status(403).json({ error: 'Tutor department is not configured' });
+  }
   const dept =
     req.user.role === 'tutor'
       ? req.user.departmentCode

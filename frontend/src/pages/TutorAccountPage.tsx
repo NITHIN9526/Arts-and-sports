@@ -52,10 +52,10 @@ export default function TutorAccountPage({ section = 'profile' }: { section?: 'p
       <div><label className="form-label">Phone</label><input className="form-input" value={profile.phone} onChange={e => setProfile({ ...profile, phone: e.target.value })}/></div>
       <button className="btn-primary inline-flex items-center gap-2" disabled={saveProfile.isPending}><Save size={16}/> {saveProfile.isPending ? 'Saving...' : 'Save Profile'}</button>
     </form>}
-    {tab === 'password' && <form className="card space-y-4 max-w-xl" onSubmit={e => { e.preventDefault(); if (passwords.newPassword.length < 8) return toast.error('New password must be at least 8 characters'); if (passwords.newPassword !== passwords.confirm) return toast.error('Passwords do not match'); changePassword.mutate(); }}>
+    {tab === 'password' && <form className="card space-y-4 max-w-xl" onSubmit={e => { e.preventDefault(); if (passwords.newPassword.length < 12) return toast.error('New password must be at least 12 characters'); if (passwords.newPassword !== passwords.confirm) return toast.error('Passwords do not match'); changePassword.mutate(); }}>
       <h3 className="font-semibold">Change Password</h3>
       <div><label className="form-label">Current password</label><input required type="password" autoComplete="current-password" className="form-input" value={passwords.currentPassword} onChange={e => setPasswords({ ...passwords, currentPassword: e.target.value })}/></div>
-      <div><label className="form-label">New password (minimum 8 characters)</label><input required minLength={8} type="password" autoComplete="new-password" className="form-input" value={passwords.newPassword} onChange={e => setPasswords({ ...passwords, newPassword: e.target.value })}/></div>
+      <div><label className="form-label">New password (minimum 12 characters)</label><input required minLength={12} type="password" autoComplete="new-password" className="form-input" value={passwords.newPassword} onChange={e => setPasswords({ ...passwords, newPassword: e.target.value })}/></div>
       <div><label className="form-label">Confirm new password</label><input required type="password" autoComplete="new-password" className="form-input" value={passwords.confirm} onChange={e => setPasswords({ ...passwords, confirm: e.target.value })}/></div>
       <button className="btn-primary inline-flex items-center gap-2" disabled={changePassword.isPending}><KeyRound size={16}/> {changePassword.isPending ? 'Updating...' : 'Change Password'}</button>
     </form>}

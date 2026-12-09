@@ -1,10 +1,13 @@
 import 'dotenv/config';
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
+import bcrypt from 'bcryptjs';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { PrismaClient } from '@prisma/client';
 import { Pool, PoolConfig, types } from 'pg';
+import { hashPassword } from '../lib/security';
 
 // Return PostgreSQL DATE (OID 1082) as 'YYYY-MM-DD' strings without local timezone shift.
 types.setTypeParser(1082, (val: string) => val);
@@ -105,10 +108,61 @@ export const OFFICIAL_DEPARTMENTS = [
 
 let initPromise: Promise<void> | null = null;
 
+async function invalidateLegacyDefaultStudentPasswords(): Promise<void> {
+  const marker = await prisma.systemSetting.findUnique({
+    where: { key: 'legacy_student_default_pw_invalidated' },
+    select: { value: true },
+  });
+  if (marker?.value === 'true') return;
+
+  const studentUsers = await prisma.user.findMany({
+    where: { role: 'student' },
+    select: { id: true, password_hash: true },
+  });
+
+  const legacyIds: number[] = [];
+  for (const user of studentUsers) {
+    if (user.password_hash && (await bcrypt.compare('123', user.password_hash))) {
+      legacyIds.push(user.id);
+    }
+  }
+
+  if (legacyIds.length > 0) {
+    const replacements = await Promise.all(
+      legacyIds.map(async (id) => ({
+        id,
+        hash: await hashPassword(crypto.randomBytes(24).toString('hex')),
+      }))
+    );
+    await prisma.$transaction(async (tx) => {
+      for (const item of replacements) {
+        await tx.user.update({
+          where: { id: item.id },
+          data: { password_hash: item.hash, must_change_password: true },
+        });
+      }
+      await tx.session.deleteMany({ where: { user_id: { in: legacyIds } } });
+    });
+  }
+
+  await prisma.systemSetting.upsert({
+    where: { key: 'legacy_student_default_pw_invalidated' },
+    update: { value: 'true' },
+    create: { key: 'legacy_student_default_pw_invalidated', value: 'true' },
+  });
+}
+
 export async function initDB(): Promise<void> {
   if (initPromise) return initPromise;
   initPromise = (async () => {
     await prisma.$queryRaw`SELECT 1`;
+
+    // Ensure auth lockout columns exist even on databases not yet migrated via CLI
+    await pool.query(`
+      ALTER TABLE users
+        ADD COLUMN IF NOT EXISTS failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+        ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ(6)
+    `);
 
     // Ensure official departments exist
     for (const dept of OFFICIAL_DEPARTMENTS) {
@@ -124,6 +178,8 @@ export async function initDB(): Promise<void> {
       const { seed } = await import('./seed');
       await seed();
     }
+
+    await invalidateLegacyDefaultStudentPasswords();
 
     // Safely promote any historical pending event registrations on unlocked events so they remain accessible
     await pool.query(

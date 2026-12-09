@@ -69,21 +69,36 @@ export function AuditLogPage() {
       </div>
 
       <div className="card !p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-        <div className="relative lg:col-span-2">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={search} onChange={e => { setPage(1); setSearch(e.target.value); }} placeholder="Search user, details, record ID..." className="form-input pl-9" />
+        <div className="lg:col-span-2">
+          <label htmlFor="audit-search" className="block text-xs font-semibold text-gray-600 mb-1">Search Logs</label>
+          <div className="relative">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+            <input id="audit-search" value={search} onChange={e => { setPage(1); setSearch(e.target.value); }} placeholder="Search user, details, record ID..." className="form-input pl-9" />
+          </div>
         </div>
-        <select value={action} onChange={e => { setPage(1); setAction(e.target.value); }} className="form-input">
-          <option value="">All Actions</option>
-          {(data?.actions || []).map(a => <option key={a} value={a}>{a}</option>)}
-        </select>
-        <select value={entityType} onChange={e => { setPage(1); setEntityType(e.target.value); }} className="form-input">
-          <option value="">All Entities</option>
-          {(data?.entityTypes || []).map(et => <option key={et} value={et}>{et}</option>)}
-        </select>
+        <div>
+          <label htmlFor="audit-action" className="block text-xs font-semibold text-gray-600 mb-1">Action</label>
+          <select id="audit-action" value={action} onChange={e => { setPage(1); setAction(e.target.value); }} className="form-input">
+            <option value="">All Actions</option>
+            {(data?.actions || []).map(a => <option key={a} value={a}>{a}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="audit-entity" className="block text-xs font-semibold text-gray-600 mb-1">Entity Type</label>
+          <select id="audit-entity" value={entityType} onChange={e => { setPage(1); setEntityType(e.target.value); }} className="form-input">
+            <option value="">All Entities</option>
+            {(data?.entityTypes || []).map(et => <option key={et} value={et}>{et}</option>)}
+          </select>
+        </div>
         <div className="grid grid-cols-2 gap-2">
-          <input type="date" aria-label="From date" value={dateFrom} onChange={e => { setPage(1); setDateFrom(e.target.value); }} className="form-input !px-2 text-xs" />
-          <input type="date" aria-label="To date" value={dateTo} onChange={e => { setPage(1); setDateTo(e.target.value); }} className="form-input !px-2 text-xs" />
+          <div>
+            <label htmlFor="audit-from" className="block text-xs font-semibold text-gray-600 mb-1">From Date</label>
+            <input id="audit-from" type="date" value={dateFrom} onChange={e => { setPage(1); setDateFrom(e.target.value); }} className="form-input !px-2 text-base sm:text-xs" />
+          </div>
+          <div>
+            <label htmlFor="audit-to" className="block text-xs font-semibold text-gray-600 mb-1">To Date</label>
+            <input id="audit-to" type="date" value={dateTo} onChange={e => { setPage(1); setDateTo(e.target.value); }} className="form-input !px-2 text-base sm:text-xs" />
+          </div>
         </div>
       </div>
 

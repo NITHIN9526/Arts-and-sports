@@ -1,9 +1,9 @@
 import express from 'express';
-import bcrypt from 'bcryptjs';
 import { prisma, pool, isUniqueViolation } from '../db/database';
 import { authenticateToken, requireAdmin, requireRole } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
 import { DEPARTMENTS } from '../lib/studentLogic';
+import { generateTemporaryPassword, hashPassword, validatePasswordStrength } from '../lib/security';
 
 const router = express.Router();
 
@@ -66,13 +66,15 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
     DEPARTMENTS.find((d) => d.code === cleanCode);
   if (!department) return res.status(400).json({ error: 'Select a valid department' });
 
-  const temporaryPassword = password || 'Tutor@123';
-  if (typeof temporaryPassword !== 'string' || temporaryPassword.length < 8) {
-    return res.status(400).json({ error: 'Tutor password must be at least 8 characters' });
+  const supplied = typeof password === 'string' && password.length > 0 ? password : null;
+  if (supplied) {
+    const strengthError = validatePasswordStrength(supplied);
+    if (strengthError) return res.status(400).json({ error: strengthError });
   }
+  const temporaryPassword = supplied || generateTemporaryPassword();
 
   try {
-    const hash = await bcrypt.hash(temporaryPassword, 10);
+    const hash = await hashPassword(temporaryPassword);
     const created = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
@@ -215,8 +217,8 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
         where: { id },
         data: {
           ...(name?.trim() ? { name: name.trim() } : {}),
-          email: email ?? null,
-          phone: phone ?? null,
+          ...(email !== undefined ? { email: email ? String(email).trim() : null } : {}),
+          ...(phone !== undefined ? { phone: phone ? String(phone).trim() : null } : {}),
           ...(department ? { department_code: department.code, department_name: department.name } : {}),
         },
       });

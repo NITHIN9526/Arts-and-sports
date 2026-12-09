@@ -1,5 +1,5 @@
 import React, { Suspense, useState } from 'react';
-import { Routes, Route, NavLink, useNavigate, Navigate, useLocation } from 'react-router-dom';
+import { Routes, Route, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { LogOut, LayoutDashboard, Users, UserCog, Gavel, BookOpen, Calendar, ClipboardList, Star, BarChart3, Award, FileText, Settings, Shield, MoreHorizontal, X, Trophy, Bell, CalendarDays, Medal } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import toast from 'react-hot-toast';
@@ -33,6 +33,7 @@ const TournamentsPage = lazyNamed(() => import('../pages/TournamentsPage'), 'Tou
 const NotificationsPage = lazyNamed(() => import('../pages/NotificationsPage'), 'NotificationsPage');
 const DepartmentLeaderboardPage = lazyNamed(() => import('../pages/DepartmentLeaderboardPage'), 'DepartmentLeaderboardPage');
 const EventCalendarPage = lazyNamed(() => import('../pages/EventCalendarPage'), 'EventCalendarPage');
+const NotFoundPage = lazyNamed(() => import('../pages/NotFoundPage'), 'NotFoundPage');
 
 export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -112,7 +113,7 @@ export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) 
             <p className="text-sm font-medium truncate">{user?.name}</p>
             <p className="text-xs text-gray-400">{user?.username}</p>
           </div>
-          <button onClick={handleLogout} className="p-1 text-gray-400 hover:text-white">
+          <button onClick={handleLogout} aria-label="Log out" className="p-1.5 rounded-lg text-gray-400 hover:text-white">
             <LogOut size={16} />
           </button>
         </div>
@@ -158,7 +159,7 @@ export default function AdminLayout({ role }: { role: 'superadmin' | 'admin' }) 
             <Route path="notifications" element={<NotificationsPage />} />
             <Route path="audit" element={<AuditLogPage />} />
             {isSuperAdmin && <Route path="settings" element={<SettingsPage />} />}
-            <Route path="*" element={<Navigate to="" replace />} />
+            <Route path="*" element={<NotFoundPage embedded />} />
             </Routes>
           </Suspense>
         </main>

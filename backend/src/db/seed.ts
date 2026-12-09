@@ -1,10 +1,10 @@
-import bcrypt from 'bcryptjs';
 import { prisma, OFFICIAL_DEPARTMENTS } from './database';
+import { generateTemporaryPassword, hashPasswordSync } from '../lib/security';
 
 export async function seed(): Promise<void> {
   console.log('Seeding PostgreSQL database...');
 
-  const hash = (pw: string) => bcrypt.hashSync(pw, process.env.NODE_ENV === 'production' ? 12 : 10);
+  const hash = (pw: string) => hashPasswordSync(pw);
 
   // Production bootstrap must never create publicly documented demo credentials or records.
   if (process.env.NODE_ENV === 'production') {
@@ -193,17 +193,17 @@ export async function seed(): Promise<void> {
     await createSeedEvents(sportsEvents, cSports.id);
     await createSeedEvents(trackEvents, cTrack.id);
 
-    // Students
+    // Students (unique temporary password per student, forced change on first login)
     const studentIds: number[] = [];
     const classes = ['Class 10', 'Class 11', 'Class 12'];
     const divisions = ['A', 'B'];
     const genders = ['male', 'female'];
-    const studentHash = hash('123');
 
     for (let i = 1; i <= 15; i++) {
       const num = i.toString().padStart(3, '0');
+      const tempPassword = generateTemporaryPassword();
       const u = await tx.user.create({
-        data: { username: `student${num}`, password_hash: studentHash, role: 'student', must_change_password: false },
+        data: { username: `student${num}`, password_hash: hash(tempPassword), role: 'student', must_change_password: true },
       });
       const st = await tx.student.create({
         data: {

@@ -44,11 +44,13 @@ test('admin analytics API security, validation, deduplication, and filters', asy
   const judge = await login('judge1', 'Judge@123');
 
   // Create a tutor and login as tutor + student
+  const tutorRes = await request('/tutors', 'POST', { name: 'Analytics Tutor', username: 'tutor_analytics_che', department_code: 'CHE' }, admin);
+  assert.equal(tutorRes.status, 201);
+  const tutor = await login('tutor_analytics_che', tutorRes.data.temporary_password);
   assert.equal(
-    (await request('/tutors', 'POST', { name: 'Analytics Tutor', username: 'tutor_analytics_che', department_code: 'CHE' }, admin)).status,
-    201
+    (await request('/auth/change-password', 'POST', { currentPassword: tutorRes.data.temporary_password, newPassword: 'TutorTest@12345' }, tutor)).status,
+    200
   );
-  const tutor = await login('tutor_analytics_che', 'Tutor@123');
 
   const stuCreate = await request(
     '/students',
@@ -58,7 +60,11 @@ test('admin analytics API security, validation, deduplication, and filters', asy
   );
   assert.equal(stuCreate.status, 201);
   const stuId = stuCreate.data.id;
-  const stuToken = await login(stuCreate.data.username, '123');
+  const stuToken = await login(stuCreate.data.username, stuCreate.data.temporary_password);
+  assert.equal(
+    (await request('/auth/change-password', 'POST', { currentPassword: stuCreate.data.temporary_password, newPassword: 'StudentAna@1234' }, stuToken)).status,
+    200
+  );
 
   // 1. Authorization checks: only admin & superadmin allowed
   assert.equal((await request('/dashboard/admin-analytics')).status, 401);

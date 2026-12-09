@@ -77,7 +77,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
     if (req.user.role === 'judge') {
       params.push(req.user.id);
       conditions.push(
-        `e.id IN (SELECT event_id FROM judge_assignments ja JOIN judges j ON ja.judge_id = j.id WHERE j.user_id = $${params.length})`
+        `e.id IN (SELECT event_id FROM judge_assignments ja JOIN judges j ON ja.judge_id = j.id WHERE j.user_id = $${params.length} AND j.is_active = true)`
       );
     }
 
@@ -185,10 +185,13 @@ router.get('/:id', authenticateToken, async (req: any, res) => {
       const { rows: jaRows } = await pool.query(
         `SELECT 1 FROM judge_assignments ja
          JOIN judges j ON j.id = ja.judge_id
-         WHERE ja.event_id = $1 AND j.user_id = $2`,
+         WHERE ja.event_id = $1 AND j.user_id = $2 AND j.is_active = true`,
         [event.id, req.user.id]
       );
       isAssignedJudge = jaRows.length > 0;
+      if (!isAssignedJudge) {
+        return res.status(403).json({ error: 'Not assigned to this event' });
+      }
     }
 
     const canViewRoster = ['admin', 'superadmin'].includes(req.user.role) || (req.user.role === 'judge' && isAssignedJudge);
@@ -389,7 +392,8 @@ router.delete('/:id', authenticateToken, requireAdmin, async (req: any, res) => 
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Not found' });
   try {
-    await prisma.event.update({ where: { id }, data: { is_active: false } });
+    const updated = await prisma.event.updateMany({ where: { id, is_active: true }, data: { is_active: false } });
+    if (updated.count === 0) return res.status(404).json({ error: 'Not found' });
     invalidateCachePrefix('points:');
     await logAction(req.user.id, 'DELETE', 'events', String(id), `Deactivated event ${id}`);
     res.json({ success: true });
@@ -403,11 +407,16 @@ router.post('/bulk-delete', authenticateToken, requireAdmin, async (req: any, re
   if (!Array.isArray(eventIds) || eventIds.length === 0) {
     return res.status(400).json({ error: 'eventIds array is required' });
   }
-  const ids = eventIds.map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  const ids = Array.from(new Set(eventIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)));
+  if (ids.length === 0) {
+    return res.status(400).json({ error: 'No valid event IDs provided' });
+  }
 
   try {
-    await prisma.event.updateMany({ where: { id: { in: ids } }, data: { is_active: false } });
-    await logAction(req.user.id, 'DELETE', 'events', 'multiple', `Bulk deactivated ${ids.length} events`);
+    const updated = await prisma.event.updateMany({ where: { id: { in: ids } }, data: { is_active: false } });
+    invalidateCachePrefix('points:');
+    await logAction(req.user.id, 'DELETE', 'events', 'multiple', `Bulk deactivated ${updated.count} events`);
+    res.json({ success: true, count: updated.count });
     invalidateCachePrefix('points:');
     res.json({ success: true, count: ids.length });
   } catch (e: any) {
@@ -417,7 +426,7 @@ router.post('/bulk-delete', authenticateToken, requireAdmin, async (req: any, re
 
 router.post('/:id/judges', authenticateToken, requireAdmin, async (req: any, res) => {
   const eventId = Number(req.params.id);
-  const judgeId = Number(req.body?.judgeId);
+  const judgeId = Number(req.body?.judgeId ?? req.body?.judge_id);
   if (!judgeId) return res.status(400).json({ error: 'judgeId required' });
 
   try {

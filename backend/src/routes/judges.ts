@@ -1,8 +1,8 @@
 import express from 'express';
-import bcrypt from 'bcryptjs';
 import { prisma, pool, isUniqueViolation, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireAdmin, requireJudge } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
+import { generateTemporaryPassword, hashPassword, validatePasswordStrength } from '../lib/security';
 
 const router = express.Router();
 
@@ -62,7 +62,7 @@ router.get('/my/events', authenticateToken, requireJudge, async (req: any, res) 
        FROM judge_assignments ja
        JOIN events e ON ja.event_id = e.id
        JOIN categories c ON e.category_id = c.id
-       WHERE ja.judge_id = $1`,
+       WHERE ja.judge_id = $1 AND e.is_active = true`,
       [judge.id]
     );
     res.json(rows);
@@ -153,7 +153,7 @@ router.get('/:id', authenticateToken, requireAdmin, async (req, res) => {
        FROM judge_assignments ja
        JOIN events e ON ja.event_id = e.id
        JOIN categories c ON e.category_id = c.id
-       WHERE ja.judge_id = $1`,
+       WHERE ja.judge_id = $1 AND e.is_active = true`,
       [judge.id]
     );
     judge.assigned_events = assignedEvents;
@@ -170,19 +170,42 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
   }
 
   try {
-    await prisma.$transaction(async (tx) => {
-      let finalUserId = user_id ? Number(user_id) : 0;
+    let generatedPassword: string | undefined;
+    if (user_id === undefined || user_id === null || user_id === '') {
+      const supplied = typeof password === 'string' && password.length > 0 ? password : null;
+      if (supplied) {
+        const strengthError = validatePasswordStrength(supplied);
+        if (strengthError) return res.status(400).json({ error: strengthError });
+      }
+      generatedPassword = supplied || generateTemporaryPassword();
+    }
 
-      if (user_id) {
+    let createdError: { status: number; message: string } | null = null;
+    let finalUserId = user_id ? Number(user_id) : 0;
+    const createdJudgeId = await prisma.$transaction(async (tx) => {
+
+      if (user_id !== undefined && user_id !== null && user_id !== '') {
+        if (!Number.isInteger(finalUserId) || finalUserId <= 0) {
+          createdError = { status: 400, message: 'Invalid user_id' };
+          return;
+        }
         const user = await tx.user.findUnique({ where: { id: finalUserId }, select: { id: true, role: true } });
-        if (!user) throw new Error('User not found');
-        if (user.role !== 'judge') throw new Error('Only existing judge accounts can be linked');
+        if (!user) {
+          createdError = { status: 404, message: 'User not found' };
+          return;
+        }
+        if (user.role !== 'judge') {
+          createdError = { status: 400, message: 'Only existing judge accounts can be linked' };
+          return;
+        }
 
         const existingJudge = await tx.judge.findUnique({ where: { user_id: finalUserId }, select: { id: true } });
-        if (existingJudge) throw new Error('User is already a judge');
+        if (existingJudge) {
+          createdError = { status: 409, message: 'User is already a judge' };
+          return;
+        }
       } else {
-        const pwd = password || 'Judge@123';
-        const hash = bcrypt.hashSync(pwd, 10);
+        const hash = await hashPassword(generatedPassword!);
         const createdUser = await tx.user.create({
           data: {
             username: String(username).trim(),
@@ -195,13 +218,24 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
         finalUserId = createdUser.id;
       }
 
-      if (!name) throw new Error('Judge name is required');
-      await tx.judge.create({
+      if (!name || !String(name).trim()) {
+        createdError = { status: 400, message: 'Judge name is required' };
+        return;
+      }
+      const createdJudge = await tx.judge.create({
         data: { user_id: finalUserId, name: String(name).trim(), email: email || null, phone: phone || null },
+        select: { id: true },
       });
       await logAction(req.user.id, 'CREATE', 'judges', String(finalUserId), `Created/Linked judge for user ${finalUserId}`, tx);
+      return createdJudge.id;
     });
-    res.status(201).json({ success: true });
+    if (createdError) return res.status((createdError as any).status).json({ error: (createdError as any).message });
+    res.status(201).json({
+      success: true,
+      id: createdJudgeId,
+      user_id: finalUserId,
+      ...(generatedPassword ? { temporary_password: generatedPassword } : {}),
+    });
   } catch (e: any) {
     if (isUniqueViolation(e)) return res.status(409).json({ error: 'Username or email already exists' });
     res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
@@ -214,18 +248,34 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
   const { name, email, phone, username } = req.body || {};
 
   try {
-    const judge = await prisma.judge.findUnique({ where: { id }, select: { user_id: true } });
+    const judge = await prisma.judge.findUnique({
+      where: { id },
+      select: { user_id: true, name: true, email: true, phone: true },
+    });
     if (!judge) return res.status(404).json({ error: 'Not found' });
+    if (name !== undefined && !String(name).trim()) {
+      return res.status(400).json({ error: 'Judge name cannot be empty' });
+    }
+
+    const nextEmail = email !== undefined ? (email ? String(email).trim() : null) : judge.email;
+    const nextPhone = phone !== undefined ? (phone ? String(phone).trim() : null) : judge.phone;
 
     await prisma.$transaction(async (tx) => {
       await tx.judge.update({
         where: { id },
-        data: { name, email: email ?? null, phone: phone ?? null },
+        data: {
+          name: name !== undefined ? String(name).trim() : judge.name,
+          email: nextEmail,
+          phone: nextPhone,
+        },
       });
-      if (username) {
+      if (username !== undefined || email !== undefined) {
         await tx.user.update({
           where: { id: judge.user_id },
-          data: { username, email: email ?? null },
+          data: {
+            ...(username ? { username: String(username).trim() } : {}),
+            ...(email !== undefined ? { email: nextEmail } : {}),
+          },
         });
       }
       await logAction(req.user.id, 'UPDATE', 'judges', String(id), `Updated judge ${id}`, tx);
@@ -263,19 +313,50 @@ router.post('/:id/assignments', authenticateToken, requireAdmin, async (req: any
   if (!Array.isArray(eventIds)) return res.status(400).json({ error: 'eventIds must be an array' });
   if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Judge not found' });
 
+  const cleanIds = Array.from(new Set(eventIds.map((e: any) => Number(e))));
+  if (cleanIds.some((eid) => !Number.isInteger(eid) || eid <= 0)) {
+    return res.status(400).json({ error: 'All eventIds must be valid positive integers' });
+  }
+
   try {
     const judge = await prisma.judge.findUnique({ where: { id }, select: { id: true } });
     if (!judge) return res.status(404).json({ error: 'Judge not found' });
 
-    await prisma.$transaction(async (tx) => {
-      await tx.judgeAssignment.deleteMany({ where: { judge_id: id } });
-      if (eventIds.length > 0) {
+    const outcome = await prisma.$transaction(async (tx) => {
+      const existingRows = await tx.judgeAssignment.findMany({
+        where: { judge_id: id },
+        select: { event_id: true },
+      });
+      const existingSet = new Set(existingRows.map((r) => r.event_id));
+      const targetSet = new Set(cleanIds);
+
+      const toRemove = existingRows.map((r) => r.event_id).filter((eid) => !targetSet.has(eid));
+      const toAdd = cleanIds.filter((eid) => !existingSet.has(eid));
+
+      for (const addId of toAdd) {
+        const count = await tx.judgeAssignment.count({ where: { event_id: addId } });
+        if (count >= 5) {
+          return { errorStatus: 400 as const, error: `Maximum 5 judges per event allowed (event ${addId})` };
+        }
+      }
+
+      if (toRemove.length > 0) {
+        await tx.judgeAssignment.deleteMany({
+          where: { judge_id: id, event_id: { in: toRemove } },
+        });
+      }
+      if (toAdd.length > 0) {
         await tx.judgeAssignment.createMany({
-          data: eventIds.map((eventId: any) => ({ judge_id: id, event_id: Number(eventId) })),
+          data: toAdd.map((event_id) => ({ judge_id: id, event_id })),
         });
       }
       await logAction(req.user.id, 'UPDATE', 'judge_assignments', String(id), `Updated assignments for judge ${id}`, tx);
+      return { ok: true as const };
     });
+
+    if ('errorStatus' in outcome && outcome.errorStatus) {
+      return res.status(outcome.errorStatus).json({ error: outcome.error });
+    }
     res.json({ success: true });
   } catch (e: any) {
     res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });

@@ -66,7 +66,9 @@ router.get('/', authenticateToken, async (req: any, res) => {
           SELECT s.id AS student_id, s.name AS student_name, s.chest_number, s.department_code,
                  COALESCE(SUM(r.points_awarded), 0)::int AS total_points
           FROM students s
+          JOIN users u ON u.id = s.user_id
           LEFT JOIN results r ON r.student_id = s.id AND r.finalized = true
+          WHERE u.is_active = true
           GROUP BY s.id, s.name, s.chest_number, s.department_code
           ORDER BY total_points DESC, s.name ASC
           LIMIT 5

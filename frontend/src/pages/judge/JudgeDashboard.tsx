@@ -9,9 +9,15 @@ import { Calendar, Edit3, CheckCircle, Trophy } from 'lucide-react';
 
 export function JudgeDashboard() {
   const { user } = useAuthStore();
-  const { data, isLoading } = useQuery({ queryKey: ['judge-dashboard'], queryFn: async () => (await api.get('/dashboard')).data });
+  const { data, isLoading, isError, refetch } = useQuery({ queryKey: ['judge-dashboard'], queryFn: async () => (await api.get('/dashboard')).data });
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load judge dashboard. Please try again.</p>
+      <button onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
 
   return (
     <div className="space-y-6">

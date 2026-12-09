@@ -23,7 +23,7 @@ export async function authenticateToken(req: any, res: Response, next: NextFunct
   if (!token) return res.status(401).json({ error: 'No token provided' });
   try {
     const decoded = jwt.verify(token, JWT_SECRET) as any;
-    const [session, user, tutor] = await Promise.all([
+    const [session, user, tutor, judge] = await Promise.all([
       prisma.session.findFirst({
         where: { id: String(decoded.jti), expires_at: { gt: BigInt(Date.now()) } },
         select: { user_id: true },
@@ -36,9 +36,18 @@ export async function authenticateToken(req: any, res: Response, next: NextFunct
         where: { user_id: Number(decoded.id) },
         select: { department_code: true, department_name: true, name: true },
       }),
+      prisma.judge.findUnique({
+        where: { user_id: Number(decoded.id) },
+        select: { is_active: true },
+      }),
     ]);
 
-    if (!session || session.user_id !== decoded.id || !user?.is_active) {
+    if (
+      !session ||
+      session.user_id !== decoded.id ||
+      !user?.is_active ||
+      (user.role === 'judge' && judge && !judge.is_active)
+    ) {
       return res.status(401).json({ error: 'Session expired or account disabled' });
     }
 
@@ -52,8 +61,14 @@ export async function authenticateToken(req: any, res: Response, next: NextFunct
       mustChangePassword: Boolean(user.must_change_password),
     };
 
-    if (user.role !== 'student' && user.must_change_password && !['/change-password', '/logout'].includes(req.path)) {
-      return res.status(403).json({ error: 'Change your password before continuing' });
+    if (
+      user.must_change_password &&
+      !(req.baseUrl === '/api/auth' && ['/change-password', '/logout', '/me'].includes(req.path))
+    ) {
+      return res.status(403).json({
+        error: 'Change your password before continuing',
+        code: 'MUST_CHANGE_PASSWORD',
+      });
     }
     next();
   } catch {
@@ -75,15 +90,18 @@ export const requireSuperAdmin = requireRole('superadmin');
 
 export const requireJudge = async (req: any, res: Response, next: NextFunction) => {
   if (!req.user || req.user.role !== 'judge') return res.status(403).json({ error: 'Forbidden' });
-  // The judge must complete their contact details before using judge features.
-  // Keep the self-profile endpoint accessible so they can finish setup.
-  if (req.path === '/my/profile') return next();
   try {
     const profile = await prisma.judge.findUnique({
       where: { user_id: Number(req.user.id) },
-      select: { name: true, email: true, phone: true },
+      select: { name: true, email: true, phone: true, is_active: true },
     });
-    if (!profile || !String(profile.name || '').trim() || !String(profile.email || '').trim() || !String(profile.phone || '').trim()) {
+    if (!profile || !profile.is_active) {
+      return res.status(401).json({ error: 'Session expired or account disabled' });
+    }
+    // The judge must complete their contact details before using judge features.
+    // Keep the self-profile endpoint accessible so they can finish setup.
+    if (req.path === '/my/profile') return next();
+    if (!String(profile.name || '').trim() || !String(profile.email || '').trim() || !String(profile.phone || '').trim()) {
       return res.status(403).json({
         error: 'Complete your judge profile (name, email and phone number) before continuing.',
         code: 'JUDGE_PROFILE_INCOMPLETE',

@@ -11,7 +11,8 @@ export function Pagination({ page, total, limit, onChange }: { page: number; tot
           <ChevronLeft size={16} />
         </button>
         {Array.from({ length: Math.min(5, pages) }, (_, i) => {
-          const p = Math.max(1, Math.min(page - 2 + i, pages - 4 + i));
+          const start = pages <= 5 ? 1 : Math.max(1, Math.min(page - 2, pages - 4));
+          const p = start + i;
           return <button key={p} onClick={() => onChange(p)} className={`w-8 h-8 rounded-lg text-sm ${p === page ? 'bg-indigo-600 text-white' : 'border border-gray-200 hover:bg-gray-50'}`}>{p}</button>;
         })}
         <button onClick={() => onChange(page + 1)} disabled={page === pages} className="p-1.5 rounded-lg border border-gray-200 disabled:opacity-40 hover:bg-gray-50">

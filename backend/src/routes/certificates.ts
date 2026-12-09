@@ -25,9 +25,20 @@ function serializeCertificate(c: any) {
   };
 }
 
-// Public certificate verification endpoint (no auth required, minimal safe fields only)
+// Public certificate verification endpoints (no auth required, minimal safe fields only)
+router.get('/verify', (_req, res) => {
+  res.status(400).json({ error: 'Certificate ID or verification code is required' });
+});
+
 router.get('/verify/:code', async (req, res) => {
-  const code = String(req.params.code || '').trim().toUpperCase();
+  const rawCode = String(req.params.code || '');
+  if (rawCode.length > 64) {
+    return res.status(400).json({ error: 'Certificate ID or verification code is too long' });
+  }
+  const code = rawCode.trim().toUpperCase();
+  if (!code) {
+    return res.status(400).json({ error: 'Certificate ID or verification code is required' });
+  }
   if (!/^[A-Z0-9-]{6,40}$/.test(code)) {
     return res.status(400).json({ error: 'Invalid certificate ID or verification code format' });
   }
@@ -75,12 +86,12 @@ router.get('/verify/:code', async (req, res) => {
       revoke_reason: cert.status === 'revoked' ? cert.revoke_reason || 'Revoked by administrator' : null,
       institution_name: inst?.value || 'Institution',
     });
-  } catch (e: any) {
-    res.status(500).json({ error: e.message });
+  } catch {
+    res.status(500).json({ error: 'Unable to verify certificate right now. Please try again later.' });
   }
 });
 
-router.get('/assets', authenticateToken, requireAdmin, async (_req, res) => {
+router.get('/assets', authenticateToken, async (_req, res) => {
   try {
     const rows = await prisma.systemSetting.findMany({
       where: { key: { in: [CERTIFICATE_ASSET_KEYS.signature, CERTIFICATE_ASSET_KEYS.template] } },
@@ -169,6 +180,9 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
   const eid = Number(eventId);
 
   try {
+    if (!Number.isInteger(sid) || sid <= 0 || !Number.isInteger(eid) || eid <= 0) {
+      return res.status(400).json({ error: 'Invalid studentId or eventId' });
+    }
     if (!['participation', 'first', 'second', 'third', 'special'].includes(certType)) {
       return res.status(400).json({ error: 'Invalid certificate type' });
     }
@@ -190,12 +204,6 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
       if (!matched) return res.status(400).json({ error: 'Certificate does not match the final result' });
     }
 
-    const dup = await prisma.certificate.findFirst({
-      where: { event_id: eid, student_id: sid, cert_type: certType },
-      select: { id: true },
-    });
-    if (dup) return res.status(409).json({ error: 'Certificate already issued' });
-
     const year = new Date().getFullYear();
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     let randomStr = '';
@@ -203,7 +211,13 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
     const cert_id = `CERT-${year}-${randomStr}`;
     const verification_code = generateVerificationCode(year);
 
-    const insertedId = await prisma.$transaction(async (tx) => {
+    const outcome = await prisma.$transaction(async (tx) => {
+      const dup = await tx.certificate.findFirst({
+        where: { event_id: eid, student_id: sid, cert_type: certType },
+        select: { id: true },
+      });
+      if (dup) return { conflict: true as const };
+
       const cert = await tx.certificate.create({
         data: {
           cert_id,
@@ -226,8 +240,11 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
           notes: `Issued ${certType} certificate`,
         },
       });
-      return cert.id;
+      return { conflict: false as const, id: cert.id };
     });
+
+    if (outcome.conflict) return res.status(409).json({ error: 'Certificate already issued' });
+    const insertedId = outcome.id;
 
     const studentUserId = await getStudentUserId(sid);
     if (studentUserId) {
@@ -391,8 +408,9 @@ router.get('/me', authenticateToken, requireStudent, async (req: any, res) => {
     if (!student) return res.status(404).json({ error: 'Student not found' });
 
     const { rows } = await pool.query(
-      `SELECT c.*, e.name AS event_name, cat.name AS category_name
+      `SELECT c.*, s.name AS student_name, s.chest_number, e.name AS event_name, cat.name AS category_name
        FROM certificates c
+       JOIN students s ON c.student_id = s.id
        JOIN events e ON c.event_id = e.id
        JOIN categories cat ON e.category_id = cat.id
        WHERE c.student_id = $1
@@ -421,8 +439,9 @@ router.get('/student/:studentId', authenticateToken, async (req: any, res) => {
     }
 
     const { rows } = await pool.query(
-      `SELECT c.*, e.name AS event_name, cat.name AS category_name
+      `SELECT c.*, s.name AS student_name, s.chest_number, e.name AS event_name, cat.name AS category_name
        FROM certificates c
+       JOIN students s ON c.student_id = s.id
        JOIN events e ON c.event_id = e.id
        JOIN categories cat ON e.category_id = cat.id
        WHERE c.student_id = $1`,

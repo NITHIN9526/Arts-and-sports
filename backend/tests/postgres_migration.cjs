@@ -114,11 +114,13 @@ test('duplicate PRN prevention, department management, concurrent users, SQLite-
   const chestSet = new Set(concurrentAdminCreates.map((r) => r.data.chest_number));
   assert.equal(chestSet.size, 8, 'Concurrent chest number generation must yield 8 unique chest numbers');
 
-  const concurrentLogins = await Promise.all(
-    ['admin1', 'superadmin', 'judge1', 'student001', 'student002'].map((u) =>
-      login(u, u.startsWith('student') ? '123' : u.startsWith('judge') ? 'Judge@123' : 'Admin@123')
-    )
-  );
+  const concurrentLogins = await Promise.all([
+    login('admin1', 'Admin@123'),
+    login('superadmin', 'Admin@123'),
+    login('judge1', 'Judge@123'),
+    login(concurrentAdminCreates[0].data.username, concurrentAdminCreates[0].data.temporary_password),
+    login(concurrentAdminCreates[1].data.username, concurrentAdminCreates[1].data.temporary_password),
+  ]);
   assert.equal(concurrentLogins.length, 5);
 
   // 4. Backup and Restore Integrity Test (pg_dump + pg_restore --list + pg_restore)

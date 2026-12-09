@@ -51,9 +51,13 @@ export default function TutorLogin() {
 
       login(issuedToken, authenticatedUser);
       toast.success(`Welcome, ${authenticatedUser.name}!`);
-      navigate('/tutor', { replace: true });
+      navigate(authenticatedUser.mustChangePassword ? '/change-password' : '/tutor', { replace: true });
     } catch (err: any) {
-      setError(err.response?.data?.error || 'Invalid tutor credentials. Please try again.');
+      if (!err?.response) {
+        setError('Unable to reach the server. Please check your connection and try again.');
+      } else {
+        setError(err.response?.data?.error || 'Invalid tutor credentials. Please try again.');
+      }
     } finally {
       setLoading(false);
     }

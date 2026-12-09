@@ -65,26 +65,57 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
 
     if (team_name) {
       const existingTeam = await prisma.groupRegistration.findFirst({
-        where: { event_id: eventId, team_name: { equals: String(team_name).trim(), mode: 'insensitive' } },
+        where: {
+          event_id: eventId,
+          status: { not: 'cancelled' },
+          team_name: { equals: String(team_name).trim(), mode: 'insensitive' },
+        },
         select: { id: true },
       });
       if (existingTeam) return res.status(400).json({ error: 'This team name is already taken for this event' });
     }
 
+    const hasBoys = /\bboys\b/i.test(event.name);
+    const hasGirls = /\bgirls\b/i.test(event.name);
+    if (hasBoys && !hasGirls && leader.gender !== 'male') {
+      return res.status(400).json({ error: 'This event is restricted to boys' });
+    }
+    if (hasGirls && !hasBoys && leader.gender !== 'female') {
+      return res.status(400).json({ error: 'This event is restricted to girls' });
+    }
+
     const existingReg = await prisma.eventRegistration.findUnique({
       where: { student_id_event_id: { student_id: leader.id, event_id: eventId } },
-      select: { id: true },
+      select: { id: true, status: true },
     });
-    if (existingReg) return res.status(400).json({ error: 'You are already registered or have a pending group for this event' });
+    if (existingReg && existingReg.status !== 'withdrawn') {
+      return res.status(400).json({ error: 'You are already registered or have a pending group for this event' });
+    }
 
-    const memberStudents: { id: number; name: string; prn: string; department_code: string | null; semester: number }[] = [];
+    const memberStudents: { id: number; name: string; prn: string; gender: string | null; department_code: string | null; semester: number }[] = [];
     for (const prn of prns) {
       const s = await prisma.student.findUnique({
         where: { prn: String(prn).trim() },
-        select: { id: true, name: true, prn: true, department_code: true, semester: true },
+        select: {
+          id: true,
+          name: true,
+          prn: true,
+          gender: true,
+          department_code: true,
+          semester: true,
+          user: { select: { is_active: true, approval_status: true } },
+        },
       });
-      if (!s) return res.status(400).json({ error: `No student found with PRN: ${prn}` });
+      if (!s || !s.user.is_active || s.user.approval_status !== 'approved') {
+        return res.status(400).json({ error: `No active approved student found with PRN: ${prn}` });
+      }
       if (s.id === leader.id) return res.status(400).json({ error: 'You cannot invite yourself' });
+      if (hasBoys && !hasGirls && s.gender !== 'male') {
+        return res.status(400).json({ error: `This event is restricted to boys (${s.name} is not eligible)` });
+      }
+      if (hasGirls && !hasBoys && s.gender !== 'female') {
+        return res.status(400).json({ error: `This event is restricted to girls (${s.name} is not eligible)` });
+      }
 
       if (event.allowed_semesters) {
         try {
@@ -119,22 +150,24 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
     for (const m of memberStudents) {
       const r = await prisma.eventRegistration.findUnique({
         where: { student_id_event_id: { student_id: m.id, event_id: eventId } },
-        select: { id: true },
+        select: { id: true, status: true },
       });
-      if (r) return res.status(400).json({ error: `${m.name} is already registered or has a pending invite for this event` });
+      if (r && r.status !== 'withdrawn') {
+        return res.status(400).json({ error: `${m.name} is already registered or has a pending invite for this event` });
+      }
     }
 
-    const currentCount = await prisma.eventRegistration.count({
-      where: {
-        event_id: eventId,
-        status: { not: 'withdrawn' },
-      },
-    });
-    if (currentCount + event.group_size > event.max_participants) {
-      return res.status(400).json({ error: 'Not enough spots available for your group' });
-    }
+    const txOutcome = await prisma.$transaction(async (tx) => {
+      const currentCount = await tx.eventRegistration.count({
+        where: {
+          event_id: eventId,
+          status: { not: 'withdrawn' },
+        },
+      });
+      if (currentCount + event.group_size > event.max_participants) {
+        return { errorStatus: 400 as const, error: 'Not enough spots available for your group' };
+      }
 
-    await prisma.$transaction(async (tx) => {
       const group = await tx.groupRegistration.create({
         data: {
           event_id: eventId,
@@ -147,17 +180,26 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
       await tx.groupMember.create({
         data: { group_id: group.id, student_id: leader.id, status: 'accepted' },
       });
-      await tx.eventRegistration.create({
-        data: { student_id: leader.id, event_id: eventId, group_reg_id: group.id, status: 'pending_group', approval_status: 'approved' },
+      await tx.eventRegistration.upsert({
+        where: { student_id_event_id: { student_id: leader.id, event_id: eventId } },
+        update: { group_reg_id: group.id, status: 'pending_group', approval_status: 'approved', registered_at: new Date() },
+        create: { student_id: leader.id, event_id: eventId, group_reg_id: group.id, status: 'pending_group', approval_status: 'approved' },
       });
 
       for (const m of memberStudents) {
         await tx.groupMember.create({ data: { group_id: group.id, student_id: m.id, status: 'pending' } });
-        await tx.eventRegistration.create({
-          data: { student_id: m.id, event_id: eventId, group_reg_id: group.id, status: 'pending_group', approval_status: 'approved' },
+        await tx.eventRegistration.upsert({
+          where: { student_id_event_id: { student_id: m.id, event_id: eventId } },
+          update: { group_reg_id: group.id, status: 'pending_group', approval_status: 'approved', registered_at: new Date() },
+          create: { student_id: m.id, event_id: eventId, group_reg_id: group.id, status: 'pending_group', approval_status: 'approved' },
         });
       }
+      return { ok: true as const };
     });
+
+    if ('errorStatus' in txOutcome && txOutcome.errorStatus) {
+      return res.status(txOutcome.errorStatus).json({ error: txOutcome.error });
+    }
 
     await logAction(req.user.id, 'CREATE', 'group_registrations', String(eventId), `Created group for event ${eventId}`);
     res.status(201).json({ success: true });
@@ -182,7 +224,7 @@ router.get('/my-invitations', authenticateToken, requireStudent, async (req: any
        JOIN events e ON gr.event_id = e.id
        JOIN categories c ON e.category_id = c.id
        JOIN students sl ON gr.leader_student_id = sl.id
-       WHERE gm.student_id = $1 AND gm.status = 'pending' AND gr.status = 'pending'`,
+       WHERE gm.student_id = $1 AND gm.status = 'pending' AND gr.status = 'pending' AND e.is_active = true`,
       [student.id]
     );
 
@@ -285,12 +327,11 @@ router.delete('/:groupId', authenticateToken, requireStudent, async (req: any, r
 
     await prisma.$transaction(async (tx) => {
       await tx.groupRegistration.update({ where: { id: group.id }, data: { status: 'cancelled' } });
-      const members = await tx.groupMember.findMany({ where: { group_id: group.id }, select: { student_id: true } });
       await tx.eventRegistration.deleteMany({
         where: {
           event_id: group.event_id,
-          student_id: { in: members.map((m) => m.student_id) },
-          status: 'pending_group',
+          group_reg_id: group.id,
+          status: { in: ['pending_group', 'registered'] },
         },
       });
     });

@@ -389,11 +389,9 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
       stuDeptParamList.push(department);
       dConds.push(`d.code = $${stuDeptParamList.length}`);
     }
-    let sMonthCond = '';
     let erMonthCond = '';
     if (month) {
       stuDeptParamList.push(month);
-      sMonthCond = `AND TO_CHAR(s.created_at, 'YYYY-MM') = $${stuDeptParamList.length}`;
       erMonthCond = `AND TO_CHAR(er.registered_at, 'YYYY-MM') = $${stuDeptParamList.length}`;
     }
     let erYearCond = '';
@@ -613,7 +611,7 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
                 COUNT(DISTINCT CASE WHEN ${ARTS_CATEGORY_SQL} THEN er.id END)::int AS arts_registrations,
                 COUNT(DISTINCT CASE WHEN ${SPORTS_CATEGORY_SQL} THEN er.id END)::int AS sports_registrations
          FROM departments d
-         LEFT JOIN students s ON s.department_code = d.code ${sMonthCond}
+         LEFT JOIN students s ON s.department_code = d.code
          LEFT JOIN users u ON u.id = s.user_id
          LEFT JOIN event_registrations er ON er.student_id = s.id
            AND er.status IN ('registered','confirmed')

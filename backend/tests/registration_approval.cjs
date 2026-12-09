@@ -45,15 +45,17 @@ test('immediate event registration without admin approval end-to-end', async () 
   // Seed judge contact details so requireJudge passes
   await pool.query("UPDATE judges SET email='judge1@example.test', phone='9000000001' WHERE user_id=(SELECT id FROM users WHERE username='judge1')");
 
-  // Create a tutor user via admin API (default password: Tutor@123)
+  // Create a tutor user via admin API (receives unique temporary password)
   const tutorRes = await request('/tutors', 'POST', { name: 'Tutor Test', username: 'tutor_test_che', department_code: 'CHE' }, admin);
   assert.equal(tutorRes.status, 201, JSON.stringify(tutorRes.data));
-  const tutorLogin = await request('/auth/login', 'POST', { username: 'tutor_test_che', password: 'Tutor@123' });
+  const tutorTempPw = tutorRes.data.temporary_password;
+  assert.ok(tutorTempPw);
+  const tutorLogin = await request('/auth/login', 'POST', { username: 'tutor_test_che', password: tutorTempPw });
   assert.equal(tutorLogin.status, 200, JSON.stringify(tutorLogin.data));
   assert.equal(tutorLogin.data.user.mustChangePassword, 1);
   const tutor = tutorLogin.data.token;
   const tutorPasswordChange = await request('/auth/change-password', 'POST', {
-    currentPassword: 'Tutor@123',
+    currentPassword: tutorTempPw,
     newPassword: 'TutorTest@12345',
   }, tutor);
   assert.equal(tutorPasswordChange.status, 200, JSON.stringify(tutorPasswordChange.data));
@@ -70,7 +72,7 @@ test('immediate event registration without admin approval end-to-end', async () 
      LIMIT 4`
   );
   assert.ok(studentRows.length >= 3, 'Need at least 3 seeded students');
-  await pool.query(`UPDATE users SET password_hash = $1 WHERE id = ANY($2::int[])`, [
+  await pool.query(`UPDATE users SET password_hash = $1, must_change_password = false WHERE id = ANY($2::int[])`, [
     hash,
     studentRows.map((r) => r.user_id),
   ]);

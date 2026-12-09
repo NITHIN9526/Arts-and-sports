@@ -1,5 +1,4 @@
 import express from 'express';
-import bcrypt from 'bcryptjs';
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { prisma, pool, formatDateOnly, isUniqueViolation, isRosterLockedError } from '../db/database';
@@ -7,6 +6,7 @@ import { authenticateToken, requireStudentManager, requireStudent } from '../mid
 import { logAction } from '../middleware/audit';
 import { DEPARTMENTS, getBranchClassification, generateChestNumber } from '../lib/studentLogic';
 import { invalidateCachePrefix } from '../lib/cache';
+import { generateTemporaryPassword, hashPassword } from '../lib/security';
 
 const router = express.Router();
 
@@ -87,19 +87,21 @@ async function getStudentHistoricalSummary(
   return { ...counts, totalHistoricalRecords };
 }
 
-router.get('/next-chest', authenticateToken, requireStudentManager, async (_req, res) => {
+router.get('/next-chest', authenticateToken, requireStudentManager, async (req: any, res) => {
   try {
-    const last = await prisma.student.findFirst({
-      where: { chest_number: { not: null } },
-      orderBy: { chest_number: 'desc' },
-      select: { chest_number: true },
+    const queryDept =
+      (typeof req.query.department === 'string' && req.query.department.trim()) ||
+      (typeof req.query.class_course === 'string' && req.query.class_course.trim()) ||
+      '';
+    const deptCode = req.user.role === 'tutor' ? req.user.departmentCode : queryDept.toUpperCase() || 'CHE';
+    const semInt = Math.max(1, Math.min(6, parseInt(String(req.query.semester || '1'), 10) || 1));
+    const seq = await prisma.chestNumberSequence.findUnique({
+      where: { department_code_semester: { department_code: deptCode, semester: semInt } },
+      select: { last_sequence: true },
     });
-    let nextNum = 1;
-    if (last?.chest_number && last.chest_number.startsWith('C')) {
-      const numPart = parseInt(last.chest_number.substring(1), 10);
-      if (!isNaN(numPart)) nextNum = numPart + 1;
-    }
-    const nextChest = 'C' + String(nextNum).padStart(3, '0');
+    const nextNum = (seq?.last_sequence || 0) + 1;
+    const prefix = `${deptCode}S${semInt}`;
+    const nextChest = `${prefix}${String(nextNum).padStart(3, '0')}`;
     res.json({ chest_number: nextChest });
   } catch (e: any) {
     res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
@@ -108,7 +110,10 @@ router.get('/next-chest', authenticateToken, requireStudentManager, async (_req,
 
 router.get('/export/csv', authenticateToken, requireStudentManager, async (req: any, res) => {
   try {
-    const deptFilter = req.user.departmentCode || null;
+    if (req.user.role === 'tutor' && !req.user.departmentCode) {
+      return res.status(403).json({ error: 'Tutor department is not configured' });
+    }
+    const deptFilter = req.user.role === 'tutor' ? req.user.departmentCode : null;
     const { rows: students } = await pool.query(
       `SELECT s.*, u.username, CASE WHEN u.is_active THEN 1 ELSE 0 END AS is_active
        FROM students s
@@ -129,8 +134,10 @@ router.get('/export/csv', authenticateToken, requireStudentManager, async (req: 
 
     students.forEach((s) => {
       const row = headers.map((h) => {
-        const val = s[h] ?? '';
-        return `"${String(val).replace(/"/g, '""')}"`;
+        const raw = s[h] ?? '';
+        const str = String(raw);
+        const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+        return `"${safe.replace(/"/g, '""')}"`;
       });
       res.write(row.join(',') + '\n');
     });
@@ -169,10 +176,10 @@ router.get('/me', authenticateToken, requireStudent, async (req: any, res) => {
         [student.id]
       ),
       pool.query(
-        `SELECT c.cert_id, e.name AS event_name, c.cert_type, c.issued_at
+        `SELECT c.cert_id, c.verification_code, c.status, e.name AS event_name, c.cert_type, c.issued_at
          FROM certificates c
          JOIN events e ON c.event_id = e.id
-         WHERE c.student_id = $1`,
+         WHERE c.student_id = $1 AND c.status = 'valid'`,
         [student.id]
       ),
       pool.query(
@@ -270,10 +277,10 @@ router.get('/:id', authenticateToken, async (req: any, res) => {
         [student.id]
       ),
       pool.query(
-        `SELECT c.cert_id, e.name AS event_name, c.cert_type, c.issued_at
+        `SELECT c.cert_id, c.verification_code, c.status, e.name AS event_name, c.cert_type, c.issued_at
          FROM certificates c
          JOIN events e ON c.event_id = e.id
-         WHERE c.student_id = $1`,
+         WHERE c.student_id = $1 AND c.status = 'valid'`,
         [student.id]
       ),
     ]);
@@ -403,7 +410,8 @@ router.post('/', authenticateToken, requireStudentManager, async (req: any, res)
       return res.status(409).json({ error: `Duplicate PRN: "${cleanPrn}" is already assigned to another student` });
     }
 
-    const hash = bcrypt.hashSync('123', 10);
+    const temporaryPassword = generateTemporaryPassword();
+    const hash = await hashPassword(temporaryPassword);
     const year = new Date().getFullYear();
 
     const created = await prisma.$transaction(async (tx) => {
@@ -413,7 +421,7 @@ router.post('/', authenticateToken, requireStudentManager, async (req: any, res)
       const baseUser = cleanName.split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '') || 'student';
       const tempUsername = `__stu_${randomUUID()}`;
       const uRes = await tx.user.create({
-        data: { username: tempUsername, password_hash: hash, role: 'student', must_change_password: false },
+        data: { username: tempUsername, password_hash: hash, role: 'student', must_change_password: true },
       });
 
       const seq = String(uRes.id).padStart(3, '0');
@@ -451,7 +459,7 @@ router.post('/', authenticateToken, requireStudentManager, async (req: any, res)
     });
 
     invalidateCachePrefix('points:');
-    res.status(201).json({ success: true, ...created });
+    res.status(201).json({ success: true, ...created, temporary_password: temporaryPassword });
   } catch (e: any) {
     if (isUniqueViolation(e)) {
       return res.status(409).json({ error: 'Duplicate PRN, admission number, or username already exists' });
@@ -478,32 +486,53 @@ router.put('/:id', authenticateToken, requireStudentManager, async (req: any, re
   if (email !== undefined && email !== null && String(email).trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim())) {
     return res.status(400).json({ error: 'Invalid email address format' });
   }
-  const semInt = semester !== undefined ? parseInt(semester, 10) : 1;
-  if (semester !== undefined && (isNaN(semInt) || semInt < 1 || semInt > 6)) {
+  const hasSemester = semester !== undefined && semester !== null && semester !== '';
+  const parsedSem = hasSemester ? parseInt(String(semester), 10) : undefined;
+  if (hasSemester && (parsedSem === undefined || isNaN(parsedSem) || parsedSem < 1 || parsedSem > 6)) {
     return res.status(400).json({ error: 'Semester must be between 1 and 6' });
   }
 
-  const deptCode = class_course?.toUpperCase() || 'CHE';
-  const officialDept =
-    (await prisma.department.findUnique({ where: { code: deptCode }, select: { code: true, name: true } })) ||
-    DEPARTMENTS.find((d) => d.code === deptCode) ||
-    DEPARTMENTS[0];
-  const { branchCode, branchName } = getBranchClassification(officialDept.code, semInt || 1);
+  const hasDept = typeof class_course === 'string' && class_course.trim().length > 0;
+  const requestedDeptCode = hasDept ? class_course.trim().toUpperCase() : undefined;
+  const requestedDept = requestedDeptCode
+    ? (await prisma.department.findUnique({ where: { code: requestedDeptCode }, select: { code: true, name: true } })) ||
+      DEPARTMENTS.find((d) => d.code === requestedDeptCode)
+    : undefined;
+  if (hasDept && !requestedDept) {
+    return res.status(400).json({ error: 'Select a valid department' });
+  }
 
   try {
     const outcome = await prisma.$transaction(async (tx) => {
       const student = await tx.student.findUnique({
         where: { id },
-        select: { user_id: true, department_code: true, semester: true, chest_number: true },
+        select: { user_id: true, department_code: true, department_name: true, semester: true, chest_number: true },
       });
       if (!student) return { status: 404 as const, error: 'Not found' };
-      if (req.user.role === 'tutor' && (student.department_code !== req.user.departmentCode || deptCode !== req.user.departmentCode)) {
+
+      const targetDeptCode = requestedDept?.code || student.department_code || DEPARTMENTS[0].code;
+      const targetDeptObj =
+        requestedDept ||
+        (student.department_code
+          ? (await tx.department.findUnique({ where: { code: student.department_code }, select: { code: true, name: true } })) ||
+            DEPARTMENTS.find((d) => d.code === student.department_code) || {
+              code: student.department_code,
+              name: student.department_name || student.department_code,
+            }
+          : DEPARTMENTS[0]);
+      const finalSemester = parsedSem ?? student.semester ?? 1;
+      const { branchCode, branchName } = getBranchClassification(targetDeptObj.code, finalSemester);
+
+      if (
+        req.user.role === 'tutor' &&
+        (student.department_code !== req.user.departmentCode || targetDeptCode !== req.user.departmentCode)
+      ) {
         return { status: 403 as const, error: 'You can only manage students in your assigned department' };
       }
 
       let finalChestNumber = student.chest_number;
-      if (student.department_code !== officialDept.code || student.semester !== semInt) {
-        finalChestNumber = await generateChestNumber(officialDept.code, semInt || 1, tx);
+      if (student.department_code !== targetDeptObj.code || student.semester !== finalSemester) {
+        finalChestNumber = await generateChestNumber(targetDeptObj.code, finalSemester, tx);
       }
 
       await tx.student.update({
@@ -512,12 +541,12 @@ router.put('/:id', authenticateToken, requireStudentManager, async (req: any, re
           name: cleanName,
           prn: cleanPrn,
           admission_number: admission_number || null,
-          department_code: officialDept.code,
-          department_name: officialDept.name,
+          department_code: targetDeptObj.code,
+          department_name: targetDeptObj.name,
           branch_code: branchCode,
           branch_name: branchName,
           division: division || null,
-          semester: semInt || 1,
+          semester: finalSemester,
           gender: gender || null,
           date_of_birth: parseOptionalDate(date_of_birth),
           phone: phone || null,
@@ -686,13 +715,22 @@ router.post('/:id/reset-password', authenticateToken, requireStudentManager, asy
     if (req.user.role === 'tutor' && student.department_code !== req.user.departmentCode) {
       return res.status(403).json({ error: 'You can only manage students in your assigned department' });
     }
-    const hash = await bcrypt.hash('123', 10);
+    const temporaryPassword = generateTemporaryPassword();
+    const hash = await hashPassword(temporaryPassword);
     await prisma.$transaction([
-      prisma.user.update({ where: { id: student.user_id }, data: { password_hash: hash, must_change_password: true } }),
+      prisma.user.update({
+        where: { id: student.user_id },
+        data: {
+          password_hash: hash,
+          must_change_password: true,
+          failed_login_attempts: 0,
+          locked_until: null,
+        },
+      }),
       prisma.session.deleteMany({ where: { user_id: student.user_id } }),
     ]);
     await logAction(req.user.id, 'UPDATE', 'users', student.user_id.toString(), 'Reset student password');
-    res.json({ success: true });
+    res.json({ success: true, temporary_password: temporaryPassword });
   } catch (e: any) {
     res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
@@ -842,10 +880,23 @@ router.post('/import', authenticateToken, requireStudentManager, async (req: any
 
   try {
     const validated = await validateImportRows(students, req.user);
-    const hash = await bcrypt.hash('123', 10);
     const year = new Date().getFullYear();
 
+    const rowCredentials = new Map<number, { tempPassword: string; hash: string }>();
+    const newRows = validated.filter((r) => r.status === 'valid_new');
+    for (let i = 0; i < newRows.length; i += 10) {
+      const chunk = newRows.slice(i, i + 10);
+      await Promise.all(
+        chunk.map(async (row) => {
+          const tempPassword = generateTemporaryPassword();
+          const hash = await hashPassword(tempPassword);
+          rowCredentials.set(row.rowNumber, { tempPassword, hash });
+        })
+      );
+    }
+
     const errors: { rowNumber: number; prn: string; name: string; reason: string }[] = [];
+    const generatedCredentials: { name: string; prn: string; username: string; chest_number: string; temporary_password: string }[] = [];
     let created = 0;
     let updated = 0;
     let skipped = 0;
@@ -872,11 +923,17 @@ router.post('/import', authenticateToken, requireStudentManager, async (req: any
             const { branchCode, branchName } = getBranchClassification(row.department_code, row.semester);
             const cur = await tx.student.findUnique({ where: { id: row.existing_student_id } });
             if (cur) {
+              const deptChanged = cur.department_code !== row.department_code;
+              const semChanged = cur.semester !== row.semester;
+              const nextChest =
+                deptChanged || semChanged ? await generateChestNumber(row.department_code, row.semester, tx) : cur.chest_number;
               await tx.student.update({
                 where: { id: row.existing_student_id },
                 data: {
                   name: row.name,
                   admission_number: row.admission_number ?? cur.admission_number,
+                  department_code: row.department_code,
+                  department_name: row.department_name,
                   division: row.division ?? cur.division,
                   semester: row.semester,
                   gender: row.gender ?? cur.gender,
@@ -884,6 +941,7 @@ router.post('/import', authenticateToken, requireStudentManager, async (req: any
                   email: row.email ?? cur.email,
                   branch_code: branchCode,
                   branch_name: branchName,
+                  chest_number: nextChest,
                 },
               });
               updated++;
@@ -894,14 +952,15 @@ router.post('/import', authenticateToken, requireStudentManager, async (req: any
           const { branchCode, branchName } = getBranchClassification(row.department_code, row.semester);
           const chestNumber = await generateChestNumber(row.department_code, row.semester, tx);
           const baseUser = row.name.split(' ')[0].toLowerCase().replace(/[^a-z0-9]/g, '') || 'student';
+          const creds = rowCredentials.get(row.rowNumber)!;
 
           const tempUser = await tx.user.create({
             data: {
               username: `__imp_${randomUUID()}`,
               email: row.email,
-              password_hash: hash,
+              password_hash: creds.hash,
               role: 'student',
-              must_change_password: false,
+              must_change_password: true,
             },
           });
 
@@ -935,6 +994,13 @@ router.post('/import', authenticateToken, requireStudentManager, async (req: any
               chest_number: chestNumber,
             },
           });
+          generatedCredentials.push({
+            name: row.name,
+            prn: row.prn,
+            username,
+            chest_number: chestNumber,
+            temporary_password: creds.tempPassword,
+          });
           created++;
         }
 
@@ -950,7 +1016,7 @@ router.post('/import', authenticateToken, requireStudentManager, async (req: any
       { timeout: 60000 }
     );
 
-    res.json({ created, updated, skipped, errors });
+    res.json({ created, updated, skipped, errors, generatedCredentials });
   } catch (e: any) {
     res.status(isUniqueViolation(e) ? 409 : 500).json({ error: e.message });
   }

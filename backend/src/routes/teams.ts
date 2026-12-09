@@ -343,20 +343,20 @@ router.post('/', authenticateToken, async (req: any, res) => {
     const cleanSport = sport.trim();
     const cleanName = name.trim();
 
-    const { rows: conflictRows } = await pool.query(
-      `SELECT t.name
-       FROM sports_team_members tm
-       JOIN sports_teams t ON t.id = tm.team_id
-       WHERE tm.student_id = $1 AND tm.status = 'accepted' AND t.status = 'active' AND LOWER(t.sport) = LOWER($2)`,
-      [captain.id, cleanSport]
-    );
-    if (conflictRows[0]) {
-      return res.status(409).json({
-        error: `${captain.name} is already a member of active ${cleanSport} team "${conflictRows[0].name}"`,
-      });
-    }
+    const txOutcome = await prisma.$transaction(async (tx) => {
+      const conflictRows: Array<{ name: string }> = await tx.$queryRaw`
+        SELECT t.name
+        FROM sports_team_members tm
+        JOIN sports_teams t ON t.id = tm.team_id
+        WHERE tm.student_id = ${captain.id} AND tm.status = 'accepted' AND t.status = 'active' AND LOWER(t.sport) = LOWER(${cleanSport})
+      `;
+      if (conflictRows[0]) {
+        return {
+          errorStatus: 409 as const,
+          error: `${captain.name} is already a member of active ${cleanSport} team "${conflictRows[0].name}"`,
+        };
+      }
 
-    const createdId = await prisma.$transaction(async (tx) => {
       const team = await tx.sportsTeam.create({
         data: {
           name: cleanName,
@@ -382,8 +382,13 @@ router.post('/', authenticateToken, async (req: any, res) => {
       });
 
       await logAction(req.user.id, 'CREATE', 'sports_teams', String(team.id), `Created ${cleanSport} team ${cleanName} (${deptCode})`, tx);
-      return team.id;
+      return { id: team.id };
     });
+
+    if ('errorStatus' in txOutcome && txOutcome.errorStatus) {
+      return res.status(txOutcome.errorStatus).json({ error: txOutcome.error });
+    }
+    const createdId = txOutcome.id;
 
     if (req.user.role !== 'student' && captain.user_id !== req.user.id) {
       await createNotification({
@@ -416,6 +421,7 @@ router.post('/', authenticateToken, async (req: any, res) => {
 
 router.put('/:id', authenticateToken, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Team not found' });
   try {
     const team = await prisma.sportsTeam.findUnique({ where: { id } });
     if (!team) return res.status(404).json({ error: 'Team not found' });
@@ -467,6 +473,39 @@ router.put('/:id', authenticateToken, async (req: any, res) => {
         ? status
         : team.status;
 
+    if (nextStatus === 'inactive' && team.status === 'active') {
+      const inActiveTournament = await prisma.tournamentTeam.findFirst({
+        where: {
+          team_id: team.id,
+          status: 'registered',
+          tournament: { status: { in: ['draft', 'registration_open', 'ongoing'] } },
+        },
+        select: { id: true },
+      });
+      if (inActiveTournament) {
+        return res.status(409).json({ error: 'Withdraw the team from active tournaments before deactivating it' });
+      }
+    }
+    if (nextStatus === 'active' && team.status !== 'active') {
+      const conflicts: Array<{ student_name: string; team_name: string }> = await pool
+        .query(
+          `SELECT s.name AS student_name, t2.name AS team_name
+           FROM sports_team_members tm1
+           JOIN students s ON s.id = tm1.student_id
+           JOIN sports_team_members tm2 ON tm2.student_id = tm1.student_id AND tm2.team_id != tm1.team_id AND tm2.status = 'accepted'
+           JOIN sports_teams t2 ON t2.id = tm2.team_id AND t2.status = 'active' AND LOWER(t2.sport) = LOWER($2)
+           WHERE tm1.team_id = $1 AND tm1.status = 'accepted'
+           LIMIT 1`,
+          [team.id, team.sport]
+        )
+        .then((r) => r.rows);
+      if (conflicts[0]) {
+        return res.status(409).json({
+          error: `${conflicts[0].student_name} already belongs to active ${team.sport} team "${conflicts[0].team_name}"`,
+        });
+      }
+    }
+
     await prisma.$transaction(async (tx) => {
       await tx.sportsTeam.update({
         where: { id: team.id },
@@ -490,6 +529,7 @@ router.put('/:id', authenticateToken, async (req: any, res) => {
       }
       await logAction(req.user.id, 'UPDATE', 'sports_teams', String(team.id), `Updated team ${nextName}`, tx);
     });
+    invalidateCachePrefix('points:');
 
     if (newCaptainUserId && nextCaptainId !== team.captain_student_id) {
       await createNotification({
@@ -772,13 +812,18 @@ router.delete('/:id/members/:studentId', authenticateToken, async (req: any, res
 
 router.delete('/:id', authenticateToken, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Team not found' });
   try {
     const team = await prisma.sportsTeam.findUnique({ where: { id } });
     if (!team) return res.status(404).json({ error: 'Team not found' });
     if (!(await canManageTeam(req.user, team))) return res.status(403).json({ error: 'Forbidden' });
 
     const inTournament = await prisma.tournamentTeam.findFirst({
-      where: { team_id: team.id, status: 'registered' },
+      where: {
+        team_id: team.id,
+        status: 'registered',
+        tournament: { status: { in: ['draft', 'registration_open', 'ongoing'] } },
+      },
       select: { id: true },
     });
     if (inTournament) {
@@ -786,7 +831,10 @@ router.delete('/:id', authenticateToken, async (req: any, res) => {
     }
 
     const memberUserIds = await getTeamMemberUserIds(team.id);
-    await prisma.sportsTeam.update({ where: { id: team.id }, data: { status: 'inactive' } });
+    await prisma.$transaction(async (tx) => {
+      await tx.sportsTeam.update({ where: { id: team.id }, data: { status: 'inactive' } });
+      await logAction(req.user.id, 'DEACTIVATE', 'sports_teams', String(team.id), `Deactivated team ${team.name}`, tx);
+    });
 
     await notifyUsers(memberUserIds, {
       type: 'team_disbanded',
@@ -797,7 +845,6 @@ router.delete('/:id', authenticateToken, async (req: any, res) => {
       entityId: team.id,
     });
 
-    await logAction(req.user.id, 'DEACTIVATE', 'sports_teams', String(team.id), `Deactivated team ${team.name}`);
     invalidateCachePrefix('points:');
     res.json({ success: true });
   } catch (e: any) {

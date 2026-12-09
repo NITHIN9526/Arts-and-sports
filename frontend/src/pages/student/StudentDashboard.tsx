@@ -22,7 +22,7 @@ export function StudentDashboard() {
   const queryClient = useQueryClient();
   const [timelineLimit, setTimelineLimit] = useState(8);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['student-dashboard'],
     queryFn: async () => (await api.get('/dashboard')).data,
   });
@@ -46,6 +46,12 @@ export function StudentDashboard() {
   });
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load dashboard. Please try again.</p>
+      <button onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
 
   const summary = data?.registrationsSummary || { approved: 0, pending: 0, rejected: 0, total: 0 };
   const timelineItems: any[] = timelineRes?.data || [];

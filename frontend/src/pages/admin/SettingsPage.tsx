@@ -17,14 +17,28 @@ export function SettingsPage() {
 
   useEffect(() => {
     api.get('/settings').then(res => {
-      if (res.data) setSettings(prev => ({ ...prev, ...res.data }));
-    }).catch(() => {});
+      if (res.data) {
+        setSettings(prev => ({
+          institution_name: res.data.institution_name ?? prev.institution_name,
+          academic_year: res.data.academic_year ?? prev.academic_year,
+          default_team_max_members: res.data.default_team_max_members ?? prev.default_team_max_members,
+          allow_team_leave: res.data.allow_team_leave ?? prev.allow_team_leave,
+          allow_student_self_register: res.data.allow_student_self_register ?? prev.allow_student_self_register,
+        }));
+      }
+    }).catch(() => toast.error('Failed to load settings'));
   }, []);
 
   const handleSave = async () => {
     setLoading(true);
     try {
-      await api.put('/settings', settings);
+      await api.put('/settings', {
+        institution_name: settings.institution_name,
+        academic_year: settings.academic_year,
+        default_team_max_members: settings.default_team_max_members,
+        allow_team_leave: settings.allow_team_leave,
+        allow_student_self_register: settings.allow_student_self_register,
+      });
       toast.success('Settings saved');
     } catch {
       toast.error('Failed to save settings');
@@ -92,7 +106,7 @@ export function SettingsPage() {
 
       <div className="card space-y-3">
         <h3 className="font-bold text-lg flex items-center gap-2"><Database size={18} /> Database Backup</h3>
-        <p className="text-sm text-gray-600">Create a safe hot backup snapshot of the SQLite database inside <code>backend/data/backups/</code>.</p>
+        <p className="text-sm text-gray-600">Create a safe database backup snapshot inside <code>backend/data/backups/</code>.</p>
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" onClick={handleBackup} disabled={backingUp} className="btn-secondary">
             {backingUp ? 'Backing up...' : 'Create Backup Now'}

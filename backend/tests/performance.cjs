@@ -198,7 +198,7 @@ test('cache headers, automatic cache invalidation, optional pagination, and data
 
   const analyticsRes = await request('/dashboard/admin-analytics', 'GET', undefined, admin);
   assert.equal(analyticsRes.status, 200);
-  assert.ok(analyticsRes.data.kpis.totalStudents.value >= 1000);
+  assert.ok(analyticsRes.data.overview.totalRegisteredStudents.value >= 1000);
 
   const dashRes = await request('/dashboard', 'GET', undefined, admin);
   assert.equal(dashRes.status, 200);

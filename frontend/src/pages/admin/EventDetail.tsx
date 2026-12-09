@@ -81,7 +81,7 @@ export function EventDetail() {
   const queryClient = useQueryClient();
   const [showEdit, setShowEdit] = useState(false);
 
-  const { data: event, isLoading: eventLoading } = useQuery({
+  const { data: event, isLoading: eventLoading, isError: eventError, refetch } = useQuery({
     queryKey: ['event', id], queryFn: async () => (await api.get(`/events/${id}`)).data as Event
   });
 
@@ -128,6 +128,7 @@ export function EventDetail() {
   });
 
   if (eventLoading || partsLoading) return <LoadingSpinner />;
+  if (eventError) return <div className="card text-center py-8 space-y-3"><p className="text-red-600 font-medium">Failed to load event details.</p><button onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button></div>;
   if (!event) return <div>Event not found</div>;
 
   const isGroup = (event.group_size || 1) > 1;
@@ -137,7 +138,7 @@ export function EventDetail() {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <button onClick={() => navigate('..')} className="p-2 bg-white rounded-lg border shadow-sm hover:bg-gray-50"><ArrowLeft size={20} /></button>
+        <button onClick={() => navigate('..', { relative: 'path' })} className="p-2 bg-white rounded-lg border shadow-sm hover:bg-gray-50"><ArrowLeft size={20} /></button>
         <div className="flex-1 flex items-center gap-3 flex-wrap">
           <h2 className="text-2xl font-bold">{event.name}</h2>
           {isGroup && (

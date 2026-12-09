@@ -227,27 +227,39 @@ export function EventCalendarPage() {
 
       {/* Filters */}
       <div className="card !p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="relative">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search title or venue..." className="form-input pl-9" />
+        <div>
+          <label htmlFor="calendar-search" className="block text-xs font-semibold text-gray-600 mb-1">Search</label>
+          <div className="relative">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+            <input id="calendar-search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search title or venue..." className="form-input pl-9" />
+          </div>
         </div>
-        <select value={eventType} onChange={e => setEventType(e.target.value)} className="form-input">
-          <option value="">All Activity Types</option>
-          <option value="arts">Arts Events</option>
-          <option value="sports">Sports Events</option>
-          <option value="track">Track & Field</option>
-          <option value="tournament">Sports Tournaments</option>
-          <option value="deadline">Registration Deadlines</option>
-          <option value="general">General</option>
-        </select>
-        <select value={department} onChange={e => setDepartment(e.target.value)} className="form-input">
-          <option value="">All Departments</option>
-          {DEPARTMENTS.map(d => <option key={d.code} value={d.code}>{d.code} - {d.name}</option>)}
-        </select>
-        <input type="date" value={dateFilter} onChange={e => {
-          setDateFilter(e.target.value);
-          if (e.target.value) setCursorDate(new Date(e.target.value + 'T00:00:00'));
-        }} className="form-input" />
+        <div>
+          <label htmlFor="calendar-type" className="block text-xs font-semibold text-gray-600 mb-1">Activity Type</label>
+          <select id="calendar-type" value={eventType} onChange={e => setEventType(e.target.value)} className="form-input">
+            <option value="">All Activity Types</option>
+            <option value="arts">Arts Events</option>
+            <option value="sports">Sports Events</option>
+            <option value="track">Track & Field</option>
+            <option value="tournament">Sports Tournaments</option>
+            <option value="deadline">Registration Deadlines</option>
+            <option value="general">General</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="calendar-dept" className="block text-xs font-semibold text-gray-600 mb-1">Department</label>
+          <select id="calendar-dept" value={department} onChange={e => setDepartment(e.target.value)} className="form-input">
+            <option value="">All Departments</option>
+            {DEPARTMENTS.map(d => <option key={d.code} value={d.code}>{d.code} - {d.name}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="calendar-date" className="block text-xs font-semibold text-gray-600 mb-1">Jump to Date</label>
+          <input id="calendar-date" type="date" value={dateFilter} onChange={e => {
+            setDateFilter(e.target.value);
+            if (e.target.value) setCursorDate(new Date(e.target.value + 'T00:00:00'));
+          }} className="form-input" />
+        </div>
       </div>
 
       {view !== 'agenda' && (

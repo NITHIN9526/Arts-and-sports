@@ -44,13 +44,16 @@ test('department leaderboard, activity timeline, calendar, certificate verificat
   const judge1 = await login('judge1', 'Judge@123');
   await pool.query("UPDATE judges SET email='j1@test.local', phone='9000000001' WHERE user_id=(SELECT id FROM users WHERE username='judge1')");
 
-  assert.equal((await request('/tutors', 'POST', { name: 'Tutor CHE', username: 'tutor_che_enh', department_code: 'CHE' }, admin)).status, 201);
-  const tutorLogin = await request('/auth/login', 'POST', { username: 'tutor_che_enh', password: 'Tutor@123' });
+  const tutorRes = await request('/tutors', 'POST', { name: 'Tutor CHE', username: 'tutor_che_enh', department_code: 'CHE' }, admin);
+  assert.equal(tutorRes.status, 201);
+  const tutorTempPw = tutorRes.data.temporary_password;
+  assert.ok(tutorTempPw);
+  const tutorLogin = await request('/auth/login', 'POST', { username: 'tutor_che_enh', password: tutorTempPw });
   assert.equal(tutorLogin.status, 200, JSON.stringify(tutorLogin.data));
   assert.equal(tutorLogin.data.user.mustChangePassword, 1);
   const tutorChe = tutorLogin.data.token;
   const tutorPasswordChange = await request('/auth/change-password', 'POST', {
-    currentPassword: 'Tutor@123',
+    currentPassword: tutorTempPw,
     newPassword: 'TutorTest@12345',
   }, tutorChe);
   assert.equal(tutorPasswordChange.status, 200, JSON.stringify(tutorPasswordChange.data));
@@ -104,9 +107,24 @@ test('department leaderboard, activity timeline, calendar, certificate verificat
   assert.equal((await request('/students/bulk-update', 'POST', { studentIds: [aliceRow.id, charlieRow.id], division: 'B' }, tutorChe)).status, 403);
   assert.equal((await request('/students/bulk-update', 'POST', { studentIds: [aliceRow.id, bobRow.id], division: 'A' }, tutorChe)).status, 200);
 
-  const tokAlice = await login(aliceRow.username, '123');
-  const tokBob = await login(bobRow.username, '123');
-  const tokCharlie = await login(charlieRow.username, '123');
+  const aliceCred = (importRes.data.generatedCredentials || []).find((c) => c.username === aliceRow.username);
+  const bobCred = (importRes.data.generatedCredentials || []).find((c) => c.username === bobRow.username);
+  const charlieCred = (ceImp.data.generatedCredentials || []).find((c) => c.username === charlieRow.username);
+  assert.ok(aliceCred && bobCred && charlieCred);
+
+  async function loginStudentAndActivate(username, tempPw) {
+    const tok = await login(username, tempPw);
+    const ch = await request('/auth/change-password', 'POST', {
+      currentPassword: tempPw,
+      newPassword: 'StudentTest@12345',
+    }, tok);
+    assert.equal(ch.status, 200, JSON.stringify(ch.data));
+    return tok;
+  }
+
+  const tokAlice = await loginStudentAndActivate(aliceRow.username, aliceCred.temporary_password);
+  const tokBob = await loginStudentAndActivate(bobRow.username, bobCred.temporary_password);
+  const tokCharlie = await loginStudentAndActivate(charlieRow.username, charlieCred.temporary_password);
 
   assert.equal((await request('/calendar', 'POST', { title: 'Invalid Date', event_type: 'arts', event_date: '2026-02-30' }, admin)).status, 400);
   assert.equal((await request('/calendar', 'POST', { title: 'Bad Range', event_type: 'arts', event_date: '2026-12-20', end_date: '2026-12-19' }, admin)).status, 400);

@@ -25,6 +25,7 @@ router.put('/', authenticateToken, requireSuperAdmin, async (req: any, res) => {
     const settings = req.body || {};
     await prisma.$transaction(async (tx) => {
       for (const [key, value] of Object.entries(settings)) {
+        if (value === undefined || value === null) continue;
         await tx.systemSetting.upsert({
           where: { key },
           update: { value: String(value), updated_by: req.user.id },

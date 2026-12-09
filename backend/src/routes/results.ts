@@ -90,6 +90,10 @@ router.get('/event/:eventId', authenticateToken, async (req: any, res) => {
     const event = await prisma.event.findUnique({ where: { id: eventId }, select: { results_finalized: true } });
     if (!event) return res.status(404).json({ error: 'Event not found' });
 
+    if (req.user.role === 'judge' && !(await assignedJudge(req.user.id, eventId))) {
+      return res.status(403).json({ error: 'Not assigned to this event' });
+    }
+
     if (event.results_finalized) {
       const { rows } = await pool.query(
         `SELECT r.*, s.name AS student_name, s.chest_number
@@ -103,9 +107,6 @@ router.get('/event/:eventId', authenticateToken, async (req: any, res) => {
     } else {
       if (!['admin', 'superadmin', 'judge'].includes(req.user.role)) {
         return res.status(403).json({ error: 'Results not finalized yet' });
-      }
-      if (req.user.role === 'judge' && !(await assignedJudge(req.user.id, eventId))) {
-        return res.status(403).json({ error: 'Not assigned to this event' });
       }
 
       const { rows: raw } = await pool.query(

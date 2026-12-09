@@ -1,1 +1,35 @@
-{"rewrites":[{"source":"/api/:path*","destination":"https://arts-and-sports-api.onrender.com/api/:path*"},{"source":"/(.*)","destination":"/index.html"}]}
+{
+  "headers": [
+    {
+      "source": "/robots.txt",
+      "headers": [
+        { "key": "Content-Type", "value": "text/plain; charset=utf-8" }
+      ]
+    },
+    {
+      "source": "/sitemap.xml",
+      "headers": [
+        { "key": "Content-Type", "value": "application/xml; charset=utf-8" }
+      ]
+    }
+  ],
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://arts-and-sports-api.onrender.com/api/:path*" },
+    { "source": "/", "destination": "/index.html" },
+    { "source": "/login", "destination": "/index.html" },
+    { "source": "/tutor/login", "destination": "/index.html" },
+    { "source": "/tutor", "destination": "/index.html" },
+    { "source": "/tutor/:path*", "destination": "/index.html" },
+    { "source": "/verify-certificate", "destination": "/index.html" },
+    { "source": "/verify-certificate/:path*", "destination": "/index.html" },
+    { "source": "/change-password", "destination": "/index.html" },
+    { "source": "/admin", "destination": "/index.html" },
+    { "source": "/admin/:path*", "destination": "/index.html" },
+    { "source": "/superadmin", "destination": "/index.html" },
+    { "source": "/superadmin/:path*", "destination": "/index.html" },
+    { "source": "/judge", "destination": "/index.html" },
+    { "source": "/judge/:path*", "destination": "/index.html" },
+    { "source": "/student", "destination": "/index.html" },
+    { "source": "/student/:path*", "destination": "/index.html" }
+  ]
+}

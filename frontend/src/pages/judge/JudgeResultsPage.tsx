@@ -18,8 +18,8 @@ export function JudgeResultsPage() {
     <div className="space-y-6">
       <h2 className="text-2xl font-bold">Results Viewer</h2>
       <div className="card p-4">
-        <label className="form-label">Select Event</label>
-        <select value={selectedEvent} onChange={e => setSelectedEvent(e.target.value)} className="form-input max-w-md">
+        <label htmlFor="judge-results-event" className="form-label">Select Event</label>
+        <select id="judge-results-event" value={selectedEvent} onChange={e => setSelectedEvent(e.target.value)} className="form-input max-w-md">
           <option value="">-- Choose Finalized Event --</option>
           {events?.filter((e: Event) => e.results_finalized).map((e: Event) => <option key={e.id} value={e.id}>{e.name}</option>)}
         </select>
@@ -36,7 +36,7 @@ export function JudgeResultsPage() {
                     <tr key={r.id}>
                       <td className="font-bold text-lg">{r.position} {getMedalEmoji(r.position)}</td>
                       <td>{r.chest_number}</td><td className="font-medium">{r.student_name}</td>
-                      <td className="font-semibold">{r.final_score.toFixed(2)}</td>
+                      <td className="font-semibold">{r.final_score != null ? Number(r.final_score).toFixed(2) : '-'}</td>
                     </tr>
                   ))}
                   {!results?.length && <tr><td colSpan={4} className="text-center py-4">No results available</td></tr>}

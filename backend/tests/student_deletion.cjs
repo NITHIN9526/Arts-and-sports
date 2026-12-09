@@ -39,12 +39,12 @@ test('student deletion preserves historical data, enforces RBAC/department bound
     return r.data.token;
   }
 
-  async function completeTutorPasswordChange(token) {
+  async function completePasswordChange(token, currentPassword, newPassword = 'TutorTest@12345') {
     const r = await request('/auth/change-password', 'POST', {
-      currentPassword: 'Tutor@123',
-      newPassword: 'TutorTest@12345',
+      currentPassword,
+      newPassword,
     }, token);
-    assert.equal(r.status, 200, `Tutor password change failed: ${JSON.stringify(r.data)}`);
+    assert.equal(r.status, 200, `Password change failed: ${JSON.stringify(r.data)}`);
     return token;
   }
 
@@ -58,10 +58,12 @@ test('student deletion preserves historical data, enforces RBAC/department bound
   const admin = await login('admin1', 'Admin@123');
   const judgeToken = await login('judge1', 'Judge@123');
 
-  assert.equal((await request('/tutors', 'POST', { name: 'Tutor CHE', username: 'tutor_del_che', department_code: 'CHE' }, admin)).status, 201);
-  assert.equal((await request('/tutors', 'POST', { name: 'Tutor CE', username: 'tutor_del_ce', department_code: 'CE' }, admin)).status, 201);
-  const tutorChe = await completeTutorPasswordChange(await login('tutor_del_che', 'Tutor@123'));
-  await completeTutorPasswordChange(await login('tutor_del_ce', 'Tutor@123'));
+  const tDelChe = await request('/tutors', 'POST', { name: 'Tutor CHE', username: 'tutor_del_che', department_code: 'CHE' }, admin);
+  assert.equal(tDelChe.status, 201);
+  const tDelCe = await request('/tutors', 'POST', { name: 'Tutor CE', username: 'tutor_del_ce', department_code: 'CE' }, admin);
+  assert.equal(tDelCe.status, 201);
+  const tutorChe = await completePasswordChange(await login('tutor_del_che', tDelChe.data.temporary_password), tDelChe.data.temporary_password);
+  await completePasswordChange(await login('tutor_del_ce', tDelCe.data.temporary_password), tDelCe.data.temporary_password);
 
   const s1Res = await request('/students', 'POST', { name: 'DEL TEST ONE', prn: 'PRNDEL1001', class_course: 'CHE', semester: 1, gender: 'male' }, admin);
   assert.equal(s1Res.status, 201);
@@ -73,7 +75,11 @@ test('student deletion preserves historical data, enforces RBAC/department bound
   const stu1Id = Number(s1Res.data.id);
   const stu2Id = Number(s2Res.data.id);
   const stu3Id = Number(s3Res.data.id);
-  const stu1Token = await login(s1Res.data.username, '123');
+  const stu1Token = await completePasswordChange(
+    await login(s1Res.data.username, s1Res.data.temporary_password),
+    s1Res.data.temporary_password,
+    'StudentDel@1234'
+  );
 
   const { rows: catRows } = await pool.query('SELECT id FROM categories WHERE is_active = true LIMIT 1');
   const catId = catRows[0].id;
@@ -128,7 +134,7 @@ test('student deletion preserves historical data, enforces RBAC/department bound
   const { rows: stu1UserRows } = await pool.query('SELECT user_id FROM students WHERE id = $1', [stu1Id]);
   assert.equal((await pool.query('SELECT COUNT(*)::int AS c FROM sessions WHERE user_id = $1', [stu1UserRows[0].user_id])).rows[0].c, 0);
   assert.equal((await request('/students/me', 'GET', undefined, stu1Token)).status, 401);
-  assert.equal((await request('/auth/login', 'POST', { username: s1Res.data.username, password: '123' })).status, 403);
+  assert.equal((await request('/auth/login', 'POST', { username: s1Res.data.username, password: 'StudentDel@1234' })).status, 403);
 
   const { rows: auditRows } = await pool.query(
     "SELECT details FROM audit_logs WHERE action = 'DELETE' AND entity_type = 'students' AND entity_id = $1 ORDER BY id DESC LIMIT 1",

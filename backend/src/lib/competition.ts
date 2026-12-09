@@ -49,7 +49,10 @@ export async function completeScores(eventId: any, judgeId?: number): Promise<bo
   const judges: { id: number }[] = judgeId
     ? [{ id: judgeId }]
     : await prisma.judgeAssignment
-        .findMany({ where: { event_id: eid }, select: { judge_id: true } })
+        .findMany({
+          where: { event_id: eid, judge: { is_active: true } },
+          select: { judge_id: true },
+        })
         .then((list) => list.map((j) => ({ id: j.judge_id })));
 
   if (people.length === 0 || judges.length === 0) return false;

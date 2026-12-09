@@ -7,6 +7,13 @@ import { authenticateToken, requireAdmin } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
 import { DEPARTMENTS, getBranchClassification, generateChestNumber } from '../lib/studentLogic';
 import { JWT_SECRET } from '../config';
+import {
+  ACCOUNT_LOCKOUT_DURATION_MS,
+  MAX_FAILED_LOGIN_ATTEMPTS,
+  generateTemporaryPassword,
+  hashPassword,
+  validatePasswordStrength,
+} from '../lib/security';
 
 const router = Router();
 
@@ -19,6 +26,17 @@ function parseOptionalDate(val: any): Date | null {
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
   return dt;
 }
+
+router.get('/me', authenticateToken, async (req: any, res: Response) => {
+  res.json({
+    id: req.user.id,
+    username: req.user.username,
+    role: req.user.role,
+    name: req.user.name,
+    mustChangePassword: req.user.mustChangePassword ? 1 : 0,
+    ...(req.user.departmentCode ? { departmentCode: req.user.departmentCode, departmentName: req.user.departmentName } : {}),
+  });
+});
 
 router.post('/login', async (req: any, res: Response) => {
   const { username, password } = req.body || {};
@@ -42,8 +60,49 @@ router.post('/login', async (req: any, res: Response) => {
 
     if (!user) return res.status(401).json({ error: 'Invalid credentials' });
 
-    const valid = bcrypt.compareSync(password, user.password_hash);
-    if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
+    if (user.locked_until && user.locked_until.getTime() > Date.now()) {
+      const remainingMinutes = Math.max(1, Math.ceil((user.locked_until.getTime() - Date.now()) / 60000));
+      return res.status(423).json({
+        error: `Account temporarily locked due to repeated failed login attempts. Try again in ${remainingMinutes} minute(s).`,
+      });
+    }
+
+    if (user.role === 'student' && password === '123' && (await bcrypt.compare('123', user.password_hash))) {
+      const replacementHash = await hashPassword(randomUUID());
+      await prisma.$transaction([
+        prisma.user.update({
+          where: { id: user.id },
+          data: { password_hash: replacementHash, must_change_password: true },
+        }),
+        prisma.session.deleteMany({ where: { user_id: user.id } }),
+      ]);
+      return res.status(403).json({
+        error: 'Shared default student passwords have been disabled for security. Contact your administrator or tutor for a unique temporary password.',
+      });
+    }
+
+    const valid = await bcrypt.compare(password, user.password_hash);
+    if (!valid) {
+      const resetExpiredCounter = user.locked_until && user.locked_until.getTime() <= Date.now();
+      const nextAttempts = (resetExpiredCounter ? 0 : user.failed_login_attempts) + 1;
+      const shouldLock = nextAttempts >= MAX_FAILED_LOGIN_ATTEMPTS;
+      const lockedUntil = shouldLock ? new Date(Date.now() + ACCOUNT_LOCKOUT_DURATION_MS) : null;
+
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { failed_login_attempts: nextAttempts, locked_until: lockedUntil },
+      });
+
+      if (shouldLock) {
+        await logAction(user.id, 'login_locked', 'user', user.id.toString(), `Account locked for 15 minutes after ${nextAttempts} failed attempts`);
+        return res.status(423).json({
+          error: 'Account temporarily locked after 5 failed login attempts. Try again in 15 minutes.',
+        });
+      }
+
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
+
     if (user.role === 'student' && user.approval_status === 'pending') {
       return res.status(403).json({
         error: 'Your registration is waiting for admin approval. You can log in after your account is approved.',
@@ -70,7 +129,10 @@ router.post('/login', async (req: any, res: Response) => {
       const p = await prisma.admin.findUnique({ where: { user_id: user.id }, select: { name: true } });
       if (p) name = p.name;
     } else if (effectiveRole === 'judge') {
-      const p = await prisma.judge.findUnique({ where: { user_id: user.id }, select: { name: true } });
+      const p = await prisma.judge.findUnique({ where: { user_id: user.id }, select: { name: true, is_active: true } });
+      if (p && !p.is_active) {
+        return res.status(403).json({ error: 'Your account is disabled. Please contact the administrator.' });
+      }
       if (p) name = p.name;
     } else if (effectiveRole === 'student') {
       const p = await prisma.student.findUnique({ where: { user_id: user.id }, select: { name: true } });
@@ -92,6 +154,9 @@ router.post('/login', async (req: any, res: Response) => {
     const expiresAtMs = BigInt(Date.now() + 7 * 86400000);
 
     await prisma.$transaction([
+      ...(user.failed_login_attempts > 0 || user.locked_until !== null
+        ? [prisma.user.update({ where: { id: user.id }, data: { failed_login_attempts: 0, locked_until: null } })]
+        : []),
       prisma.session.deleteMany({ where: { expires_at: { lte: nowMs } } }),
       prisma.session.create({ data: { id: sessionId, user_id: user.id, expires_at: expiresAtMs } }),
     ]);
@@ -115,6 +180,9 @@ router.post('/register', async (req: any, res: Response) => {
 
     const cleanName = name.trim().toUpperCase();
     const cleanPrn = prn.trim();
+    if (!/^[A-Za-z0-9-]{3,32}$/.test(cleanPrn)) {
+      return res.status(400).json({ error: 'PRN must be 3–32 alphanumeric characters or hyphens' });
+    }
     const semInt = parseInt(semester, 10);
     if (isNaN(semInt) || semInt < 1 || semInt > 6) {
       return res.status(400).json({ error: 'Semester must be between 1 and 6' });
@@ -128,10 +196,17 @@ router.post('/register', async (req: any, res: Response) => {
       return res.status(409).json({ error: `A student with PRN "${cleanPrn}" is already registered` });
     }
 
-    const deptCode = class_course?.toUpperCase() || 'CHE';
-    const officialDept = DEPARTMENTS.find((d) => d.code === deptCode) || DEPARTMENTS[0];
+    const deptCode = typeof class_course === 'string' && class_course.trim() ? class_course.trim().toUpperCase() : '';
+    const officialDept = deptCode
+      ? (await prisma.department.findUnique({ where: { code: deptCode }, select: { code: true, name: true } })) ||
+        DEPARTMENTS.find((d) => d.code === deptCode)
+      : DEPARTMENTS[0];
+    if (!officialDept) {
+      return res.status(400).json({ error: 'Select a valid department' });
+    }
     const { branchCode, branchName } = getBranchClassification(officialDept.code, semInt);
-    const hash = bcrypt.hashSync('123', 10);
+    const temporaryPassword = generateTemporaryPassword();
+    const hash = await hashPassword(temporaryPassword);
     const year = new Date().getFullYear();
 
     const username = await prisma.$transaction(async (tx) => {
@@ -144,7 +219,7 @@ router.post('/register', async (req: any, res: Response) => {
           username: tempUsername,
           password_hash: hash,
           role: 'student',
-          must_change_password: false,
+          must_change_password: true,
           is_active: false,
           approval_status: 'pending',
         },
@@ -190,8 +265,9 @@ router.post('/register', async (req: any, res: Response) => {
 
     res.status(201).json({
       success: true,
-      message: 'Registration submitted. Please wait for admin approval before logging in.',
+      message: 'Registration submitted. Save your temporary password and wait for admin approval before logging in.',
       username,
+      temporary_password: temporaryPassword,
     });
   } catch (e: any) {
     if (isUniqueViolation(e)) {
@@ -272,8 +348,9 @@ router.post('/change-password', authenticateToken, async (req: any, res: Respons
   if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
     return res.status(400).json({ error: 'Current and new passwords are required' });
   }
-  if (newPassword.length < 12 || newPassword.length > 128) {
-    return res.status(400).json({ error: 'New password must be between 12 and 128 characters' });
+  const strengthError = validatePasswordStrength(newPassword);
+  if (strengthError) {
+    return res.status(400).json({ error: strengthError });
   }
   if (newPassword === currentPassword) {
     return res.status(400).json({ error: 'Choose a password different from your current password' });
@@ -281,15 +358,20 @@ router.post('/change-password', authenticateToken, async (req: any, res: Respons
 
   try {
     const user = await prisma.user.findUnique({ where: { id: Number(req.user.id) } });
-    if (!user || !bcrypt.compareSync(currentPassword, user.password_hash)) {
+    if (!user || !(await bcrypt.compare(currentPassword, user.password_hash))) {
       return res.status(401).json({ error: 'Invalid current password' });
     }
 
-    const hash = bcrypt.hashSync(newPassword, 12);
+    const hash = await hashPassword(newPassword);
     await prisma.$transaction([
       prisma.user.update({
         where: { id: Number(req.user.id) },
-        data: { password_hash: hash, must_change_password: false },
+        data: {
+          password_hash: hash,
+          must_change_password: false,
+          failed_login_attempts: 0,
+          locked_until: null,
+        },
       }),
       prisma.session.deleteMany({
         where: { user_id: Number(req.user.id), NOT: { id: String(req.user.jti) } },
@@ -308,31 +390,42 @@ router.post('/admin-reset-password/:userId', authenticateToken, requireAdmin, as
   if (!Number.isInteger(userId) || userId <= 0) return res.status(404).json({ error: 'User not found' });
 
   try {
-    const target = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { id: true, role: true },
-    });
+    const [target, targetTutor] = await Promise.all([
+      prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true } }),
+      prisma.tutor.findUnique({ where: { user_id: userId }, select: { id: true } }),
+    ]);
     if (!target) return res.status(404).json({ error: 'User not found' });
-    if (target.role === 'superadmin' || (target.role === 'admin' && req.user.role !== 'superadmin')) {
+    if (target.role === 'superadmin' || (!targetTutor && target.role === 'admin' && req.user.role !== 'superadmin')) {
       return res.status(403).json({ error: 'Cannot reset this privileged account' });
     }
 
-    const resetPassword = target.role === 'student' ? '123' : req.body?.newPassword;
-    if (target.role !== 'student' && (typeof resetPassword !== 'string' || resetPassword.length < 12)) {
-      return res.status(400).json({ error: 'Supply a temporary password of at least 12 characters' });
+    const supplied = typeof req.body?.newPassword === 'string' && req.body.newPassword.length > 0 ? req.body.newPassword : null;
+    if (supplied) {
+      const strengthError = validatePasswordStrength(supplied);
+      if (strengthError) return res.status(400).json({ error: strengthError });
     }
-    const hash = bcrypt.hashSync(resetPassword, 10);
+    const resetPassword = supplied || generateTemporaryPassword();
+    const hash = await hashPassword(resetPassword);
 
     await prisma.$transaction([
       prisma.user.update({
         where: { id: userId },
-        data: { password_hash: hash, must_change_password: true },
+        data: {
+          password_hash: hash,
+          must_change_password: true,
+          failed_login_attempts: 0,
+          locked_until: null,
+        },
       }),
       prisma.session.deleteMany({ where: { user_id: userId } }),
     ]);
 
     await logAction(req.user.id, 'admin_reset_password', 'user', String(userId), 'Admin reset user password');
-    res.json({ success: true, message: target.role === 'student' ? 'Password reset to default' : 'Temporary password set' });
+    res.json({
+      success: true,
+      temporary_password: resetPassword,
+      message: 'Temporary password set and existing sessions invalidated',
+    });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
