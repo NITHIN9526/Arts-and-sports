@@ -106,7 +106,7 @@ test('student deletion preserves historical data, enforces RBAC/department bound
 
   assert.equal((await request(`/students/${stu1Id}`, 'DELETE')).status, 401);
   assert.equal((await request(`/students/${stu2Id}`, 'DELETE', undefined, stu1ChangedToken)).status, 403);
-  assert.equal((await request(`/students/${stu1Id}`, 'DELETE', undefined, stu1Token)).status, 403);
+  assert.equal((await request(`/students/${stu1Id}`, 'DELETE', undefined, stu1ChangedToken)).status, 403);
   assert.equal((await request(`/students/${stu1Id}`, 'DELETE', undefined, judgeToken)).status, 403);
   assert.equal((await request(`/students/${stu2Id}`, 'DELETE', undefined, tutorChe)).status, 403);
 
