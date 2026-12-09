@@ -74,8 +74,10 @@ test('student deletion preserves historical data, enforces RBAC/department bound
   const stu2Id = Number(s2Res.data.id);
   const stu3Id = Number(s3Res.data.id);
   const stu1Token = await login(s1Res.data.username, '123');
-  const stu1PasswordChanged = await request('/auth/change-password', 'POST', { currentPassword: '123', newPassword: ['Student', 'Test', 'Password', '2026'].join('-') }, stu1Token);
+  const changedPassword = ['Student', 'Test', 'Password', '2026'].join('-');
+  const stu1PasswordChanged = await request('/auth/change-password', 'POST', { currentPassword: '123', newPassword: changedPassword }, stu1Token);
   assert.equal(stu1PasswordChanged.status, 200, JSON.stringify(stu1PasswordChanged.data));
+  const stu1ChangedToken = await login(s1Res.data.username, changedPassword);
 
   const { rows: catRows } = await pool.query('SELECT id FROM categories WHERE is_active = true LIMIT 1');
   const catId = catRows[0].id;
@@ -103,7 +105,7 @@ test('student deletion preserves historical data, enforces RBAC/department bound
   assert.equal((await request('/students/999999', 'DELETE', undefined, admin)).status, 404);
 
   assert.equal((await request(`/students/${stu1Id}`, 'DELETE')).status, 401);
-  assert.equal((await request(`/students/${stu2Id}`, 'DELETE', undefined, stu1Token)).status, 403);
+  assert.equal((await request(`/students/${stu2Id}`, 'DELETE', undefined, stu1ChangedToken)).status, 403);
   assert.equal((await request(`/students/${stu1Id}`, 'DELETE', undefined, stu1Token)).status, 403);
   assert.equal((await request(`/students/${stu1Id}`, 'DELETE', undefined, judgeToken)).status, 403);
   assert.equal((await request(`/students/${stu2Id}`, 'DELETE', undefined, tutorChe)).status, 403);
@@ -129,7 +131,7 @@ test('student deletion preserves historical data, enforces RBAC/department bound
 
   const { rows: stu1UserRows } = await pool.query('SELECT user_id FROM students WHERE id = $1', [stu1Id]);
   assert.equal((await pool.query('SELECT COUNT(*)::int AS c FROM sessions WHERE user_id = $1', [stu1UserRows[0].user_id])).rows[0].c, 0);
-  assert.equal((await request('/students/me', 'GET', undefined, stu1Token)).status, 401);
+  assert.equal((await request('/students/me', 'GET', undefined, stu1ChangedToken)).status, 401);
   assert.equal((await request('/auth/login', 'POST', { username: s1Res.data.username, password: '123' })).status, 403);
 
   const { rows: auditRows } = await pool.query(
