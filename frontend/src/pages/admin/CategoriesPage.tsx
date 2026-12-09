@@ -30,23 +30,23 @@ function CategoryModal({ onClose, existing }: { onClose: () => void; existing?: 
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-md flex flex-col max-h-[90dvh]">
         <div className="flex items-center justify-between p-6 border-b">
           <h2 className="text-xl font-bold">{existing ? 'Edit Category' : 'Add Category'}</h2>
-          <button onClick={onClose} className="p-1 hover:bg-gray-100 rounded-lg"><X size={20} /></button>
+          <button type="button" aria-label="Close modal" onClick={onClose} className="p-1 hover:bg-gray-100 rounded-lg"><X size={20} /></button>
         </div>
         <div className="p-6 space-y-4">
-          <div><label className="form-label">Name *</label><input className="form-input" value={form.name} onChange={e => setForm({...form, name: e.target.value})} /></div>
-          <div><label className="form-label">Description</label><textarea className="form-input" value={form.description} onChange={e => setForm({...form, description: e.target.value})} rows={3} /></div>
+          <div><label htmlFor="cat-name" className="form-label">Name *</label><input id="cat-name" className="form-input" value={form.name} onChange={e => setForm({...form, name: e.target.value})} /></div>
+          <div><label htmlFor="cat-desc" className="form-label">Description</label><textarea id="cat-desc" className="form-input" value={form.description} onChange={e => setForm({...form, description: e.target.value})} rows={3} /></div>
           <div className="grid grid-cols-2 gap-4">
-            <div><label className="form-label">Color Theme</label><input type="color" className="w-full h-10 cursor-pointer rounded border border-gray-300" value={form.color} onChange={e => setForm({...form, color: e.target.value})} /></div>
-            <div><label className="form-label">Icon</label>
-              <select className="form-input" value={form.icon} onChange={e => setForm({...form, icon: e.target.value})}>
+            <div><label htmlFor="cat-color" className="form-label">Color Theme</label><input id="cat-color" type="color" className="w-full h-10 cursor-pointer rounded border border-gray-300" value={form.color} onChange={e => setForm({...form, color: e.target.value})} /></div>
+            <div><label htmlFor="cat-icon" className="form-label">Icon</label>
+              <select id="cat-icon" className="form-input" value={form.icon} onChange={e => setForm({...form, icon: e.target.value})}>
                 <option value="Trophy">Trophy</option><option value="Medal">Medal</option><option value="Palette">Palette</option>
               </select>
             </div>
           </div>
         </div>
         <div className="flex gap-3 p-6 border-t">
-          <button onClick={onClose} className="flex-1 btn-secondary">Cancel</button>
-          <button onClick={() => mut.mutate()} disabled={!form.name || mut.isPending} className="flex-1 btn-primary">{mut.isPending ? 'Saving...' : 'Save'}</button>
+          <button type="button" onClick={onClose} className="flex-1 btn-secondary">Cancel</button>
+          <button type="button" onClick={() => mut.mutate()} disabled={!form.name || mut.isPending} className="flex-1 btn-primary">{mut.isPending ? 'Saving...' : 'Save'}</button>
         </div>
       </div>
     </div>
@@ -55,9 +55,15 @@ function CategoryModal({ onClose, existing }: { onClose: () => void; existing?: 
 
 export function CategoriesPage() {
   const [showModal, setShowModal] = useState<{ show: boolean, edit?: Category }>({ show: false });
-  const { data, isLoading } = useQuery({ queryKey: ['categories'], queryFn: async () => (await api.get('/categories')).data });
+  const { data, isLoading, isError, refetch } = useQuery({ queryKey: ['categories'], queryFn: async () => (await api.get('/categories')).data });
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load categories.</p>
+      <button type="button" onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
 
   const iconMap: Record<string, any> = { 'Palette': Palette, 'Trophy': Trophy, 'Medal': Medal };
   

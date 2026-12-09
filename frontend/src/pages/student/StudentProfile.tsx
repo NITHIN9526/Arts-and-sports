@@ -10,7 +10,7 @@ export function StudentProfile() {
   const [isEditing, setIsEditing] = useState(false);
   const [formData, setFormData] = useState({ phone: '', email: '', date_of_birth: '', gender: '' });
 
-  const { data: student, isLoading } = useQuery({
+  const { data: student, isLoading, isError, refetch } = useQuery({
     queryKey: ['my-profile'],
     queryFn: async () => (await api.get('/students/me')).data as Student
   });
@@ -37,7 +37,12 @@ export function StudentProfile() {
   });
 
   if (isLoading) return <LoadingSpinner />;
-  if (!student) return <div>Failed to load profile</div>;
+  if (isError || !student) return (
+    <div className="card text-center py-8 space-y-3 max-w-3xl mx-auto">
+      <p className="text-red-600 font-medium">Failed to load profile.</p>
+      <button type="button" onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
@@ -67,11 +72,11 @@ export function StudentProfile() {
         <div className="flex justify-between items-center border-b pb-2 mb-4">
           <h3 className="font-bold text-lg">Personal Information</h3>
           {!isEditing ? (
-            <button onClick={() => setIsEditing(true)} className="btn-sm btn-secondary">Edit</button>
+            <button type="button" onClick={() => setIsEditing(true)} className="btn-sm btn-secondary">Edit</button>
           ) : (
             <div className="flex gap-2">
-              <button onClick={() => setIsEditing(false)} className="btn-sm text-gray-500 hover:text-gray-700">Cancel</button>
-              <button onClick={() => updateMut.mutate(formData)} disabled={updateMut.isPending} className="btn-sm btn-primary">Save</button>
+              <button type="button" onClick={() => setIsEditing(false)} className="btn-sm text-gray-500 hover:text-gray-700">Cancel</button>
+              <button type="button" onClick={() => updateMut.mutate(formData)} disabled={updateMut.isPending} className="btn-sm btn-primary">Save</button>
             </div>
           )}
         </div>
@@ -79,8 +84,8 @@ export function StudentProfile() {
         {isEditing ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="form-label">Gender</label>
-              <select value={formData.gender} onChange={e => setFormData({...formData, gender: e.target.value})} className="form-input">
+              <label htmlFor="profile-gender" className="form-label">Gender</label>
+              <select id="profile-gender" value={formData.gender} onChange={e => setFormData({...formData, gender: e.target.value})} className="form-input">
                 <option value="">-- Select --</option>
                 <option value="male">Male</option>
                 <option value="female">Female</option>
@@ -88,16 +93,16 @@ export function StudentProfile() {
               </select>
             </div>
             <div>
-              <label className="form-label">Date of Birth</label>
-              <input type="date" value={formData.date_of_birth} onChange={e => setFormData({...formData, date_of_birth: e.target.value})} className="form-input" />
+              <label htmlFor="profile-dob" className="form-label">Date of Birth</label>
+              <input id="profile-dob" type="date" value={formData.date_of_birth} onChange={e => setFormData({...formData, date_of_birth: e.target.value})} className="form-input" />
             </div>
             <div>
-              <label className="form-label">Phone</label>
-              <input type="tel" value={formData.phone} onChange={e => setFormData({...formData, phone: e.target.value})} className="form-input" />
+              <label htmlFor="profile-phone" className="form-label">Phone</label>
+              <input id="profile-phone" type="tel" value={formData.phone} onChange={e => setFormData({...formData, phone: e.target.value})} className="form-input" />
             </div>
             <div>
-              <label className="form-label">Email</label>
-              <input type="email" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} className="form-input" />
+              <label htmlFor="profile-email" className="form-label">Email</label>
+              <input id="profile-email" type="email" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} className="form-input" />
             </div>
           </div>
         ) : (

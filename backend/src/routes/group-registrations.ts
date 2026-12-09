@@ -253,6 +253,9 @@ router.post('/:groupId/respond', authenticateToken, requireStudent, async (req: 
     return res.status(400).json({ error: 'action must be "accept" or "decline"' });
   }
   const groupId = Number(req.params.groupId);
+  if (!Number.isInteger(groupId) || groupId <= 0) {
+    return res.status(400).json({ error: 'Invalid group ID' });
+  }
 
   try {
     const student = await getMyStudent(req.user.id);
@@ -261,6 +264,26 @@ router.post('/:groupId/respond', authenticateToken, requireStudent, async (req: 
     const group = await prisma.groupRegistration.findUnique({ where: { id: groupId } });
     if (!group) return res.status(404).json({ error: 'Group not found' });
     if (group.status !== 'pending') return res.status(400).json({ error: 'This group registration is no longer pending' });
+
+    if (action === 'accept') {
+      const event = await prisma.event.findUnique({
+        where: { id: group.event_id },
+        select: { is_active: true, status: true, registration_deadline: true },
+      });
+      if (!event || !event.is_active) {
+        return res.status(404).json({ error: 'Event not found' });
+      }
+      if (event.status !== 'upcoming') {
+        return res.status(400).json({ error: 'Event registration is closed' });
+      }
+      if (event.registration_deadline) {
+        const deadlineStr = formatDateOnly(event.registration_deadline);
+        const todayStr = new Date().toISOString().slice(0, 10);
+        if (deadlineStr && todayStr > deadlineStr) {
+          return res.status(400).json({ error: 'Registration deadline has passed' });
+        }
+      }
+    }
 
     const myMembership = await prisma.groupMember.findUnique({
       where: { group_id_student_id: { group_id: groupId, student_id: student.id } },
@@ -410,9 +433,16 @@ router.get('/my-groups', authenticateToken, requireStudent, async (req: any, res
 router.get('/lookup-prn/:prn', authenticateToken, requireStudent, async (req: any, res) => {
   try {
     const prn = String(req.params.prn || '').trim();
-    if (!/^[A-Za-z0-9-]{4,32}$/.test(prn)) return res.status(400).json({ error: 'Invalid PRN format' });
-    const student = await prisma.student.findUnique({ where: { prn }, select: { id: true, name: true } });
-    if (!student) return res.status(404).json({ error: 'No student found with this PRN' });
+    if (!/^[A-Za-z0-9-]{3,32}$/.test(prn)) return res.status(400).json({ error: 'Invalid PRN format' });
+    const { rows } = await pool.query(
+      `SELECT s.id, s.name, s.chest_number, s.department_code AS class_course, s.semester
+       FROM students s
+       JOIN users u ON u.id = s.user_id
+       WHERE UPPER(s.prn) = UPPER($1) AND u.is_active = true AND u.approval_status = 'approved'`,
+      [prn]
+    );
+    const student = rows[0];
+    if (!student) return res.status(404).json({ error: 'No active student found with this PRN' });
     res.json(student);
   } catch (e: any) {
     res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });

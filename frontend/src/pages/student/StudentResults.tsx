@@ -6,12 +6,18 @@ import { Result } from '../../types';
 import { getMedalEmoji } from '../../lib/utils';
 
 export function StudentResults() {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['my-results'],
     queryFn: async () => (await api.get('/results/me')).data
   });
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load your results.</p>
+      <button type="button" onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
 
   return (
     <div className="space-y-6">

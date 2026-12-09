@@ -23,8 +23,8 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
   const department = req.query.department as string;
   const semester = req.query.semester as string;
   const categoryId = req.query.category_id as string;
-  const page = parseInt(req.query.page as string, 10) || 1;
-  const limit = parseInt(req.query.limit as string, 10) || 50;
+  const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+  const limit = Math.min(10000, Math.max(1, parseInt(req.query.limit as string, 10) || 50));
   const offset = (page - 1) * limit;
 
   try {
@@ -37,7 +37,9 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
       conditions.push(`(s.name ILIKE $${idx} OR s.prn ILIKE $${idx} OR e.name ILIKE $${idx} OR s.chest_number ILIKE $${idx})`);
     }
     if (eventId) {
-      params.push(Number(eventId));
+      const evNum = Number(eventId);
+      if (!Number.isInteger(evNum) || evNum <= 0) return res.status(400).json({ error: 'Invalid event_id' });
+      params.push(evNum);
       conditions.push(`r.event_id = $${params.length}`);
     }
     if (department) {
@@ -45,11 +47,15 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
       conditions.push(`s.department_code = $${params.length}`);
     }
     if (semester) {
-      params.push(Number(semester));
+      const semNum = Number(semester);
+      if (!Number.isInteger(semNum) || semNum <= 0) return res.status(400).json({ error: 'Invalid semester' });
+      params.push(semNum);
       conditions.push(`s.semester = $${params.length}`);
     }
     if (categoryId) {
-      params.push(Number(categoryId));
+      const catNum = Number(categoryId);
+      if (!Number.isInteger(catNum) || catNum <= 0) return res.status(400).json({ error: 'Invalid category_id' });
+      params.push(catNum);
       conditions.push(`e.category_id = $${params.length}`);
     }
 
@@ -86,6 +92,7 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
 
 router.get('/event/:eventId', authenticateToken, async (req: any, res) => {
   const eventId = Number(req.params.eventId);
+  if (!Number.isInteger(eventId) || eventId <= 0) return res.status(400).json({ error: 'Invalid event ID' });
   try {
     const event = await prisma.event.findUnique({ where: { id: eventId }, select: { results_finalized: true } });
     if (!event) return res.status(404).json({ error: 'Event not found' });
@@ -242,6 +249,7 @@ router.get('/me', authenticateToken, requireStudent, async (req: any, res) => {
 
 router.get('/student/:studentId', authenticateToken, async (req: any, res) => {
   const targetStudentId = Number(req.params.studentId);
+  if (!Number.isInteger(targetStudentId) || targetStudentId <= 0) return res.status(400).json({ error: 'Invalid student ID' });
   try {
     if (!['student', 'tutor', 'admin', 'superadmin'].includes(req.user.role)) {
       return res.status(403).json({ error: 'Forbidden' });

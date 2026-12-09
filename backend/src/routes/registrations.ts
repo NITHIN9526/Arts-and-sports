@@ -13,8 +13,8 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
   const status = req.query.status as string;
   const department = req.query.department as string;
   const semester = req.query.semester as string;
-  const page = parseInt(req.query.page as string, 10) || 1;
-  const limit = parseInt(req.query.limit as string, 10) || 50;
+  const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+  const limit = Math.min(10000, Math.max(1, parseInt(req.query.limit as string, 10) || 50));
   const offset = (page - 1) * limit;
 
   try {
@@ -27,7 +27,9 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
       conditions.push(`(s.name ILIKE $${idx} OR s.prn ILIKE $${idx} OR e.name ILIKE $${idx} OR s.chest_number ILIKE $${idx})`);
     }
     if (eventId) {
-      params.push(Number(eventId));
+      const eventNum = Number(eventId);
+      if (!Number.isInteger(eventNum) || eventNum <= 0) return res.status(400).json({ error: 'Invalid event_id' });
+      params.push(eventNum);
       conditions.push(`er.event_id = $${params.length}`);
     }
     if (status) {
@@ -39,7 +41,9 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
       conditions.push(`s.department_code = $${params.length}`);
     }
     if (semester) {
-      params.push(Number(semester));
+      const semNum = Number(semester);
+      if (!Number.isInteger(semNum) || semNum <= 0) return res.status(400).json({ error: 'Invalid semester' });
+      params.push(semNum);
       conditions.push(`s.semester = $${params.length}`);
     }
 
@@ -79,16 +83,18 @@ router.get('/event/:eventId', authenticateToken, async (req: any, res) => {
     return res.status(403).json({ error: 'Forbidden' });
   }
   const eventId = Number(req.params.eventId);
+  if (!Number.isInteger(eventId) || eventId <= 0) return res.status(400).json({ error: 'Invalid event ID' });
 
   try {
     if (req.user.role === 'judge') {
-      const judge = await prisma.judge.findUnique({ where: { user_id: Number(req.user.id) }, select: { id: true } });
-      const assign = judge
-        ? await prisma.judgeAssignment.findUnique({
-            where: { judge_id_event_id: { judge_id: judge.id, event_id: eventId } },
-            select: { id: true },
-          })
-        : null;
+      const judge = await prisma.judge.findUnique({ where: { user_id: Number(req.user.id) }, select: { id: true, is_active: true } });
+      const assign =
+        judge && judge.is_active
+          ? await prisma.judgeAssignment.findUnique({
+              where: { judge_id_event_id: { judge_id: judge.id, event_id: eventId } },
+              select: { id: true },
+            })
+          : null;
       if (!assign) return res.status(403).json({ error: 'Not assigned to this event' });
     }
 

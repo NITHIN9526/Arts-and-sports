@@ -261,7 +261,7 @@ router.get('/:id', authenticateToken, async (req: any, res) => {
       }
     }
 
-    const [regRes, resRes, certRes] = await Promise.all([
+    const [regRes, resRes, certRes, rankRes] = await Promise.all([
       pool.query(
         `SELECT e.name, e.date, er.status
          FROM event_registrations er
@@ -283,8 +283,13 @@ router.get('/:id', authenticateToken, async (req: any, res) => {
          WHERE c.student_id = $1 AND c.status = 'valid'`,
         [student.id]
       ),
+      pool.query(
+        `SELECT student_id FROM results WHERE finalized = true GROUP BY student_id ORDER BY SUM(points_awarded) DESC`
+      ),
     ]);
 
+    const rankIdx = rankRes.rows.findIndex((r: any) => Number(r.student_id) === student.id);
+    student.rank = rankIdx >= 0 ? rankIdx + 1 : null;
     student.registered_events = regRes.rows.map((r) => ({ ...r, date: formatDateOnly(r.date) }));
     student.results = resRes.rows;
     student.certificates = certRes.rows;
@@ -299,8 +304,8 @@ router.get('/', authenticateToken, requireStudentManager, async (req: any, res) 
   const classCourse = req.query.class_course as string;
   const semester = req.query.semester as string;
   const gender = req.query.gender as string;
-  const page = parseInt(req.query.page as string, 10) || 1;
-  const limit = parseInt(req.query.limit as string, 10) || 20;
+  const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+  const limit = Math.min(10000, Math.max(1, parseInt(req.query.limit as string, 10) || 20));
   const offset = (page - 1) * limit;
 
   try {
@@ -440,6 +445,7 @@ router.post('/', authenticateToken, requireStudentManager, async (req: any, res)
           prn: cleanPrn,
           admission_number: admission_number || null,
           name: cleanName,
+          class_course: officialDept.code,
           department_code: officialDept.code,
           department_name: officialDept.name,
           branch_code: branchCode,
@@ -541,6 +547,7 @@ router.put('/:id', authenticateToken, requireStudentManager, async (req: any, re
           name: cleanName,
           prn: cleanPrn,
           admission_number: admission_number || null,
+          class_course: targetDeptObj.code,
           department_code: targetDeptObj.code,
           department_name: targetDeptObj.name,
           branch_code: branchCode,

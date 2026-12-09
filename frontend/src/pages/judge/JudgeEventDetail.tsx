@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../lib/api';
@@ -14,26 +14,35 @@ export function JudgeEventDetail() {
   const [scores, setScores] = useState<Record<number, { score: string; remarks: string }>>({});
   const [confirmSubmit, setConfirmSubmit] = useState(false);
 
-  const { data: event } = useQuery({ queryKey: ['event', id], queryFn: async () => (await api.get(`/events/${id}`)).data });
-  const { data: participants, isLoading } = useQuery({
-    queryKey: ['judge-scores', id],
-    queryFn: async () => {
-      const res = await api.get(`/scores/event/${id}/judge`);
-      const initial: Record<number, any> = {};
-      res.data.forEach((p: any) => initial[p.student_id] = { score: p.score ?? '', remarks: p.remarks || '' });
-      setScores(initial);
-      return res.data;
-    }
+  const { data: event, isError: eventError, refetch: refetchEvent } = useQuery({
+    queryKey: ['event', id],
+    queryFn: async () => (await api.get(`/events/${id}`)).data,
   });
+  const { data: participants, isLoading, isError: scoresError, refetch: refetchScores } = useQuery({
+    queryKey: ['judge-scores', id],
+    queryFn: async () => (await api.get(`/scores/event/${id}/judge`)).data,
+  });
+
+  useEffect(() => {
+    if (Array.isArray(participants)) {
+      const initial: Record<number, { score: string; remarks: string }> = {};
+      participants.forEach((p: any) => {
+        initial[p.student_id] = { score: p.score ?? '', remarks: p.remarks || '' };
+      });
+      setScores(initial);
+    }
+  }, [participants]);
+
+  const buildPayload = () =>
+    Object.entries(scores).map(([student_id, val]) => ({
+      student_id: Number(student_id),
+      score: val.score === '' ? null : Number(val.score),
+      remarks: val.remarks,
+    }));
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const payload = Object.entries(scores).map(([student_id, val]) => ({
-        student_id: Number(student_id),
-        score: val.score === '' ? null : Number(val.score),
-        remarks: val.remarks,
-      }));
-      await api.put(`/scores/event/${id}/judge`, { scores: payload });
+      await api.put(`/scores/event/${id}/judge`, { scores: buildPayload() });
     },
     onSuccess: () => { toast.success('Draft scores saved'); queryClient.invalidateQueries({ queryKey: ['judge-scores', id] }); },
     onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to save scores')
@@ -41,7 +50,7 @@ export function JudgeEventDetail() {
 
   const submitMutation = useMutation({
     mutationFn: async () => {
-      await saveMutation.mutateAsync();
+      await api.put(`/scores/event/${id}/judge`, { scores: buildPayload() });
       return api.post(`/scores/event/${id}/submit`);
     },
     onSuccess: () => {
@@ -54,13 +63,22 @@ export function JudgeEventDetail() {
   });
 
   if (isLoading) return <LoadingSpinner />;
+  if (eventError || scoresError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load event scoring details.</p>
+      <div className="flex justify-center gap-2">
+        <button type="button" onClick={() => navigate('..', { relative: 'path' })} className="btn-secondary btn-sm">Back</button>
+        <button type="button" onClick={() => { refetchEvent(); refetchScores(); }} className="btn-primary btn-sm">Retry</button>
+      </div>
+    </div>
+  );
 
   const isSubmitted = event?.results_finalized || (participants?.length > 0 && participants.every((p: any) => p.submitted));
 
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <button onClick={() => navigate('..', { relative: 'path' })} className="p-2 bg-white rounded-lg border shadow-sm hover:bg-gray-50"><ArrowLeft size={20} /></button>
+        <button type="button" aria-label="Go back" onClick={() => navigate('..', { relative: 'path' })} className="p-2 bg-white rounded-lg border shadow-sm hover:bg-gray-50"><ArrowLeft size={20} /></button>
         <div className="flex-1 min-w-0">
           <h2 className="text-xl sm:text-2xl font-bold truncate">{event?.name} - Scoring</h2>
           <p className="text-xs text-gray-500">{event?.date || 'Date TBD'} {event?.time || ''} {event?.venue ? `· ${event.venue}` : ''}</p>

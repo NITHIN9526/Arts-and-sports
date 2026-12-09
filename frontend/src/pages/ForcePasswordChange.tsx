@@ -20,6 +20,19 @@ export default function ForcePasswordChange() {
   if (!token || !user) {
     return <Navigate to="/login" replace />;
   }
+  if (!user.mustChangePassword) {
+    const dest =
+      user.role === 'superadmin'
+        ? '/superadmin'
+        : user.role === 'admin'
+          ? '/admin'
+          : user.role === 'tutor'
+            ? '/tutor'
+            : user.role === 'judge'
+              ? '/judge'
+              : '/student';
+    return <Navigate to={dest} replace />;
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -155,9 +168,10 @@ export default function ForcePasswordChange() {
           <button
             type="button"
             onClick={() => {
+              const targetLogin = user.role === 'tutor' ? '/tutor/login' : '/login';
               api.post('/auth/logout').catch(() => {});
               logout();
-              navigate('/login', { replace: true });
+              navigate(targetLogin, { replace: true });
             }}
             className="btn-secondary w-full"
           >

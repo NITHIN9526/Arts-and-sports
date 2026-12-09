@@ -9,6 +9,7 @@ router.use(authenticateToken);
 
 router.get('/event/:eventId/judge', requireJudge, async (req: any, res) => {
   const eventId = Number(req.params.eventId);
+  if (!Number.isInteger(eventId) || eventId <= 0) return res.status(400).json({ error: 'Invalid event ID' });
   try {
     const judge = await assignedJudge(req.user.id, eventId);
     if (!judge) return res.status(403).json({ error: 'Not assigned to this event' });
@@ -134,6 +135,7 @@ router.post('/event/:eventId/submit', requireJudge, async (req: any, res) => {
 
 router.get('/event/:eventId/judge-status', requireAdmin, async (req: any, res) => {
   const eventId = Number(req.params.eventId);
+  if (!Number.isInteger(eventId) || eventId <= 0) return res.status(400).json({ error: 'Invalid event ID' });
   try {
     const [people, judgesRes, submittedRes] = await Promise.all([
       participants(eventId),
@@ -141,7 +143,7 @@ router.get('/event/:eventId/judge-status', requireAdmin, async (req: any, res) =
         `SELECT j.id, j.name
          FROM judges j
          JOIN judge_assignments a ON a.judge_id = j.id
-         WHERE a.event_id = $1`,
+         WHERE a.event_id = $1 AND j.is_active = true`,
         [eventId]
       ),
       pool.query(
@@ -181,6 +183,7 @@ router.get('/event/:eventId/judge-status', requireAdmin, async (req: any, res) =
 
 router.get('/event/:eventId', async (req: any, res) => {
   const eventId = Number(req.params.eventId);
+  if (!Number.isInteger(eventId) || eventId <= 0) return res.status(400).json({ error: 'Invalid event ID' });
   if (!['admin', 'superadmin', 'judge'].includes(req.user.role)) return res.status(403).json({ error: 'Forbidden' });
   try {
     if (req.user.role === 'judge' && !(await assignedJudge(req.user.id, eventId))) {

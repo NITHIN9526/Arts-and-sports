@@ -57,7 +57,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
 
     if (categoryId) {
       const catNum = Number(categoryId);
-      if (!isNaN(catNum)) {
+      if (Number.isInteger(catNum) && catNum > 0) {
         params.push(catNum);
         conditions.push(`e.category_id = $${params.length}`);
       }
@@ -417,8 +417,6 @@ router.post('/bulk-delete', authenticateToken, requireAdmin, async (req: any, re
     invalidateCachePrefix('points:');
     await logAction(req.user.id, 'DELETE', 'events', 'multiple', `Bulk deactivated ${updated.count} events`);
     res.json({ success: true, count: updated.count });
-    invalidateCachePrefix('points:');
-    res.json({ success: true, count: ids.length });
   } catch (e: any) {
     res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
@@ -427,7 +425,9 @@ router.post('/bulk-delete', authenticateToken, requireAdmin, async (req: any, re
 router.post('/:id/judges', authenticateToken, requireAdmin, async (req: any, res) => {
   const eventId = Number(req.params.id);
   const judgeId = Number(req.body?.judgeId ?? req.body?.judge_id);
-  if (!judgeId) return res.status(400).json({ error: 'judgeId required' });
+  if (!Number.isInteger(eventId) || eventId <= 0 || !Number.isInteger(judgeId) || judgeId <= 0) {
+    return res.status(400).json({ error: 'Valid event ID and judgeId required' });
+  }
 
   try {
     const count = await prisma.judgeAssignment.count({ where: { event_id: eventId } });
@@ -445,6 +445,9 @@ router.post('/:id/judges', authenticateToken, requireAdmin, async (req: any, res
 router.delete('/:id/judges/:judgeId', authenticateToken, requireAdmin, async (req: any, res) => {
   const eventId = Number(req.params.id);
   const judgeId = Number(req.params.judgeId);
+  if (!Number.isInteger(eventId) || eventId <= 0 || !Number.isInteger(judgeId) || judgeId <= 0) {
+    return res.status(400).json({ error: 'Valid event ID and judgeId required' });
+  }
   try {
     await prisma.judgeAssignment.deleteMany({ where: { event_id: eventId, judge_id: judgeId } });
     await logAction(req.user.id, 'DELETE', 'judge_assignments', `${judgeId}-${eventId}`, `Removed judge ${judgeId} from event ${eventId}`);

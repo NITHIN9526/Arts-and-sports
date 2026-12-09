@@ -203,6 +203,9 @@ router.get('/department-participation', authenticateToken, requireStudentManager
 });
 
 router.get('/team-stats', authenticateToken, requireStudentManager, async (req: any, res) => {
+  if (req.user.role === 'tutor' && !req.user.departmentCode) {
+    return res.status(403).json({ error: 'Tutor department is not configured' });
+  }
   const dept =
     req.user.role === 'tutor'
       ? req.user.departmentCode

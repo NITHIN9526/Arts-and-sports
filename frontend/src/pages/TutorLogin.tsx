@@ -16,7 +16,7 @@ export default function TutorLogin() {
   const [error, setError] = useState('');
 
   if (token && user?.role === 'tutor') {
-    return <Navigate to="/tutor" replace />;
+    return <Navigate to={user.mustChangePassword ? '/change-password' : '/tutor'} replace />;
   }
 
   const handleSubmit = async (e: React.FormEvent) => {

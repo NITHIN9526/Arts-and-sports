@@ -28,7 +28,7 @@ export function DepartmentLeaderboardPage() {
     })).data as any[],
   });
 
-  const { data: deptDetail, isLoading: detailLoading } = useQuery({
+  const { data: deptDetail, isLoading: detailLoading, isError: detailError, refetch: refetchDetail } = useQuery({
     queryKey: ['dept-detail', selectedDept, academicYear],
     queryFn: async () => (await api.get(`/points/departments/${selectedDept}`, {
       params: { academic_year: academicYear || undefined }
@@ -37,7 +37,16 @@ export function DepartmentLeaderboardPage() {
   });
 
   if (selectedDept) {
-    if (detailLoading || !deptDetail) return <LoadingSpinner />;
+    if (detailLoading) return <LoadingSpinner />;
+    if (detailError || !deptDetail) return (
+      <div className="card text-center py-8 space-y-3">
+        <p className="text-red-600 font-medium">Unable to load department details.</p>
+        <div className="flex justify-center gap-2">
+          <button type="button" onClick={() => setSelectedDept(null)} className="btn-secondary btn-sm">Back</button>
+          <button type="button" onClick={() => refetchDetail()} className="btn-primary btn-sm">Retry</button>
+        </div>
+      </div>
+    );
     return (
       <div className="space-y-6">
         <div className="flex items-center gap-3">

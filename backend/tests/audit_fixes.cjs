@@ -219,7 +219,7 @@ test('events bulk-delete validation, judge deactivation finalization, and certif
   const myCerts = await rawRequest('/certificates/me', { token: stuAuth.token });
   assert.equal(myCerts.status, 200);
   assert.equal(myCerts.data.length, 1);
-  assert.equal(myCerts.data[0].student_name, 'Cert Student');
+  assert.equal(myCerts.data[0].student_name, 'CERT STUDENT');
   assert.ok(myCerts.data[0].chest_number);
 
   // Duplicate bulk-delete with repeated ID returns actual deleted count (1)

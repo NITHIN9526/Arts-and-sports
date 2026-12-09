@@ -216,8 +216,8 @@ export function EventDetail() {
             ) : (
               <div className="text-center p-4 bg-amber-50 text-amber-700 rounded-lg">Results pending finalization</div>
             )}
-            {!event.results_finalized && event.status === 'completed' && (
-              <button onClick={() => { if(confirm('Finalize results? This cannot be undone.')) finalizeMutation.mutate(); }}
+            {!event.results_finalized && event.status !== 'cancelled' && (
+              <button type="button" onClick={() => { if(confirm('Finalize results? This cannot be undone.')) finalizeMutation.mutate(); }}
                 disabled={finalizeMutation.isPending} className="w-full btn-primary mt-4">
                 {finalizeMutation.isPending ? 'Finalizing...' : 'Finalize Results'}
               </button>

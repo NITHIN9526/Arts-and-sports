@@ -55,7 +55,7 @@ function AdminModal({ onClose, existing }: { onClose: () => void; existing?: Adm
 export function AdminsPage() {
   const [showModal, setShowModal] = useState<{ show: boolean, edit?: Admin }>({ show: false });
   const queryClient = useQueryClient();
-  const { data, isLoading } = useQuery({ queryKey: ['admins'], queryFn: async () => (await api.get('/admins')).data });
+  const { data, isLoading, isError, refetch } = useQuery({ queryKey: ['admins'], queryFn: async () => (await api.get('/admins')).data });
 
   const deactivateMut = useMutation({
     mutationFn: (id: number) => api.delete(`/admins/${id}`),
@@ -64,6 +64,12 @@ export function AdminsPage() {
   });
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load administrators.</p>
+      <button type="button" onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
 
   return (
     <div className="space-y-6">

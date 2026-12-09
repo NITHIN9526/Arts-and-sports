@@ -181,14 +181,15 @@ export async function initDB(): Promise<void> {
 
     await invalidateLegacyDefaultStudentPasswords();
 
-    // Safely promote any historical pending event registrations on unlocked events so they remain accessible
+    // Safely promote any historical pending event registrations on unlocked events without scores so they remain accessible
     await pool.query(
       `UPDATE event_registrations er
        SET approval_status = 'approved'
        FROM events e
        WHERE er.event_id = e.id
          AND er.approval_status = 'pending'
-         AND e.results_finalized = false`
+         AND e.results_finalized = false
+         AND NOT EXISTS (SELECT 1 FROM scores sc WHERE sc.event_id = e.id)`
     );
 
     const defaultSettings: Array<{ key: string; value: string }> = [
@@ -239,6 +240,7 @@ export async function closeDB(): Promise<void> {
 function resolvePgBinary(name: 'pg_dump' | 'pg_restore' | 'psql'): string {
   const candidates = [
     process.env.PG_BIN_DIR ? path.join(process.env.PG_BIN_DIR, name) : null,
+    `/opt/homebrew/opt/postgresql@16/bin/${name}`,
     `/opt/homebrew/opt/libpq/bin/${name}`,
     `/opt/homebrew/bin/${name}`,
     `/usr/local/bin/${name}`,

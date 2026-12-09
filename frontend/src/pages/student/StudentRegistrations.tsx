@@ -65,7 +65,9 @@ export function StudentRegistrations() {
       toast.success(vars.action === 'accept' ? 'Invitation accepted! 🎉' : 'Invitation declined.');
       queryClient.invalidateQueries({ queryKey: ['my-invitations'] });
       queryClient.invalidateQueries({ queryKey: ['my-registrations'] });
+      queryClient.invalidateQueries({ queryKey: ['my-groups'] });
       queryClient.invalidateQueries({ queryKey: ['student-events'] });
+      queryClient.invalidateQueries({ queryKey: ['student-dashboard'] });
     },
     onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to respond')
   });

@@ -27,10 +27,10 @@ router.get('/', authenticateToken, async (req: any, res) => {
       ] = await Promise.all([
         pool.query(`
           SELECT
-            (SELECT COUNT(*)::int FROM students) AS "totalStudents",
+            (SELECT COUNT(*)::int FROM students s JOIN users u ON u.id = s.user_id WHERE u.is_active = true) AS "totalStudents",
             (SELECT COUNT(*)::int FROM admins) AS "totalAdmins",
-            (SELECT COUNT(*)::int FROM judges) AS "totalJudges",
-            (SELECT COUNT(*)::int FROM certificates) AS "certificatesIssued",
+            (SELECT COUNT(*)::int FROM judges WHERE is_active = true) AS "totalJudges",
+            (SELECT COUNT(*)::int FROM certificates WHERE status = 'valid') AS "certificatesIssued",
             (SELECT COUNT(*)::int FROM sports_teams WHERE status = 'active') AS "totalTeams",
             (SELECT COUNT(*)::int FROM sports_team_members tm JOIN sports_teams t ON t.id = tm.team_id WHERE t.status = 'active' AND tm.status = 'accepted') AS "totalTeamMembers"
         `),
@@ -77,6 +77,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
           SELECT c.name, COUNT(e.id)::int AS count
           FROM categories c
           LEFT JOIN events e ON e.category_id = c.id AND e.is_active = true
+          WHERE c.is_active = true
           GROUP BY c.id, c.name
         `),
         pool.query(`
@@ -366,7 +367,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
            JOIN events e ON er.event_id = e.id
            JOIN categories c ON c.id = e.category_id
            WHERE er.student_id = $1 AND e.status IN ('upcoming','ongoing')
-             AND er.status IN ('registered','confirmed','pending_group')
+             AND er.status IN ('registered','confirmed','pending_group','withdrawal_pending')
            ORDER BY COALESCE(e.date, DATE '9999-12-31') ASC`,
           [student.id]
         ),
@@ -381,7 +382,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
            LIMIT 5`,
           [student.id]
         ),
-        prisma.certificate.count({ where: { student_id: student.id } }),
+        prisma.certificate.count({ where: { student_id: student.id, status: 'valid' } }),
         pool.query('SELECT student_id FROM results WHERE finalized = true GROUP BY student_id ORDER BY SUM(points_awarded) DESC'),
         pool.query(
           `SELECT t.id, t.name, t.sport, t.department_code, tm.role AS my_role,

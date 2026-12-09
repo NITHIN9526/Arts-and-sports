@@ -90,7 +90,7 @@ export function StudentDetail() {
   const [confirmReset, setConfirmReset] = useState(false);
   const [tempPassword, setTempPassword] = useState<string | null>(null);
 
-  const { data: student, isLoading } = useQuery({
+  const { data: student, isLoading, isError, refetch } = useQuery({
     queryKey: ['student', id],
     queryFn: async () => (await api.get(`/students/${id}`)).data as Student
   });
@@ -128,6 +128,12 @@ export function StudentDetail() {
   });
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load student details.</p>
+      <button type="button" onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
   if (!student) return <div className="p-8 text-center text-red-500">Student not found</div>;
 
   const activeRegs = registrations?.filter((r: any) => ACTIVE_STATUSES.includes(r.status)) || [];

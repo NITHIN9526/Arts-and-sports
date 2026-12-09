@@ -212,6 +212,9 @@ router.get('/', authenticateToken, async (req: any, res) => {
       conditions.push(`(t.name ILIKE $${idx} OR t.sport ILIKE $${idx} OR sc.name ILIKE $${idx} OR sc.prn ILIKE $${idx})`);
     }
 
+    if (!['admin', 'superadmin', 'tutor', 'student'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     if (req.user.role === 'tutor') {
       if (!req.user.departmentCode) return res.status(403).json({ error: 'Tutor department is not configured' });
       params.push(req.user.departmentCode);
@@ -259,6 +262,9 @@ router.get('/:id', authenticateToken, async (req: any, res) => {
     const team = rows[0];
     if (!team) return res.status(404).json({ error: 'Team not found' });
 
+    if (!['admin', 'superadmin', 'tutor', 'student'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     if (req.user.role === 'tutor' && team.department_code !== req.user.departmentCode) {
       return res.status(403).json({ error: 'Forbidden for teams outside your department' });
     }
@@ -309,7 +315,10 @@ router.post('/', authenticateToken, async (req: any, res) => {
       captain = me;
     } else {
       const requestedDept = typeof department_code === 'string' ? department_code.trim().toUpperCase() : '';
-      if (req.user.role === 'tutor') {
+      if (!['admin', 'superadmin', 'tutor', 'student'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    if (req.user.role === 'tutor') {
         if (!req.user.departmentCode) return res.status(403).json({ error: 'Tutor department is not configured' });
         if (requestedDept && requestedDept !== req.user.departmentCode) {
           return res.status(403).json({ error: 'Tutors can only create teams in their assigned department' });
