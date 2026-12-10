@@ -405,6 +405,7 @@ router.delete('/:id', authenticateToken, requireAdmin, async (req: any, res) => 
 router.post('/:id/teams', authenticateToken, async (req: any, res) => {
   const id = Number(req.params.id);
   const teamId = Number(req.body?.team_id ?? req.body?.teamId);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid tournament ID' });
   if (!Number.isInteger(teamId) || teamId <= 0) return res.status(400).json({ error: 'Valid team_id is required' });
 
   try {
@@ -483,6 +484,9 @@ router.post('/:id/teams', authenticateToken, async (req: any, res) => {
 router.delete('/:id/teams/:teamId', authenticateToken, async (req: any, res) => {
   const id = Number(req.params.id);
   const teamId = Number(req.params.teamId);
+  if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(teamId) || teamId <= 0) {
+    return res.status(400).json({ error: 'Invalid tournament or team ID' });
+  }
   try {
     const tournament = await prisma.tournament.findUnique({ where: { id } });
     if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
@@ -515,6 +519,7 @@ router.delete('/:id/teams/:teamId', authenticateToken, async (req: any, res) => 
 
 router.post('/:id/generate-fixtures', authenticateToken, requireAdmin, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid tournament ID' });
   try {
     const tournament = await prisma.tournament.findUnique({ where: { id } });
     if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
@@ -701,6 +706,9 @@ async function completeLeagueIfFinished(tx: any, tournamentId: number) {
 router.put('/:id/matches/:matchId', authenticateToken, requireAdmin, async (req: any, res) => {
   const tournamentId = Number(req.params.id);
   const matchId = Number(req.params.matchId);
+  if (!Number.isInteger(tournamentId) || tournamentId <= 0 || !Number.isInteger(matchId) || matchId <= 0) {
+    return res.status(400).json({ error: 'Invalid tournament or match ID' });
+  }
   try {
     const tournament = await prisma.tournament.findUnique({ where: { id: tournamentId }, select: { id: true, format: true, status: true } });
     if (!tournament) return res.status(404).json({ error: 'Tournament not found' });

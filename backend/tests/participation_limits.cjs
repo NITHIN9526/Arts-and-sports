@@ -46,16 +46,21 @@ async function login(username, password) {
   return r.data.token;
 }
 
-test('classifyEventBucket handles Arts, Track & Field, Athletics, and Sports correctly', () => {
-  const { classifyEventBucket } = require('../dist/lib/participationLimits');
-  assert.equal(classifyEventBucket('Arts', 1), 'arts_individual');
-  assert.equal(classifyEventBucket('Arts', 2), 'arts_group');
-  assert.equal(classifyEventBucket('Track & Field', 1), 'athletics');
-  assert.equal(classifyEventBucket('Track & Field', 4), 'athletics');
-  assert.equal(classifyEventBucket('Athletics', 1), 'athletics');
-  assert.equal(classifyEventBucket('Athletics', 4), 'athletics');
-  assert.equal(classifyEventBucket('Sports', 1), null);
-  assert.equal(classifyEventBucket('Sports', 5), null);
+test('classifyEventBucket handles Arts, Track & Field, Athletics, Relay, and Sports correctly', () => {
+  const { classifyEventBucket, isRelayEvent, getRelayTeamSize } = require('../dist/lib/participationLimits');
+  assert.equal(classifyEventBucket('Arts', 1, 'Solo Song'), 'arts_individual');
+  assert.equal(classifyEventBucket('Arts', 2, 'Group Song'), 'arts_group');
+  assert.equal(classifyEventBucket('Track & Field', 1, '100m Sprint'), 'athletics_individual');
+  assert.equal(classifyEventBucket('Athletics', 1, 'Long Jump'), 'athletics_individual');
+  assert.equal(classifyEventBucket('Track & Field', 4, '4x100m Relay'), null);
+  assert.equal(classifyEventBucket('Track & Field', 1, '4x100m Relay'), null);
+  assert.equal(classifyEventBucket('Athletics', 4, 'Medley Relay'), null);
+  assert.equal(classifyEventBucket('Sports', 1, 'Football'), null);
+  assert.equal(classifyEventBucket('Sports', 5, 'Cricket'), null);
+  assert.equal(isRelayEvent('Track & Field', '4x100m Relay', 1), true);
+  assert.equal(isRelayEvent('Track & Field', '100m Sprint', 1), false);
+  assert.equal(getRelayTeamSize('4x100m Relay', 1), 4);
+  assert.equal(getRelayTeamSize('2x100m Relay', 2), 2);
 });
 
 test('per-student Arts, Athletics, cancellation, editing, group membership, and concurrency limits', async () => {
@@ -131,9 +136,26 @@ test('per-student Arts, Athletics, cancellation, editing, group membership, and 
   }
   const athTrack1 = await createEvent('Ath Track Solo 1', trackCat.id, 1);
   const athTrack2 = await createEvent('Ath Track Solo 2', trackCat.id, 1);
+  const athTrack3 = await createEvent('Ath Track Solo 3', trackCat.id, 1);
   const athRelay = await createEvent('Ath Track Relay', trackCat.id, 2);
   const athCustom4 = await createEvent('Ath Custom Solo 4', athleticsCatId, 1);
   const sportsEv1 = await createEvent('Sports Game 1', sportsCat.id, 1);
+
+  const tutorRes = await request('/tutors', {
+    method: 'POST',
+    token: admin,
+    body: { name: 'Limit Tutor CHE', username: 'tutor_limit_che', department_code: 'CHE' },
+  });
+  assert.equal(tutorRes.status, 201);
+  const tutorCheToken = await login('tutor_limit_che', tutorRes.data.temporary_password);
+  assert.equal(
+    (await request('/auth/change-password', {
+      method: 'POST',
+      token: tutorCheToken,
+      body: { currentPassword: tutorRes.data.temporary_password, newPassword: 'TutorLimit@123' },
+    })).status,
+    200
+  );
 
   // 1. Four individual Arts registrations are allowed; the fifth is rejected.
   for (let i = 0; i < 4; i++) {
@@ -199,42 +221,43 @@ test('per-student Arts, Athletics, cancellation, editing, group membership, and 
   assert.equal(inviteFullMember.status, 400);
   assert.match(inviteFullMember.data.error, /2 group Arts/i);
 
-  // 3. Three Athletics registrations are allowed; the fourth is rejected.
+  // 3. Three individual Athletics registrations are allowed; the fourth is rejected; relay does not count.
   // 4. Arts and Athletics limits are independent (stuA already has 4 ind Arts + 2 grp Arts!).
   assert.equal((await request(`/registrations/event/${athTrack1}`, { method: 'POST', token: stuA.token })).status, 201);
   assert.equal((await request(`/registrations/event/${athTrack2}`, { method: 'POST', token: stuA.token })).status, 201);
-  // 3rd Athletics event is a group relay (stuA + stuB) -> allowed!
-  const athRelayReg = await request(`/group-registrations/event/${athRelay}`, {
-    method: 'POST',
-    token: stuA.token,
-    body: { prns: [stuB.prn], team_name: 'Relay A' },
-  });
-  assert.equal(athRelayReg.status, 201, JSON.stringify(athRelayReg.data));
+  assert.equal((await request(`/registrations/event/${athTrack3}`, { method: 'POST', token: stuA.token })).status, 201);
 
-  // 4th Athletics event is rejected
+  // 4th individual Athletics event is rejected
   const fourthAth = await request(`/registrations/event/${athCustom4}`, { method: 'POST', token: stuA.token });
   assert.equal(fourthAth.status, 400);
-  assert.match(fourthAth.data.error, /3 Athletics/i);
+  assert.match(fourthAth.data.error, /3 individual Athletics/i);
 
-  // Group membership in Athletics also cannot bypass the 3-event limit (stuE invites stuA to another relay)
-  const athRelay2 = await createEvent('Ath Track Relay 2', trackCat.id, 2);
-  const athBypass = await request(`/group-registrations/event/${athRelay2}`, {
+  // Student cannot register for relay directly
+  const stuRelayAttempt = await request(`/group-registrations/event/${athRelay}`, {
     method: 'POST',
     token: stuE.token,
     body: { prns: [stuA.prn], team_name: 'Relay Bypass' },
   });
-  assert.equal(athBypass.status, 400);
-  assert.match(athBypass.data.error, /3 Athletics/i);
+  assert.equal(stuRelayAttempt.status, 403);
+
+  // Tutor registers relay team (stuA + stuB) even though stuA already has 3 individual Athletics events
+  const athRelayReg = await request(`/relay/events/${athRelay}/teams`, {
+    method: 'POST',
+    token: tutorCheToken,
+    body: { studentIds: [stuA.id, stuB.id], team_name: 'Relay CHE A' },
+  });
+  assert.equal(athRelayReg.status, 201, JSON.stringify(athRelayReg.data));
 
   // Sports category events are not counted against Arts or Athletics limits
   assert.equal((await request(`/registrations/event/${sportsEv1}`, { method: 'POST', token: stuA.token })).status, 201);
 
-  // 5. Different students have independent limits (stuB has 1 group Arts + 1 Athletics; can register for 4 ind Arts & 2 more Athletics)
+  // 5. Different students have independent limits (stuB is in relay + 1 group Arts; can still register for 4 ind Arts & 3 ind Athletics)
   for (let i = 0; i < 4; i++) {
     assert.equal((await request(`/registrations/event/${artsIndIds[i]}`, { method: 'POST', token: stuB.token })).status, 201);
   }
   assert.equal((await request(`/registrations/event/${athTrack1}`, { method: 'POST', token: stuB.token })).status, 201);
   assert.equal((await request(`/registrations/event/${athTrack2}`, { method: 'POST', token: stuB.token })).status, 201);
+  assert.equal((await request(`/registrations/event/${athTrack3}`, { method: 'POST', token: stuB.token })).status, 201);
   assert.equal((await request(`/registrations/event/${athCustom4}`, { method: 'POST', token: stuB.token })).status, 400);
 
   // 7. Cancellation releases a slot (individual withdrawal + group decline + leader cancel)

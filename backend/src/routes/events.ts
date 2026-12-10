@@ -378,13 +378,15 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
           return { errorStatus: 400 as const, error: 'Invalid event status' };
         }
 
+        const nextName = name !== undefined ? String(name).trim() || existing.name : existing.name;
         const affectsParticipationBucket =
+          nextName !== existing.name ||
           nextCategoryId !== existing.category_id ||
           nextGroupSize !== existing.group_size ||
           (existing.status === 'cancelled' && nextStatus !== 'cancelled');
 
         if (affectsParticipationBucket && existing.is_active && nextStatus !== 'cancelled') {
-          const nextBucket = classifyEventBucket(cat?.name, nextGroupSize);
+          const nextBucket = classifyEventBucket(cat?.name, nextGroupSize, nextName);
           if (nextBucket !== null) {
             const activeRegs = await tx.$queryRaw<Array<{ student_id: number; student_name: string }>>(
               Prisma.sql`
@@ -409,6 +411,7 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
                 students: activeRegs.map((r) => ({ id: r.student_id, name: r.student_name })),
                 categoryName: cat?.name,
                 groupSize: nextGroupSize,
+                eventName: nextName,
                 excludeEventId: id,
                 lock: true,
               });
@@ -422,7 +425,7 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
         await tx.event.update({
           where: { id },
           data: {
-            name: name !== undefined ? String(name).trim() || existing.name : existing.name,
+            name: nextName,
             category_id: nextCategoryId,
             date: date !== undefined ? parseOptionalDate(date) : existing.date,
             time: time !== undefined ? time : existing.time,
@@ -500,11 +503,33 @@ router.post('/:id/judges', authenticateToken, requireAdmin, async (req: any, res
   }
 
   try {
-    const count = await prisma.judgeAssignment.count({ where: { event_id: eventId } });
-    if (count >= 5) return res.status(400).json({ error: 'Maximum 5 judges allowed' });
+    const outcome = await prisma.$transaction(async (tx) => {
+      const evRows = await tx.$queryRaw<Array<{ id: number; is_active: boolean; status: string }>>(
+        Prisma.sql`SELECT id, is_active, status FROM events WHERE id = ${eventId} FOR UPDATE`
+      );
+      const ev = evRows[0];
+      if (!ev || !ev.is_active) {
+        return { errorStatus: 404 as const, error: 'Event not found' };
+      }
 
-    await prisma.judgeAssignment.create({ data: { judge_id: judgeId, event_id: eventId } });
-    await logAction(req.user.id, 'CREATE', 'judge_assignments', `${judgeId}-${eventId}`, `Assigned judge ${judgeId} to event ${eventId}`);
+      const judge = await tx.judge.findFirst({ where: { id: judgeId, is_active: true }, select: { id: true } });
+      if (!judge) {
+        return { errorStatus: 404 as const, error: 'Active judge not found' };
+      }
+
+      const count = await tx.judgeAssignment.count({
+        where: { event_id: eventId, judge: { is_active: true } },
+      });
+      if (count >= 5) return { errorStatus: 400 as const, error: 'Maximum 5 judges allowed' };
+
+      await tx.judgeAssignment.create({ data: { judge_id: judgeId, event_id: eventId } });
+      await logAction(req.user.id, 'CREATE', 'judge_assignments', `${judgeId}-${eventId}`, `Assigned judge ${judgeId} to event ${eventId}`, tx);
+      return { errorStatus: null };
+    });
+
+    if (outcome.errorStatus) {
+      return res.status(outcome.errorStatus).json({ error: outcome.error });
+    }
     res.status(201).json({ success: true });
   } catch (e: any) {
     if (isUniqueViolation(e)) return res.status(400).json({ error: 'Already assigned' });

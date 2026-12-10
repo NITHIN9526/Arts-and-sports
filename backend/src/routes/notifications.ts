@@ -62,6 +62,7 @@ router.put('/read-all', authenticateToken, async (req: any, res) => {
 
 router.put('/:id/read', authenticateToken, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid notification ID' });
   try {
     const info = await prisma.notification.updateMany({
       where: { id, user_id: Number(req.user.id) },

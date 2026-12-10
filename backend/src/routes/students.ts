@@ -562,8 +562,12 @@ router.put('/:id', authenticateToken, requireStudentManager, async (req: any, re
         },
       });
 
-      if (username) {
-        await tx.user.update({ where: { id: student.user_id }, data: { username } });
+      if (username !== undefined) {
+        const cleanUsername = typeof username === 'string' ? username.trim() : '';
+        if (cleanUsername.length < 2) {
+          return { status: 400 as const, error: 'Username must be at least 2 characters' };
+        }
+        await tx.user.update({ where: { id: student.user_id }, data: { username: cleanUsername } });
       }
       await logAction(req.user.id, 'update_student', 'student', String(id), `Updated student ${cleanName}`, tx);
       return { status: 200 as const };
@@ -1048,6 +1052,9 @@ router.post('/bulk-update', authenticateToken, requireStudentManager, async (req
   }
 
   try {
+    if (req.user.role === 'tutor' && !req.user.departmentCode) {
+      return res.status(403).json({ error: 'Tutor department is not configured' });
+    }
     let updatedCount = 0;
     await prisma.$transaction(async (tx) => {
       for (const id of normalizedIds) {

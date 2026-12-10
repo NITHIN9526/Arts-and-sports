@@ -293,6 +293,9 @@ router.post('/', authenticateToken, async (req: any, res) => {
   if (typeof sport !== 'string' || sport.trim().length < 2 || sport.trim().length > 50) {
     return res.status(400).json({ error: 'Valid sport is required' });
   }
+  if (/\brelay\b/i.test(sport.trim()) && req.user.role !== 'tutor') {
+    return res.status(403).json({ error: 'Only department tutors can manage relay teams' });
+  }
 
   try {
     const settings = await getTeamSettings();
@@ -319,11 +322,15 @@ router.post('/', authenticateToken, async (req: any, res) => {
       return res.status(403).json({ error: 'Forbidden' });
     }
     if (req.user.role === 'tutor') {
-        if (!req.user.departmentCode) return res.status(403).json({ error: 'Tutor department is not configured' });
-        if (requestedDept && requestedDept !== req.user.departmentCode) {
+        const dbTutor = await prisma.tutor.findUnique({
+          where: { user_id: Number(req.user.id) },
+          select: { department_code: true },
+        });
+        if (!dbTutor?.department_code) return res.status(403).json({ error: 'Tutor department is not configured' });
+        if (requestedDept && requestedDept !== dbTutor.department_code) {
           return res.status(403).json({ error: 'Tutors can only create teams in their assigned department' });
         }
-        deptCode = req.user.departmentCode;
+        deptCode = dbTutor.department_code;
       } else {
         deptCode = requestedDept;
       }
@@ -576,6 +583,9 @@ router.post('/:id/invite', authenticateToken, async (req: any, res) => {
   try {
     const team = await prisma.sportsTeam.findFirst({ where: { id, status: 'active' } });
     if (!team) return res.status(404).json({ error: 'Active team not found' });
+    if (/\brelay\b/i.test(team.sport) && req.user.role !== 'tutor') {
+      return res.status(403).json({ error: 'Only department tutors can add members to relay teams' });
+    }
     if (!(await canManageTeam(req.user, team))) {
       return res.status(403).json({ error: 'Only the team captain, department tutor, or admin can invite members' });
     }
@@ -666,6 +676,9 @@ router.post('/:id/respond', authenticateToken, requireStudent, async (req: any, 
 
     const team = await prisma.sportsTeam.findFirst({ where: { id, status: 'active' } });
     if (!team) return res.status(404).json({ error: 'Active team not found' });
+    if (/\brelay\b/i.test(team.sport)) {
+      return res.status(403).json({ error: 'Students cannot modify relay team memberships' });
+    }
 
     const membership = await prisma.sportsTeamMember.findUnique({
       where: { team_id_student_id: { team_id: team.id, student_id: me.id } },
@@ -733,6 +746,9 @@ router.post('/:id/leave', authenticateToken, requireStudent, async (req: any, re
 
     const team = await prisma.sportsTeam.findFirst({ where: { id, status: 'active' } });
     if (!team) return res.status(404).json({ error: 'Active team not found' });
+    if (/\brelay\b/i.test(team.sport)) {
+      return res.status(403).json({ error: 'Relay team memberships can only be modified by your department tutor' });
+    }
 
     const settings = await getTeamSettings();
     if (!settings.allowTeamLeave || !team.allow_member_leave) {

@@ -5,7 +5,7 @@ import { authenticateToken, requireAdmin, requireStudent } from '../middleware/a
 import { logAction } from '../middleware/audit';
 import { createNotification, getStudentUserId } from '../lib/notifications';
 import { invalidateCachePrefix } from '../lib/cache';
-import { checkParticipationLimits, lockStudents } from '../lib/participationLimits';
+import { checkParticipationLimits, isRelayEvent, lockStudents } from '../lib/participationLimits';
 
 const router = express.Router();
 
@@ -151,6 +151,13 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
         const event = eventRows[0];
         if (!event) return { errorStatus: 404, error: 'Event not found' };
 
+        if (isRelayEvent(event.category_name, event.name, event.group_size)) {
+          return {
+            errorStatus: 403,
+            error: 'Students cannot register for relay events directly. Only department tutors can manage relay teams.',
+          };
+        }
+
         const deadlineStr = formatDateOnly(event.registration_deadline);
         if (deadlineStr && deadlineStr < new Date().toISOString().slice(0, 10)) {
           return { errorStatus: 400, error: 'Registration deadline for this event has passed' };
@@ -215,6 +222,7 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
           students: [{ id: student.id }],
           categoryName: event.category_name,
           groupSize: event.group_size,
+          eventName: event.name,
           excludeEventId: eventId,
           lock: false,
         });
@@ -257,9 +265,18 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
 
 router.delete('/event/:eventId', authenticateToken, requireStudent, async (req: any, res) => {
   const eventId = Number(req.params.eventId);
+  if (!Number.isInteger(eventId) || eventId <= 0) return res.status(400).json({ error: 'Invalid event ID' });
   try {
     const student = await prisma.student.findUnique({ where: { user_id: Number(req.user.id) }, select: { id: true } });
     if (!student) return res.status(404).json({ error: 'Not registered' });
+
+    const ev = await prisma.event.findUnique({
+      where: { id: eventId },
+      select: { name: true, group_size: true, category: { select: { name: true } } },
+    });
+    if (ev && isRelayEvent(ev.category?.name, ev.name, ev.group_size)) {
+      return res.status(403).json({ error: 'Relay team memberships can only be modified by your department tutor.' });
+    }
 
     const reg = await prisma.eventRegistration.findUnique({
       where: { student_id_event_id: { student_id: student.id, event_id: eventId } },
@@ -385,6 +402,9 @@ router.put('/event/:eventId/student/:studentId', authenticateToken, requireAdmin
 
         const isReactivating = ['withdrawn', 'cancelled'].includes(reg.status) && ['registered', 'confirmed'].includes(status);
         if (isReactivating) {
+          if (isRelayEvent(ev.category_name, ev.name, ev.group_size)) {
+            return { errorStatus: 403, error: 'Only department tutors can add students to relay teams.' };
+          }
           if (!ev.is_active || ev.status === 'cancelled') {
             return { errorStatus: 400, error: 'Event is not active' };
           }
@@ -398,6 +418,7 @@ router.put('/event/:eventId/student/:studentId', authenticateToken, requireAdmin
             students: [{ id: studentId }],
             categoryName: ev.category_name,
             groupSize: ev.group_size,
+            eventName: ev.name,
             excludeEventId: eventId,
             lock: false,
           });

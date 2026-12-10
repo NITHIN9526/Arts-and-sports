@@ -54,8 +54,16 @@ router.get('/departments/filters', authenticateToken, async (_req, res) => {
 
 router.get('/departments', authenticateToken, async (req: any, res) => {
   const academicYear = typeof req.query.academic_year === 'string' ? req.query.academic_year.trim() : '';
-  const eventId = req.query.event_id ? Number(req.query.event_id) : null;
-  const categoryId = req.query.category_id ? Number(req.query.category_id) : null;
+  const eventIdRaw = typeof req.query.event_id === 'string' ? req.query.event_id.trim() : '';
+  const categoryIdRaw = typeof req.query.category_id === 'string' ? req.query.category_id.trim() : '';
+  const eventId = eventIdRaw ? Number(eventIdRaw) : null;
+  const categoryId = categoryIdRaw ? Number(categoryIdRaw) : null;
+  if (eventId !== null && (!Number.isInteger(eventId) || eventId <= 0)) {
+    return res.status(400).json({ error: 'Invalid event_id' });
+  }
+  if (categoryId !== null && (!Number.isInteger(categoryId) || categoryId <= 0)) {
+    return res.status(400).json({ error: 'Invalid category_id' });
+  }
   const cacheKey = `points:depts:${academicYear}:${eventId || ''}:${categoryId || ''}`;
   const cached = getCached<any[]>(cacheKey);
   if (cached) {
@@ -442,6 +450,9 @@ router.get('/leaderboard', authenticateToken, async (_req, res) => {
 
 router.get('/student/:studentId', authenticateToken, async (req: any, res) => {
   const targetStudentId = Number(req.params.studentId);
+  if (!Number.isInteger(targetStudentId) || targetStudentId <= 0) {
+    return res.status(400).json({ error: 'Invalid student ID' });
+  }
   try {
     if (!['student', 'tutor', 'admin', 'superadmin'].includes(req.user.role)) return res.status(403).json({ error: 'Forbidden' });
     if (req.user.role === 'student') {

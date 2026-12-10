@@ -1,5 +1,6 @@
 import express from 'express';
 import crypto from 'crypto';
+import { Prisma } from '@prisma/client';
 import { prisma, pool, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireAdmin, requireStudent } from '../middleware/auth';
 import { participants } from '../lib/competition';
@@ -141,11 +142,15 @@ router.get('/', authenticateToken, requireAdmin, async (req: any, res) => {
     const params: any[] = [];
 
     if (studentId) {
-      params.push(Number(studentId));
+      const sidNum = Number(studentId);
+      if (!Number.isInteger(sidNum) || sidNum <= 0) return res.status(400).json({ error: 'Invalid student_id' });
+      params.push(sidNum);
       conditions.push(`c.student_id = $${params.length}`);
     }
     if (eventId) {
-      params.push(Number(eventId));
+      const eidNum = Number(eventId);
+      if (!Number.isInteger(eidNum) || eidNum <= 0) return res.status(400).json({ error: 'Invalid event_id' });
+      params.push(eidNum);
       conditions.push(`c.event_id = $${params.length}`);
     }
     if (certType) {
@@ -212,6 +217,7 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
     const verification_code = generateVerificationCode(year);
 
     const outcome = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM students WHERE id = ${sid} FOR UPDATE`);
       const dup = await tx.certificate.findFirst({
         where: { event_id: eid, student_id: sid, cert_type: certType },
         select: { id: true },
@@ -425,6 +431,9 @@ router.get('/me', authenticateToken, requireStudent, async (req: any, res) => {
 
 router.get('/student/:studentId', authenticateToken, async (req: any, res) => {
   const targetStudentId = Number(req.params.studentId);
+  if (!Number.isInteger(targetStudentId) || targetStudentId <= 0) {
+    return res.status(400).json({ error: 'Invalid student ID' });
+  }
   try {
     if (!['student', 'tutor', 'admin', 'superadmin'].includes(req.user.role)) return res.status(403).json({ error: 'Forbidden' });
     if (req.user.role === 'student') {

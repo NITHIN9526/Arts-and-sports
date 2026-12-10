@@ -25,6 +25,7 @@ import teamRoutes from './routes/teams';
 import tournamentRoutes from './routes/tournaments';
 import notificationRoutes from './routes/notifications';
 import calendarRoutes from './routes/calendar';
+import relayRoutes from './routes/relay';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -190,6 +191,7 @@ app.use('/api/teams', teamRoutes);
 app.use('/api/tournaments', tournamentRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/calendar', calendarRoutes);
+app.use('/api/relay', relayRoutes);
 
 app.use((req: Request, res: Response) => {
   res.status(404).json({ error: 'Route not found' });

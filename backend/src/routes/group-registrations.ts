@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { prisma, pool, formatDateOnly, isUniqueViolation, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireAdmin, requireStudent } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
-import { checkParticipationLimits, lockStudents } from '../lib/participationLimits';
+import { checkParticipationLimits, isRelayEvent, lockStudents } from '../lib/participationLimits';
 
 const router = express.Router();
 
@@ -29,6 +29,11 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
       include: { category: { select: { name: true } } },
     });
     if (!event) return res.status(404).json({ error: 'Event not found' });
+    if (isRelayEvent(event.category?.name, event.name, event.group_size)) {
+      return res.status(403).json({
+        error: 'Students cannot create or join relay teams. Only department tutors can manage relay teams.',
+      });
+    }
     if (event.group_size <= 1) return res.status(400).json({ error: 'This is not a group event' });
     if (event.status !== 'upcoming') return res.status(400).json({ error: 'Event is not upcoming' });
     const deadlineStr = formatDateOnly(event.registration_deadline);
@@ -164,6 +169,7 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
         const lockedEvents = await tx.$queryRaw<
           Array<{
             id: number;
+            name: string;
             group_size: number;
             max_participants: number;
             status: string;
@@ -172,7 +178,7 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
           }>
         >(
           Prisma.sql`
-            SELECT e.id, e.group_size, e.max_participants, e.status, e.registration_deadline,
+            SELECT e.id, e.name, e.group_size, e.max_participants, e.status, e.registration_deadline,
                    c.name AS category_name
             FROM events e
             JOIN categories c ON c.id = e.category_id
@@ -182,6 +188,12 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
         );
         const lockedEvent = lockedEvents[0];
         if (!lockedEvent) return { errorStatus: 404 as const, error: 'Event not found' };
+        if (isRelayEvent(lockedEvent.category_name, lockedEvent.name, lockedEvent.group_size)) {
+          return {
+            errorStatus: 403 as const,
+            error: 'Students cannot create or join relay teams. Only department tutors can manage relay teams.',
+          };
+        }
         if (lockedEvent.group_size <= 1) return { errorStatus: 400 as const, error: 'This is not a group event' };
         if (lockedEvent.status !== 'upcoming') return { errorStatus: 400 as const, error: 'Event is not upcoming' };
         const lockedDeadlineStr = formatDateOnly(lockedEvent.registration_deadline);
@@ -244,6 +256,7 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
           students: [{ id: leader.id }, ...memberStudents.map((m) => ({ id: m.id, name: m.name }))],
           categoryName: lockedEvent.category_name,
           groupSize: lockedEvent.group_size,
+          eventName: lockedEvent.name,
           excludeEventId: eventId,
           lock: false,
         });
@@ -367,6 +380,7 @@ router.post('/:groupId/respond', authenticateToken, requireStudent, async (req: 
         const lockedEvents = await tx.$queryRaw<
           Array<{
             id: number;
+            name: string;
             is_active: boolean;
             status: string;
             registration_deadline: Date | string | null;
@@ -375,7 +389,7 @@ router.post('/:groupId/respond', authenticateToken, requireStudent, async (req: 
           }>
         >(
           Prisma.sql`
-            SELECT e.id, e.is_active, e.status, e.registration_deadline, e.group_size,
+            SELECT e.id, e.name, e.is_active, e.status, e.registration_deadline, e.group_size,
                    c.name AS category_name
             FROM events e
             JOIN categories c ON c.id = e.category_id
@@ -384,6 +398,13 @@ router.post('/:groupId/respond', authenticateToken, requireStudent, async (req: 
           `
         );
         const event = lockedEvents[0];
+
+        if (event && isRelayEvent(event.category_name, event.name, event.group_size)) {
+          return {
+            errorStatus: 403 as const,
+            error: 'Students cannot modify relay team registrations. Only department tutors can manage relay teams.',
+          };
+        }
 
         const lockedGroups = await tx.$queryRaw<Array<{ id: number; event_id: number; status: string }>>(
           Prisma.sql`SELECT id, event_id, status FROM group_registrations WHERE id = ${groupId} FOR UPDATE`
@@ -446,6 +467,7 @@ router.post('/:groupId/respond', authenticateToken, requireStudent, async (req: 
           students: [{ id: student.id }],
           categoryName: event.category_name,
           groupSize: event.group_size,
+          eventName: event.name,
           excludeEventId: group.event_id,
           lock: false,
         });
@@ -467,6 +489,7 @@ router.post('/:groupId/respond', authenticateToken, requireStudent, async (req: 
             })),
             categoryName: event.category_name,
             groupSize: event.group_size,
+            eventName: event.name,
             excludeEventId: group.event_id,
             lock: false,
           });
@@ -504,12 +527,19 @@ router.post('/:groupId/respond', authenticateToken, requireStudent, async (req: 
 
 router.delete('/:groupId', authenticateToken, requireStudent, async (req: any, res) => {
   const groupId = Number(req.params.groupId);
+  if (!Number.isInteger(groupId) || groupId <= 0) return res.status(400).json({ error: 'Invalid group ID' });
   try {
     const student = await getMyStudent(req.user.id);
     if (!student) return res.status(404).json({ error: 'Student not found' });
 
-    const group = await prisma.groupRegistration.findUnique({ where: { id: groupId } });
+    const group = await prisma.groupRegistration.findUnique({
+      where: { id: groupId },
+      include: { event: { select: { name: true, group_size: true, category: { select: { name: true } } } } },
+    });
     if (!group) return res.status(404).json({ error: 'Group not found' });
+    if (isRelayEvent(group.event?.category?.name, group.event?.name, group.event?.group_size)) {
+      return res.status(403).json({ error: 'Relay team registrations can only be modified by your department tutor' });
+    }
     if (group.leader_student_id !== student.id) {
       return res.status(403).json({ error: 'Only the group leader can cancel the registration' });
     }
@@ -535,6 +565,7 @@ router.delete('/:groupId', authenticateToken, requireStudent, async (req: any, r
 
 router.get('/event/:eventId', authenticateToken, requireAdmin, async (req: any, res) => {
   const eventId = Number(req.params.eventId);
+  if (!Number.isInteger(eventId) || eventId <= 0) return res.status(400).json({ error: 'Invalid event ID' });
   try {
     const { rows: groups } = await pool.query(
       `SELECT gr.*, s.name AS leader_name, s.chest_number AS leader_chest

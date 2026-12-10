@@ -1,10 +1,11 @@
 import express from 'express';
+import { Prisma } from '@prisma/client';
 import { prisma, pool, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireAdmin, requireStudent } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
 import { notifyUsers, getStudentUserId } from '../lib/notifications';
 import { invalidateCachePrefix } from '../lib/cache';
-import { participants, assignedJudge, completeScores, rankScores } from '../lib/competition';
+import { assignedJudge, rankScores } from '../lib/competition';
 
 const router = express.Router();
 
@@ -94,8 +95,8 @@ router.get('/event/:eventId', authenticateToken, async (req: any, res) => {
   const eventId = Number(req.params.eventId);
   if (!Number.isInteger(eventId) || eventId <= 0) return res.status(400).json({ error: 'Invalid event ID' });
   try {
-    const event = await prisma.event.findUnique({ where: { id: eventId }, select: { results_finalized: true } });
-    if (!event) return res.status(404).json({ error: 'Event not found' });
+    const event = await prisma.event.findUnique({ where: { id: eventId }, select: { results_finalized: true, is_active: true } });
+    if (!event || event.is_active === false) return res.status(404).json({ error: 'Event not found' });
 
     if (req.user.role === 'judge' && !(await assignedJudge(req.user.id, eventId))) {
       return res.status(403).json({ error: 'Not assigned to this event' });
@@ -120,6 +121,8 @@ router.get('/event/:eventId', authenticateToken, async (req: any, res) => {
         `SELECT s.student_id, st.name AS student_name, st.chest_number, AVG(s.score)::float8 AS avg_score
          FROM scores s
          JOIN students st ON s.student_id = st.id
+         JOIN judges j ON j.id = s.judge_id AND j.is_active = true
+         JOIN judge_assignments ja ON ja.judge_id = s.judge_id AND ja.event_id = s.event_id
          WHERE s.event_id = $1 AND s.submitted = true
          GROUP BY s.student_id, st.name, st.chest_number
          ORDER BY avg_score DESC`,
@@ -138,38 +141,119 @@ router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, async (
     return res.status(400).json({ error: 'Invalid event ID' });
   }
   try {
-    const event = await prisma.event.findUnique({ where: { id: eventId } });
-    if (!event || !event.is_active) return res.status(404).json({ error: 'Event not found' });
+    const outcome = await prisma.$transaction(async (tx) => {
+      const eventRows = await tx.$queryRaw<
+        Array<{
+          id: number;
+          name: string;
+          results_finalized: boolean;
+          is_active: boolean;
+          status: string;
+          first_place_points: number;
+          second_place_points: number;
+          third_place_points: number;
+          participation_points: number;
+        }>
+      >(
+        Prisma.sql`
+          SELECT id, name, results_finalized, is_active, status,
+                 first_place_points, second_place_points, third_place_points, participation_points
+          FROM events
+          WHERE id = ${eventId}
+          FOR UPDATE
+        `
+      );
+      const event = eventRows[0];
+      if (!event || !event.is_active) {
+        return { errorStatus: 404 as const, error: 'Event not found' };
+      }
+      if (event.results_finalized) {
+        return { errorStatus: 409 as const, error: 'Results already finalized' };
+      }
+      if (event.status === 'cancelled') {
+        return { errorStatus: 409 as const, error: 'Event cancelled' };
+      }
 
-    if (event.results_finalized) return res.status(409).json({ error: 'Results already finalized' });
-    if (event.status === 'cancelled') return res.status(409).json({ error: 'Event cancelled' });
-    if (!(await completeScores(event.id))) {
-      return res.status(400).json({ error: 'Every assigned judge must submit valid scores for every eligible participant' });
-    }
+      const activeJudges = await tx.judgeAssignment.findMany({
+        where: { event_id: event.id, judge: { is_active: true } },
+        select: { judge_id: true },
+      });
+      const eligiblePeople = await tx.$queryRaw<Array<{ student_id: number }>>(
+        Prisma.sql`
+          SELECT st.id AS student_id
+          FROM event_registrations er
+          JOIN students st ON st.id = er.student_id
+          JOIN users u ON u.id = st.user_id
+          WHERE er.event_id = ${event.id}
+            AND er.status IN ('registered','confirmed')
+            AND u.is_active = true
+            AND (
+              er.group_reg_id IS NULL
+              OR EXISTS (SELECT 1 FROM group_registrations g WHERE g.id = er.group_reg_id AND g.status = 'complete')
+            )
+        `
+      );
 
-    const { rows: avgScores } = await pool.query(
-      `SELECT student_id, AVG(score)::float8 AS avg_score
-       FROM scores
-       WHERE event_id = $1 AND submitted = true
-         AND judge_id IN (SELECT judge_id FROM judge_assignments WHERE event_id = scores.event_id)
-       GROUP BY student_id
-       ORDER BY avg_score DESC`,
-      [event.id]
-    );
-    if (avgScores.length === 0) return res.status(400).json({ error: 'No scores submitted' });
+      if (eligiblePeople.length === 0 || activeJudges.length === 0) {
+        return {
+          errorStatus: 400 as const,
+          error: 'Every assigned judge must submit valid scores for every eligible participant',
+        };
+      }
 
-    const eligiblePeople = await participants(event.id);
-    const eligibleSet = new Set(eligiblePeople.map((p) => p.student_id));
-    const ranked = rankScores(avgScores.filter((s) => eligibleSet.has(s.student_id)));
+      const activeJudgeIds = activeJudges.map((j) => j.judge_id);
+      const submittedScores = await tx.score.findMany({
+        where: { event_id: event.id, judge_id: { in: activeJudgeIds } },
+        select: { judge_id: true, student_id: true, score: true, submitted: true },
+      });
 
-    await prisma.$transaction(async (tx) => {
-      const lockRes = await tx.event.updateMany({
-        where: { id: event.id, results_finalized: false, is_active: true, status: { not: 'cancelled' } },
+      const scoreMap = new Map<string, { score: number | null; submitted: boolean }>();
+      for (const s of submittedScores) {
+        scoreMap.set(`${s.judge_id}:${s.student_id}`, { score: s.score, submitted: s.submitted });
+      }
+
+      const allComplete = activeJudges.every((j) =>
+        eligiblePeople.every((p) => {
+          const s = scoreMap.get(`${j.judge_id}:${Number(p.student_id)}`);
+          return (
+            s !== undefined &&
+            typeof s.score === 'number' &&
+            Number.isFinite(s.score) &&
+            s.score >= 0 &&
+            s.score <= 100 &&
+            s.submitted === true
+          );
+        })
+      );
+      if (!allComplete) {
+        return {
+          errorStatus: 400 as const,
+          error: 'Every assigned judge must submit valid scores for every eligible participant',
+        };
+      }
+
+      const avgScores = await tx.$queryRaw<Array<{ student_id: number; avg_score: number }>>(
+        Prisma.sql`
+          SELECT s.student_id, AVG(s.score)::float8 AS avg_score
+          FROM scores s
+          JOIN judges j ON j.id = s.judge_id AND j.is_active = true
+          JOIN judge_assignments ja ON ja.judge_id = s.judge_id AND ja.event_id = s.event_id
+          WHERE s.event_id = ${event.id} AND s.submitted = true
+          GROUP BY s.student_id
+          ORDER BY avg_score DESC
+        `
+      );
+      if (avgScores.length === 0) {
+        return { errorStatus: 400 as const, error: 'No scores submitted' };
+      }
+
+      const eligibleSet = new Set(eligiblePeople.map((p) => Number(p.student_id)));
+      const ranked = rankScores(avgScores.filter((s) => eligibleSet.has(Number(s.student_id))));
+
+      await tx.event.update({
+        where: { id: event.id },
         data: { results_finalized: true, status: 'completed' },
       });
-      if (lockRes.count === 0) {
-        throw Object.assign(new Error('Results already finalized'), { statusCode: 409 });
-      }
 
       await tx.result.deleteMany({ where: { event_id: event.id } });
       for (const s of ranked) {
@@ -181,7 +265,7 @@ router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, async (
         points += event.participation_points;
 
         await tx.result.upsert({
-          where: { event_id_student_id: { event_id: event.id, student_id: s.student_id } },
+          where: { event_id_student_id: { event_id: event.id, student_id: Number(s.student_id) } },
           update: {
             final_score: s.avg_score,
             position,
@@ -191,7 +275,7 @@ router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, async (
           },
           create: {
             event_id: event.id,
-            student_id: s.student_id,
+            student_id: Number(s.student_id),
             final_score: s.avg_score,
             position,
             points_awarded: points,
@@ -202,11 +286,17 @@ router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, async (
       }
 
       await logAction(req.user.id, 'UPDATE', 'events', String(event.id), `Finalized results for event ${event.id}`, tx);
+      return { errorStatus: null, event, eligiblePeople };
     });
+
+    if (outcome.errorStatus) {
+      return res.status(outcome.errorStatus).json({ error: outcome.error });
+    }
+    const { event, eligiblePeople } = outcome;
 
     invalidateCachePrefix('points:');
 
-    const userIds = await Promise.all(eligiblePeople.map((p) => getStudentUserId(p.student_id)));
+    const userIds = await Promise.all(eligiblePeople.map((p) => getStudentUserId(Number(p.student_id))));
     const notifiedUserIds = userIds.filter((id): id is number => id !== null);
     await notifyUsers(notifiedUserIds, {
       type: 'results_announced',
