@@ -85,14 +85,25 @@ app.use(
   })
 );
 
-const initialDbPromise = initDB();
-// Prevent unhandled rejection crashes during serverless cold start if initial DB wake-up fails transiently
-initialDbPromise.catch((err) => {
-  if (process.env.NODE_ENV !== 'production') {
-    console.error('Initial DB warmup failed:', err?.message || err);
-  }
-});
-export const dbReady = initialDbPromise;
+// Lazy thenable preserves `dbReady` Promise compatibility without triggering database queries
+// on CommonJS `require()` OR Node ESM `import()` (which eagerly reads CJS getter exports).
+export const dbReady: Promise<void> = {
+  then<TResult1 = void, TResult2 = never>(
+    onfulfilled?: ((value: void) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: any) => TResult2 | PromiseLike<TResult2>) | null
+  ): Promise<TResult1 | TResult2> {
+    return initDB().then(onfulfilled, onrejected);
+  },
+  catch<TResult = never>(
+    onrejected?: ((reason: any) => TResult | PromiseLike<TResult>) | null
+  ): Promise<void | TResult> {
+    return initDB().catch(onrejected);
+  },
+  finally(onfinally?: (() => void) | null): Promise<void> {
+    return initDB().finally(onfinally);
+  },
+  [Symbol.toStringTag]: 'Promise',
+};
 
 app.get('/', (_req: Request, res: Response) => {
   res.json({ status: 'ok', service: 'TalentX API', health: '/health' });
@@ -220,7 +231,7 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
 export { app };
 
 if (require.main === module) {
-  dbReady
+  initDB()
     .then(() => {
       const server = app.listen(PORT, process.env.HOST || '0.0.0.0', () => {
         console.log(`🚀 Server listening on port ${PORT}`);

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
-const { PassThrough } = require('stream');
+const { execFileSync } = require('child_process');
 const { pathToFileURL } = require('url');
 const { prepareTestDatabase } = require('./helpers/pg_setup.cjs');
 
@@ -143,4 +143,91 @@ test('initDB caches promise across concurrent warm invocations and remains idemp
 
   resetInitState();
   await Promise.all([initDB(), initDB()]);
+});
+
+test('module import and OPTIONS preflights do not invoke initDB, while /health and /api routes do', () => {
+  const backendRoot = path.join(__dirname, '..');
+  const script = `
+    const assert = require('node:assert/strict');
+    const http = require('node:http');
+    const db = require('./dist/db/database');
+    let initCalls = 0;
+    const realInitDB = db.initDB;
+    db.initDB = function spiedInitDB() {
+      initCalls += 1;
+      return realInitDB.apply(this, arguments);
+    };
+
+    (async () => {
+      const { pathToFileURL } = require('node:url');
+      const entry = require('./dist/index');
+      assert.equal(initCalls, 0, 'Importing dist/index via CJS must not eagerly call initDB');
+
+      const { dbReady } = entry;
+      assert.equal(initCalls, 0, 'Destructuring dbReady must not eagerly call initDB');
+
+      const esmNs = await import(pathToFileURL(require.resolve('./dist/index')).href);
+      assert.equal(typeof esmNs.default?.default, 'function');
+      assert.equal(initCalls, 0, 'Importing dist/index via ESM must not eagerly call initDB');
+
+      const server = http.createServer(entry.default);
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const base = 'http://127.0.0.1:' + server.address().port;
+
+      try {
+        const optAllowed = await fetch(base + '/api/dashboard', {
+          method: 'OPTIONS',
+          headers: {
+            Origin: 'https://talent-x-smoky.vercel.app',
+            'Access-Control-Request-Method': 'GET',
+          },
+        });
+        assert.equal(optAllowed.status, 204);
+        assert.equal(initCalls, 0, 'Allowed OPTIONS preflight must not trigger initDB');
+
+        const optDenied = await fetch(base + '/api/tutors/departments', {
+          method: 'OPTIONS',
+          headers: {
+            Origin: 'https://evil-origin.example',
+            'Access-Control-Request-Method': 'GET',
+          },
+        });
+        assert.equal(optDenied.status, 403);
+        assert.equal(initCalls, 0, 'Disallowed OPTIONS preflight must not trigger initDB');
+
+        const rootRes = await fetch(base + '/');
+        assert.equal(rootRes.status, 200);
+        assert.equal(initCalls, 0, 'GET / must not trigger initDB');
+
+        const healthRes = await fetch(base + '/health');
+        assert.equal(healthRes.status, 200);
+        assert.equal(initCalls, 1, 'GET /health must initialize the database');
+
+        db.resetInitState();
+        const apiHealthRes = await fetch(base + '/api/health');
+        assert.equal(apiHealthRes.status, 200);
+        assert.equal(initCalls, 2, 'GET /api/health must initialize the database');
+
+        db.resetInitState();
+        const apiRouteRes = await fetch(base + '/api/categories');
+        assert.equal(apiRouteRes.status, 401);
+        assert.equal(initCalls, 3, 'Protected /api routes must call initDB before route auth/handlers');
+      } finally {
+        server.close();
+        await db.closeDB();
+      }
+    })().catch((err) => {
+      console.error(err);
+      process.exit(1);
+    });
+  `;
+
+  execFileSync(process.execPath, ['-e', script], {
+    cwd: backendRoot,
+    env: {
+      ...process.env,
+      APP_ORIGINS: 'https://talent-x-smoky.vercel.app,http://localhost:5173',
+    },
+    stdio: 'pipe',
+  });
 });
