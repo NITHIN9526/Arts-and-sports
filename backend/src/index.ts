@@ -38,14 +38,15 @@ if (process.env.NODE_ENV === 'production' && !configuredOrigins?.trim()) {
 }
 const allowedOrigins = (configuredOrigins || 'http://localhost:5173,http://127.0.0.1:5173')
   .split(',')
-  .map((origin) => origin.trim())
+  .map((origin) => origin.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 if (allowedOrigins.length === 0) throw new Error('APP_ORIGINS must contain at least one valid origin');
 
 app.use(
   cors({
     origin(origin, callback) {
-      if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+      const normalized = origin ? origin.replace(/\/+$/, '') : origin;
+      if (!normalized || allowedOrigins.includes(normalized)) return callback(null, true);
       return callback(new Error('Origin not allowed by CORS'));
     },
     credentials: true,
@@ -84,7 +85,18 @@ app.use(
   })
 );
 
-export const dbReady = initDB();
+const initialDbPromise = initDB();
+// Prevent unhandled rejection crashes during serverless cold start if initial DB wake-up fails transiently
+initialDbPromise.catch((err) => {
+  if (process.env.NODE_ENV !== 'production') {
+    console.error('Initial DB warmup failed:', err?.message || err);
+  }
+});
+export const dbReady = initialDbPromise;
+
+app.get('/', (_req: Request, res: Response) => {
+  res.json({ status: 'ok', service: 'TalentX API', health: '/health' });
+});
 
 app.get('/robots.txt', (_req: Request, res: Response) => {
   res.type('text/plain; charset=utf-8').send(
@@ -120,7 +132,7 @@ app.get('/sitemap.xml', (req: Request, res: Response) => {
 
 app.get(['/health', '/api/health'], async (_req: Request, res: Response) => {
   try {
-    await dbReady;
+    await initDB();
     const { prisma } = await import('./db/database');
     await prisma.$queryRaw`SELECT 1`;
     res.json({ status: 'ok', database: 'connected', uptime: Math.round(process.uptime()) });
@@ -131,7 +143,7 @@ app.get(['/health', '/api/health'], async (_req: Request, res: Response) => {
 
 app.use('/api', async (_req: Request, _res: Response, next: NextFunction) => {
   try {
-    await dbReady;
+    await initDB();
     next();
   } catch (err) {
     next(err);

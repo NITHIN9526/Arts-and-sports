@@ -26,7 +26,8 @@ function getDatabaseUrl(): string {
 
 function buildPoolConfig(): PoolConfig {
   const connectionString = getDatabaseUrl();
-  const max = Math.max(1, parseInt(process.env.PGPOOL_MAX || '20', 10) || 20);
+  const defaultPoolMax = process.env.VERCEL ? '5' : '20';
+  const max = Math.max(1, parseInt(process.env.PGPOOL_MAX || defaultPoolMax, 10) || Number(defaultPoolMax));
   const idleTimeoutMillis = Math.max(1000, parseInt(process.env.PGPOOL_IDLE_TIMEOUT_MS || '30000', 10) || 30000);
   const connectionTimeoutMillis = Math.max(1000, parseInt(process.env.PGPOOL_CONNECTION_TIMEOUT_MS || '10000', 10) || 10000);
 
@@ -53,6 +54,7 @@ function buildPoolConfig(): PoolConfig {
 const globalForDb = globalThis as unknown as {
   __prisma?: PrismaClient;
   __pgPool?: Pool;
+  __initPromise?: Promise<void> | null;
 };
 
 export const prisma: PrismaClient =
@@ -64,10 +66,8 @@ export const prisma: PrismaClient =
 
 export const pool: Pool = globalForDb.__pgPool ?? new Pool(buildPoolConfig());
 
-if (process.env.NODE_ENV !== 'production') {
-  globalForDb.__prisma = prisma;
-  globalForDb.__pgPool = pool;
-}
+globalForDb.__prisma = prisma;
+globalForDb.__pgPool = pool;
 
 pool.on('error', (err) => {
   console.error('Unexpected PostgreSQL pool error:', err.message);
@@ -105,8 +105,6 @@ export const OFFICIAL_DEPARTMENTS = [
   { code: 'EEE', name: 'ELECTRONICS ENGINEERING' },
   { code: 'IE', name: 'INSTRUMENTATION ENGINEERING' },
 ] as const;
-
-let initPromise: Promise<void> | null = null;
 
 async function invalidateLegacyDefaultStudentPasswords(): Promise<void> {
   const marker = await prisma.systemSetting.findUnique({
@@ -152,25 +150,38 @@ async function invalidateLegacyDefaultStudentPasswords(): Promise<void> {
   });
 }
 
-export async function initDB(): Promise<void> {
-  if (initPromise) return initPromise;
-  initPromise = (async () => {
+export function initDB(): Promise<void> {
+  if (globalForDb.__initPromise) return globalForDb.__initPromise;
+  globalForDb.__initPromise = (async () => {
     await prisma.$queryRaw`SELECT 1`;
 
-    // Ensure auth lockout columns exist even on databases not yet migrated via CLI
-    await pool.query(`
-      ALTER TABLE users
-        ADD COLUMN IF NOT EXISTS failed_login_attempts INTEGER NOT NULL DEFAULT 0,
-        ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ(6)
-    `);
+    // Check column existence first to avoid AccessExclusiveLock DDL on every serverless cold start
+    const { rows: lockCols } = await pool.query(
+      `SELECT column_name
+       FROM information_schema.columns
+       WHERE table_schema = current_schema()
+         AND table_name = 'users'
+         AND column_name IN ('failed_login_attempts', 'locked_until')`
+    );
+    if (lockCols.length < 2) {
+      await pool.query(`
+        ALTER TABLE users
+          ADD COLUMN IF NOT EXISTS failed_login_attempts INTEGER NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS locked_until TIMESTAMPTZ(6)
+      `);
+    }
 
-    // Ensure official departments exist
+    // Only upsert missing official departments to keep cold starts lightweight
+    const existingDepts = await prisma.department.findMany({ select: { code: true } });
+    const existingDeptCodes = new Set(existingDepts.map((d) => d.code));
     for (const dept of OFFICIAL_DEPARTMENTS) {
-      await prisma.department.upsert({
-        where: { code: dept.code },
-        update: {},
-        create: { code: dept.code, name: dept.name, is_active: true },
-      });
+      if (!existingDeptCodes.has(dept.code)) {
+        await prisma.department.upsert({
+          where: { code: dept.code },
+          update: {},
+          create: { code: dept.code, name: dept.name, is_active: true },
+        });
+      }
     }
 
     const userCount = await prisma.user.count();
@@ -213,23 +224,30 @@ export async function initDB(): Promise<void> {
       { key: 'academic_year', value: '2026-2027' },
     ];
 
+    const existingSettings = await prisma.systemSetting.findMany({
+      where: { key: { in: defaultSettings.map((s) => s.key) } },
+      select: { key: true },
+    });
+    const existingSettingKeys = new Set(existingSettings.map((s) => s.key));
     for (const s of defaultSettings) {
-      await prisma.systemSetting.upsert({
-        where: { key: s.key },
-        update: {},
-        create: { key: s.key, value: s.value },
-      });
+      if (!existingSettingKeys.has(s.key)) {
+        await prisma.systemSetting.upsert({
+          where: { key: s.key },
+          update: {},
+          create: { key: s.key, value: s.value },
+        });
+      }
     }
   })().catch((err) => {
-    initPromise = null;
+    globalForDb.__initPromise = null;
     throw err;
   });
 
-  return initPromise;
+  return globalForDb.__initPromise;
 }
 
 export function resetInitState(): void {
-  initPromise = null;
+  globalForDb.__initPromise = null;
 }
 
 export async function closeDB(): Promise<void> {
