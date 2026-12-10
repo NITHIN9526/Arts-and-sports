@@ -16,14 +16,13 @@ before(async () => {
   await prepareTestDatabase('vercel_serverless');
   process.env.APP_ORIGINS = 'https://talent-x-smoky.vercel.app/,http://localhost:5173';
   const entry = require('../dist/index');
-  const serverlessHandler = require('../api/index.js');
   const db = require('../dist/db/database');
   closeDB = db.closeDB;
   initDB = db.initDB;
   resetInitState = db.resetInitState;
   await entry.dbReady;
   await new Promise((resolve) => {
-    server = http.createServer(serverlessHandler).listen(0, '127.0.0.1', resolve);
+    server = entry.default.listen(0, '127.0.0.1', resolve);
   });
 });
 
@@ -55,17 +54,23 @@ test('vercel deployment configuration files and serverless entry point are valid
   const vercelJson = JSON.parse(
     fs.readFileSync(path.join(__dirname, '..', 'vercel.json'), 'utf8')
   );
-  assert.equal(vercelJson.framework, null);
+  assert.equal(vercelJson.framework, undefined);
   assert.equal(vercelJson.installCommand, 'npm install --include=dev');
   assert.equal(vercelJson.buildCommand, 'npm run build');
-  assert.deepEqual(vercelJson.rewrites, [{ source: '/(.*)', destination: '/api/index' }]);
+  assert.equal(vercelJson.rewrites, undefined);
 
-  const apiEntryPath = path.join(__dirname, '..', 'api', 'index.js');
-  const cjsExport = require(apiEntryPath);
-  assert.equal(typeof cjsExport, 'function', 'CJS require of api/index.js must return Express app function');
+  const distEntryPath = path.join(__dirname, '..', 'dist', 'index.js');
+  const distExport = require(distEntryPath);
+  assert.equal(typeof distExport.default, 'function', 'dist/index.js default export must be Express app function');
 
-  const esmNamespace = await import(pathToFileURL(apiEntryPath).href);
-  assert.equal(typeof esmNamespace.default, 'function', 'ESM default export of api/index.js must be a function');
+  const esmNamespace = await import(pathToFileURL(distEntryPath).href);
+  assert.equal(typeof esmNamespace.default?.default, 'function', 'ESM import of dist/index.js must expose Express default function');
+
+  assert.equal(
+    fs.existsSync(path.join(__dirname, '..', 'api', 'index.js')),
+    false,
+    'Duplicate backend/api/index.js wrapper should not exist when framework is Express'
+  );
 
   const pkg = JSON.parse(
     fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')

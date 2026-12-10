@@ -1,7 +1,25 @@
 import axios from 'axios';
 
-const rawApiUrl = String((import.meta as any).env?.VITE_API_URL || '').trim().replace(/\/+$/, '');
-const baseURL = rawApiUrl ? (rawApiUrl.endsWith('/api') ? rawApiUrl : `${rawApiUrl}/api`) : '/api';
+const DEFAULT_PRODUCTION_API_URL = 'https://talent-x-backend.vercel.app';
+
+export function resolveApiBaseUrl(
+  rawValue: unknown = (import.meta as any).env?.VITE_API_URL,
+  isProd: boolean = Boolean((import.meta as any).env?.PROD)
+): string {
+  const configured = String(rawValue || '').trim().replace(/\/+$/, '');
+  if (configured) {
+    return configured.endsWith('/api') ? configured : `${configured}/api`;
+  }
+  if (isProd) {
+    console.warn(
+      `VITE_API_URL is not configured for production build; defaulting API base URL to ${DEFAULT_PRODUCTION_API_URL}/api`
+    );
+    return `${DEFAULT_PRODUCTION_API_URL}/api`;
+  }
+  return '/api';
+}
+
+const baseURL = resolveApiBaseUrl();
 
 const api = axios.create({ baseURL });
 
