@@ -1,9 +1,11 @@
 import express from 'express';
+import { Prisma } from '@prisma/client';
 import { prisma, pool, formatDateOnly, isUniqueViolation, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireAdmin, requireStudent } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
 import { createNotification, getStudentUserId } from '../lib/notifications';
 import { invalidateCachePrefix } from '../lib/cache';
+import { checkParticipationLimits, lockStudents } from '../lib/participationLimits';
 
 const router = express.Router();
 
@@ -121,84 +123,119 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
     });
     if (!student) return res.status(404).json({ error: 'Student profile not found' });
 
-    const { rows } = await pool.query(
-      `SELECT name, status, allowed_semesters, allowed_departments, max_participants, registration_deadline
-       FROM events
-       WHERE id = $1 AND is_active = true`,
-      [eventId]
-    );
-    const event = rows[0];
-    if (!event) return res.status(404).json({ error: 'Event not found' });
+    const outcome = await prisma.$transaction(
+      async (tx) => {
+        const eventRows = await tx.$queryRaw<
+          Array<{
+            id: number;
+            name: string;
+            status: string;
+            allowed_semesters: string | null;
+            allowed_departments: string | null;
+            max_participants: number;
+            group_size: number;
+            registration_deadline: Date | string | null;
+            category_name: string;
+          }>
+        >(
+          Prisma.sql`
+            SELECT e.id, e.name, e.status, e.allowed_semesters, e.allowed_departments,
+                   e.max_participants, e.group_size, e.registration_deadline,
+                   c.name AS category_name
+            FROM events e
+            JOIN categories c ON c.id = e.category_id
+            WHERE e.id = ${eventId} AND e.is_active = true
+            FOR UPDATE OF e
+          `
+        );
+        const event = eventRows[0];
+        if (!event) return { errorStatus: 404, error: 'Event not found' };
 
-    const deadlineStr = formatDateOnly(event.registration_deadline);
-    if (deadlineStr && deadlineStr < new Date().toISOString().slice(0, 10)) {
-      return res.status(400).json({ error: 'Registration deadline for this event has passed' });
-    }
-
-    const hasBoys = /\bboys\b/i.test(event.name);
-    const hasGirls = /\bgirls\b/i.test(event.name);
-    if (hasBoys && !hasGirls && student.gender !== 'male') return res.status(400).json({ error: 'This event is restricted to boys' });
-    if (hasGirls && !hasBoys && student.gender !== 'female') return res.status(400).json({ error: 'This event is restricted to girls' });
-
-    if (event.allowed_semesters) {
-      try {
-        const allowed = JSON.parse(event.allowed_semesters);
-        if (Array.isArray(allowed) && allowed.length > 0 && !allowed.includes(student.semester)) {
-          return res.status(400).json({
-            error: `Event is restricted to specific semesters. You are in Semester ${student.semester || 1}.`,
-          });
+        const deadlineStr = formatDateOnly(event.registration_deadline);
+        if (deadlineStr && deadlineStr < new Date().toISOString().slice(0, 10)) {
+          return { errorStatus: 400, error: 'Registration deadline for this event has passed' };
         }
-      } catch { /* ignore */ }
-    }
 
-    if (event.allowed_departments) {
-      try {
-        const allowedDepts = JSON.parse(event.allowed_departments);
-        if (Array.isArray(allowedDepts) && allowedDepts.length > 0 && !allowedDepts.includes(student.department_code)) {
-          return res.status(400).json({
-            error: `Event is restricted to specific departments. Your department (${student.department_code || 'None'}) is not eligible.`,
-          });
+        const hasBoys = /\bboys\b/i.test(event.name);
+        const hasGirls = /\bgirls\b/i.test(event.name);
+        if (hasBoys && !hasGirls && student.gender !== 'male') return { errorStatus: 400, error: 'This event is restricted to boys' };
+        if (hasGirls && !hasBoys && student.gender !== 'female') return { errorStatus: 400, error: 'This event is restricted to girls' };
+
+        if (event.allowed_semesters) {
+          try {
+            const allowed = JSON.parse(event.allowed_semesters);
+            if (Array.isArray(allowed) && allowed.length > 0 && !allowed.includes(student.semester)) {
+              return {
+                errorStatus: 400,
+                error: `Event is restricted to specific semesters. You are in Semester ${student.semester || 1}.`,
+              };
+            }
+          } catch { /* ignore */ }
         }
-      } catch { /* ignore */ }
-    }
 
-    if (event.status !== 'upcoming') return res.status(400).json({ error: 'Event is not upcoming' });
-
-    const outcome = await prisma.$transaction(async (tx) => {
-      const existing = await tx.eventRegistration.findUnique({
-        where: { student_id_event_id: { student_id: student.id, event_id: eventId } },
-        select: { status: true },
-      });
-
-      if (existing && existing.status !== 'withdrawn') {
-        if (existing.status === 'pending_group') {
-          return { errorStatus: 409, error: 'You already have a pending group registration for this event' };
+        if (event.allowed_departments) {
+          try {
+            const allowedDepts = JSON.parse(event.allowed_departments);
+            if (Array.isArray(allowedDepts) && allowedDepts.length > 0 && !allowedDepts.includes(student.department_code)) {
+              return {
+                errorStatus: 400,
+                error: `Event is restricted to specific departments. Your department (${student.department_code || 'None'}) is not eligible.`,
+              };
+            }
+          } catch { /* ignore */ }
         }
-        return { errorStatus: 409, error: 'You are already registered for this event' };
-      }
 
-      const activeCount = await tx.eventRegistration.count({
-        where: {
-          event_id: eventId,
-          status: { not: 'withdrawn' },
-        },
-      });
-      if (activeCount >= Number(event.max_participants)) {
-        return { errorStatus: 400, error: 'Event is full' };
-      }
+        if (event.status !== 'upcoming') return { errorStatus: 400, error: 'Event is not upcoming' };
 
-      if (existing && existing.status === 'withdrawn') {
-        await tx.eventRegistration.update({
+        await lockStudents(tx, [student.id]);
+
+        const existing = await tx.eventRegistration.findUnique({
           where: { student_id_event_id: { student_id: student.id, event_id: eventId } },
-          data: { status: 'registered', approval_status: 'approved', group_reg_id: null, registered_at: new Date() },
+          select: { status: true },
         });
-      } else {
-        await tx.eventRegistration.create({
-          data: { student_id: student.id, event_id: eventId, status: 'registered', approval_status: 'approved' },
+
+        if (existing && !['withdrawn', 'cancelled'].includes(existing.status)) {
+          if (existing.status === 'pending_group') {
+            return { errorStatus: 409, error: 'You already have a pending group registration for this event' };
+          }
+          return { errorStatus: 409, error: 'You are already registered for this event' };
+        }
+
+        const activeCount = await tx.eventRegistration.count({
+          where: {
+            event_id: eventId,
+            status: { notIn: ['withdrawn', 'cancelled'] },
+          },
         });
-      }
-      return { ok: true };
-    });
+        if (activeCount >= Number(event.max_participants)) {
+          return { errorStatus: 400, error: 'Event is full' };
+        }
+
+        const limitCheck = await checkParticipationLimits(tx, {
+          students: [{ id: student.id }],
+          categoryName: event.category_name,
+          groupSize: event.group_size,
+          excludeEventId: eventId,
+          lock: false,
+        });
+        if (!limitCheck.ok) {
+          return { errorStatus: 400, error: limitCheck.error };
+        }
+
+        if (existing && ['withdrawn', 'cancelled'].includes(existing.status)) {
+          await tx.eventRegistration.update({
+            where: { student_id_event_id: { student_id: student.id, event_id: eventId } },
+            data: { status: 'registered', approval_status: 'approved', group_reg_id: null, registered_at: new Date() },
+          });
+        } else {
+          await tx.eventRegistration.create({
+            data: { student_id: student.id, event_id: eventId, status: 'registered', approval_status: 'approved' },
+          });
+        }
+        return { ok: true };
+      },
+      { timeout: 10000 }
+    );
 
     if ('errorStatus' in outcome && outcome.errorStatus) {
       return res.status(outcome.errorStatus).json({ error: outcome.error });
@@ -307,25 +344,76 @@ router.put('/event/:eventId/student/:studentId', authenticateToken, requireAdmin
     return res.status(400).json({ error: 'Invalid registration status' });
   }
   try {
-    const outcome = await prisma.$transaction(async (tx) => {
-      const reg = await tx.eventRegistration.findUnique({
-        where: { student_id_event_id: { student_id: studentId, event_id: eventId } },
-        select: { status: true },
-      });
-      if (!reg) return { errorStatus: 404, error: 'Registration not found' };
-      if (status === 'withdrawn' && reg.status === 'withdrawn') {
-        return { errorStatus: 409, error: 'Registration is already withdrawn' };
-      }
-      if (status === 'registered' && reg.status !== 'withdrawal_pending') {
-        return { errorStatus: 409, error: 'No pending withdrawal request to reject' };
-      }
-      const ev = await tx.event.findUnique({ where: { id: eventId }, select: { name: true } });
-      await tx.eventRegistration.update({
-        where: { student_id_event_id: { student_id: studentId, event_id: eventId } },
-        data: { status },
-      });
-      return { ok: true, prevStatus: reg.status, eventName: ev?.name };
-    });
+    const outcome = await prisma.$transaction(
+      async (tx) => {
+        const eventRows = await tx.$queryRaw<
+          Array<{
+            id: number;
+            name: string;
+            max_participants: number;
+            group_size: number;
+            status: string;
+            is_active: boolean;
+            category_name: string;
+          }>
+        >(
+          Prisma.sql`
+            SELECT e.id, e.name, e.max_participants, e.group_size, e.status, e.is_active,
+                   c.name AS category_name
+            FROM events e
+            JOIN categories c ON c.id = e.category_id
+            WHERE e.id = ${eventId}
+            FOR UPDATE OF e
+          `
+        );
+        const ev = eventRows[0];
+        if (!ev) return { errorStatus: 404, error: 'Registration not found' };
+
+        await lockStudents(tx, [studentId]);
+
+        const reg = await tx.eventRegistration.findUnique({
+          where: { student_id_event_id: { student_id: studentId, event_id: eventId } },
+          select: { status: true },
+        });
+        if (!reg) return { errorStatus: 404, error: 'Registration not found' };
+        if (status === 'withdrawn' && reg.status === 'withdrawn') {
+          return { errorStatus: 409, error: 'Registration is already withdrawn' };
+        }
+        if (status === 'registered' && reg.status !== 'withdrawal_pending') {
+          return { errorStatus: 409, error: 'No pending withdrawal request to reject' };
+        }
+
+        const isReactivating = ['withdrawn', 'cancelled'].includes(reg.status) && ['registered', 'confirmed'].includes(status);
+        if (isReactivating) {
+          if (!ev.is_active || ev.status === 'cancelled') {
+            return { errorStatus: 400, error: 'Event is not active' };
+          }
+          const activeCount = await tx.eventRegistration.count({
+            where: { event_id: eventId, status: { notIn: ['withdrawn', 'cancelled'] } },
+          });
+          if (activeCount >= Number(ev.max_participants)) {
+            return { errorStatus: 400, error: 'Event is full' };
+          }
+          const limitCheck = await checkParticipationLimits(tx, {
+            students: [{ id: studentId }],
+            categoryName: ev.category_name,
+            groupSize: ev.group_size,
+            excludeEventId: eventId,
+            lock: false,
+          });
+          if (!limitCheck.ok) {
+            return { errorStatus: 400, error: limitCheck.error };
+          }
+        }
+
+        await tx.eventRegistration.update({
+          where: { student_id_event_id: { student_id: studentId, event_id: eventId } },
+          data: { status },
+        });
+        return { ok: true, prevStatus: reg.status, eventName: ev.name };
+      },
+      { timeout: 10000 }
+    );
 
     if ('errorStatus' in outcome && outcome.errorStatus) {
       return res.status(outcome.errorStatus).json({ error: outcome.error });

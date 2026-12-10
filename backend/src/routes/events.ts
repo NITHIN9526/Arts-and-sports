@@ -1,8 +1,10 @@
 import express from 'express';
+import { Prisma } from '@prisma/client';
 import { prisma, pool, formatDateOnly, isUniqueViolation, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireAdmin } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
 import { invalidateCachePrefix } from '../lib/cache';
+import { checkParticipationLimits, classifyEventBucket } from '../lib/participationLimits';
 
 const router = express.Router();
 
@@ -311,74 +313,142 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
   if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Not found' });
 
   try {
-    const existingScore = await prisma.score.findFirst({ where: { event_id: id }, select: { id: true } });
-    if (existingScore) return res.status(409).json({ error: 'Event rules are locked after scoring begins' });
+    const outcome = await prisma.$transaction(
+      async (tx) => {
+        const lockedEvents = await tx.$queryRaw<Array<{ id: number }>>(
+          Prisma.sql`SELECT id FROM events WHERE id = ${id} FOR UPDATE`
+        );
+        if (!lockedEvents[0]) return { errorStatus: 404 as const, error: 'Not found' };
 
-    const existing = await prisma.event.findUnique({ where: { id } });
-    if (!existing) return res.status(404).json({ error: 'Not found' });
+        const existingScore = await tx.score.findFirst({ where: { event_id: id }, select: { id: true } });
+        if (existingScore) return { errorStatus: 409 as const, error: 'Event rules are locked after scoring begins' };
 
-    const {
-      name,
-      category_id,
-      date,
-      time,
-      venue,
-      max_participants,
-      group_size,
-      allowed_semesters,
-      allowed_departments,
-      status,
-      first_place_points,
-      second_place_points,
-      third_place_points,
-      participation_points,
-      academic_year,
-      registration_deadline,
-    } = req.body || {};
+        const existing = await tx.event.findUnique({ where: { id } });
+        if (!existing) return { errorStatus: 404 as const, error: 'Not found' };
 
-    const nextCategoryId = category_id !== undefined ? Number(category_id) : existing.category_id;
-    const nextMaxPart = max_participants !== undefined ? Number(max_participants) : existing.max_participants;
-    const nextGroupSize = group_size !== undefined ? Number(group_size) : existing.group_size;
-    const p1 = first_place_points !== undefined ? Number(first_place_points) : existing.first_place_points;
-    const p2 = second_place_points !== undefined ? Number(second_place_points) : existing.second_place_points;
-    const p3 = third_place_points !== undefined ? Number(third_place_points) : existing.third_place_points;
-    const pp = participation_points !== undefined ? Number(participation_points) : existing.participation_points;
-    if (!Number.isInteger(nextCategoryId) || nextCategoryId <= 0) return res.status(400).json({ error: 'Valid category_id is required' });
-    if (!Number.isInteger(nextMaxPart) || nextMaxPart < 1) return res.status(400).json({ error: 'max_participants must be at least 1' });
-    if (!Number.isInteger(nextGroupSize) || nextGroupSize < 1) return res.status(400).json({ error: 'group_size must be at least 1' });
-    if ([p1, p2, p3, pp].some((v) => !Number.isInteger(v) || v < 0)) {
-      return res.status(400).json({ error: 'Points values must be non-negative integers' });
-    }
-    if (category_id !== undefined && nextCategoryId !== existing.category_id) {
-      const cat = await prisma.category.findFirst({ where: { id: nextCategoryId, is_active: true }, select: { id: true } });
-      if (!cat) return res.status(400).json({ error: 'Selected category does not exist or is inactive' });
-    }
-    const nextStatus = status ?? existing.status;
-    if (!['upcoming', 'ongoing', 'completed', 'cancelled'].includes(nextStatus)) {
-      return res.status(400).json({ error: 'Invalid event status' });
-    }
+        const {
+          name,
+          category_id,
+          date,
+          time,
+          venue,
+          max_participants,
+          group_size,
+          allowed_semesters,
+          allowed_departments,
+          status,
+          first_place_points,
+          second_place_points,
+          third_place_points,
+          participation_points,
+          academic_year,
+          registration_deadline,
+        } = req.body || {};
 
-    await prisma.event.update({
-      where: { id },
-      data: {
-        name: name !== undefined ? String(name).trim() || existing.name : existing.name,
-        category_id: nextCategoryId,
-        date: date !== undefined ? parseOptionalDate(date) : existing.date,
-        time: time !== undefined ? time : existing.time,
-        venue: venue !== undefined ? venue : existing.venue,
-        max_participants: nextMaxPart,
-        group_size: nextGroupSize,
-        allowed_semesters: allowed_semesters !== undefined ? (allowed_semesters ? JSON.stringify(allowed_semesters) : null) : existing.allowed_semesters,
-        allowed_departments: allowed_departments !== undefined ? (allowed_departments ? JSON.stringify(allowed_departments) : null) : existing.allowed_departments,
-        status: nextStatus,
-        first_place_points: p1,
-        second_place_points: p2,
-        third_place_points: p3,
-        participation_points: pp,
-        academic_year: academic_year ?? existing.academic_year,
-        registration_deadline: registration_deadline !== undefined ? parseOptionalDate(registration_deadline) : existing.registration_deadline,
+        const nextCategoryId = category_id !== undefined ? Number(category_id) : existing.category_id;
+        const nextMaxPart = max_participants !== undefined ? Number(max_participants) : existing.max_participants;
+        const nextGroupSize = group_size !== undefined ? Number(group_size) : existing.group_size;
+        const p1 = first_place_points !== undefined ? Number(first_place_points) : existing.first_place_points;
+        const p2 = second_place_points !== undefined ? Number(second_place_points) : existing.second_place_points;
+        const p3 = third_place_points !== undefined ? Number(third_place_points) : existing.third_place_points;
+        const pp = participation_points !== undefined ? Number(participation_points) : existing.participation_points;
+        if (!Number.isInteger(nextCategoryId) || nextCategoryId <= 0) {
+          return { errorStatus: 400 as const, error: 'Valid category_id is required' };
+        }
+        if (!Number.isInteger(nextMaxPart) || nextMaxPart < 1) {
+          return { errorStatus: 400 as const, error: 'max_participants must be at least 1' };
+        }
+        if (!Number.isInteger(nextGroupSize) || nextGroupSize < 1) {
+          return { errorStatus: 400 as const, error: 'group_size must be at least 1' };
+        }
+        if ([p1, p2, p3, pp].some((v) => !Number.isInteger(v) || v < 0)) {
+          return { errorStatus: 400 as const, error: 'Points values must be non-negative integers' };
+        }
+
+        const cat = await tx.category.findFirst({
+          where: { id: nextCategoryId, ...(nextCategoryId !== existing.category_id ? { is_active: true } : {}) },
+          select: { id: true, name: true },
+        });
+        if (nextCategoryId !== existing.category_id && !cat) {
+          return { errorStatus: 400 as const, error: 'Selected category does not exist or is inactive' };
+        }
+
+        const nextStatus = status ?? existing.status;
+        if (!['upcoming', 'ongoing', 'completed', 'cancelled'].includes(nextStatus)) {
+          return { errorStatus: 400 as const, error: 'Invalid event status' };
+        }
+
+        const affectsParticipationBucket =
+          nextCategoryId !== existing.category_id ||
+          nextGroupSize !== existing.group_size ||
+          (existing.status === 'cancelled' && nextStatus !== 'cancelled');
+
+        if (affectsParticipationBucket && existing.is_active && nextStatus !== 'cancelled') {
+          const nextBucket = classifyEventBucket(cat?.name, nextGroupSize);
+          if (nextBucket !== null) {
+            const activeRegs = await tx.$queryRaw<Array<{ student_id: number; student_name: string }>>(
+              Prisma.sql`
+                SELECT er.student_id, s.name AS student_name
+                FROM event_registrations er
+                JOIN students s ON s.id = er.student_id
+                WHERE er.event_id = ${id}
+                  AND er.status NOT IN ('withdrawn', 'cancelled')
+                  AND er.approval_status != 'rejected'
+                  AND (
+                    er.group_reg_id IS NULL
+                    OR EXISTS (
+                      SELECT 1 FROM group_registrations gr
+                      WHERE gr.id = er.group_reg_id AND gr.status != 'cancelled'
+                    )
+                  )
+              `
+            );
+
+            if (activeRegs.length > 0) {
+              const limitCheck = await checkParticipationLimits(tx, {
+                students: activeRegs.map((r) => ({ id: r.student_id, name: r.student_name })),
+                categoryName: cat?.name,
+                groupSize: nextGroupSize,
+                excludeEventId: id,
+                lock: true,
+              });
+              if (!limitCheck.ok) {
+                return { errorStatus: 409 as const, error: limitCheck.error };
+              }
+            }
+          }
+        }
+
+        await tx.event.update({
+          where: { id },
+          data: {
+            name: name !== undefined ? String(name).trim() || existing.name : existing.name,
+            category_id: nextCategoryId,
+            date: date !== undefined ? parseOptionalDate(date) : existing.date,
+            time: time !== undefined ? time : existing.time,
+            venue: venue !== undefined ? venue : existing.venue,
+            max_participants: nextMaxPart,
+            group_size: nextGroupSize,
+            allowed_semesters: allowed_semesters !== undefined ? (allowed_semesters ? JSON.stringify(allowed_semesters) : null) : existing.allowed_semesters,
+            allowed_departments: allowed_departments !== undefined ? (allowed_departments ? JSON.stringify(allowed_departments) : null) : existing.allowed_departments,
+            status: nextStatus,
+            first_place_points: p1,
+            second_place_points: p2,
+            third_place_points: p3,
+            participation_points: pp,
+            academic_year: academic_year ?? existing.academic_year,
+            registration_deadline: registration_deadline !== undefined ? parseOptionalDate(registration_deadline) : existing.registration_deadline,
+          },
+        });
+
+        return { ok: true as const };
       },
-    });
+      { timeout: 10000 }
+    );
+
+    if ('errorStatus' in outcome && outcome.errorStatus) {
+      return res.status(outcome.errorStatus).json({ error: outcome.error });
+    }
 
     invalidateCachePrefix('points:');
     await logAction(req.user.id, 'UPDATE', 'events', String(id), `Updated event ${id}`);

@@ -1,7 +1,9 @@
 import express from 'express';
+import { Prisma } from '@prisma/client';
 import { prisma, pool, formatDateOnly, isUniqueViolation, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireAdmin, requireStudent } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
+import { checkParticipationLimits, lockStudents } from '../lib/participationLimits';
 
 const router = express.Router();
 
@@ -88,7 +90,7 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
       where: { student_id_event_id: { student_id: leader.id, event_id: eventId } },
       select: { id: true, status: true },
     });
-    if (existingReg && existingReg.status !== 'withdrawn') {
+    if (existingReg && !['withdrawn', 'cancelled'].includes(existingReg.status)) {
       return res.status(400).json({ error: 'You are already registered or have a pending group for this event' });
     }
 
@@ -152,50 +154,146 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
         where: { student_id_event_id: { student_id: m.id, event_id: eventId } },
         select: { id: true, status: true },
       });
-      if (r && r.status !== 'withdrawn') {
+      if (r && !['withdrawn', 'cancelled'].includes(r.status)) {
         return res.status(400).json({ error: `${m.name} is already registered or has a pending invite for this event` });
       }
     }
 
-    const txOutcome = await prisma.$transaction(async (tx) => {
-      const currentCount = await tx.eventRegistration.count({
-        where: {
-          event_id: eventId,
-          status: { not: 'withdrawn' },
-        },
-      });
-      if (currentCount + event.group_size > event.max_participants) {
-        return { errorStatus: 400 as const, error: 'Not enough spots available for your group' };
-      }
+    const txOutcome = await prisma.$transaction(
+      async (tx) => {
+        const lockedEvents = await tx.$queryRaw<
+          Array<{
+            id: number;
+            group_size: number;
+            max_participants: number;
+            status: string;
+            registration_deadline: Date | string | null;
+            category_name: string;
+          }>
+        >(
+          Prisma.sql`
+            SELECT e.id, e.group_size, e.max_participants, e.status, e.registration_deadline,
+                   c.name AS category_name
+            FROM events e
+            JOIN categories c ON c.id = e.category_id
+            WHERE e.id = ${eventId} AND e.is_active = true
+            FOR UPDATE OF e
+          `
+        );
+        const lockedEvent = lockedEvents[0];
+        if (!lockedEvent) return { errorStatus: 404 as const, error: 'Event not found' };
+        if (lockedEvent.group_size <= 1) return { errorStatus: 400 as const, error: 'This is not a group event' };
+        if (lockedEvent.status !== 'upcoming') return { errorStatus: 400 as const, error: 'Event is not upcoming' };
+        const lockedDeadlineStr = formatDateOnly(lockedEvent.registration_deadline);
+        if (lockedDeadlineStr && lockedDeadlineStr < new Date().toISOString().slice(0, 10)) {
+          return { errorStatus: 400 as const, error: 'Registration deadline for this event has passed' };
+        }
+        if (prns.length !== lockedEvent.group_size - 1) {
+          return {
+            errorStatus: 400 as const,
+            error: `You must invite exactly ${lockedEvent.group_size - 1} member(s) (group size is ${lockedEvent.group_size})`,
+          };
+        }
 
-      const group = await tx.groupRegistration.create({
-        data: {
-          event_id: eventId,
-          leader_student_id: leader.id,
-          team_name: team_name ? String(team_name).trim() : null,
-          status: 'pending',
-        },
-      });
+        const participantIds = [leader.id, ...memberStudents.map((m) => m.id)];
+        await lockStudents(tx, participantIds);
 
-      await tx.groupMember.create({
-        data: { group_id: group.id, student_id: leader.id, status: 'accepted' },
-      });
-      await tx.eventRegistration.upsert({
-        where: { student_id_event_id: { student_id: leader.id, event_id: eventId } },
-        update: { group_reg_id: group.id, status: 'pending_group', approval_status: 'approved', registered_at: new Date() },
-        create: { student_id: leader.id, event_id: eventId, group_reg_id: group.id, status: 'pending_group', approval_status: 'approved' },
-      });
+        if (team_name) {
+          const existingTeam = await tx.groupRegistration.findFirst({
+            where: {
+              event_id: eventId,
+              status: { not: 'cancelled' },
+              team_name: { equals: String(team_name).trim(), mode: 'insensitive' },
+            },
+            select: { id: true },
+          });
+          if (existingTeam) {
+            return { errorStatus: 400 as const, error: 'This team name is already taken for this event' };
+          }
+        }
 
-      for (const m of memberStudents) {
-        await tx.groupMember.create({ data: { group_id: group.id, student_id: m.id, status: 'pending' } });
-        await tx.eventRegistration.upsert({
-          where: { student_id_event_id: { student_id: m.id, event_id: eventId } },
-          update: { group_reg_id: group.id, status: 'pending_group', approval_status: 'approved', registered_at: new Date() },
-          create: { student_id: m.id, event_id: eventId, group_reg_id: group.id, status: 'pending_group', approval_status: 'approved' },
+        const leaderReg = await tx.eventRegistration.findUnique({
+          where: { student_id_event_id: { student_id: leader.id, event_id: eventId } },
+          select: { status: true },
         });
-      }
-      return { ok: true as const };
-    });
+        if (leaderReg && !['withdrawn', 'cancelled'].includes(leaderReg.status)) {
+          return { errorStatus: 400 as const, error: 'You are already registered or have a pending group for this event' };
+        }
+
+        for (const m of memberStudents) {
+          const memberReg = await tx.eventRegistration.findUnique({
+            where: { student_id_event_id: { student_id: m.id, event_id: eventId } },
+            select: { status: true },
+          });
+          if (memberReg && !['withdrawn', 'cancelled'].includes(memberReg.status)) {
+            return { errorStatus: 400 as const, error: `${m.name} is already registered or has a pending invite for this event` };
+          }
+        }
+
+        const currentCount = await tx.eventRegistration.count({
+          where: {
+            event_id: eventId,
+            status: { notIn: ['withdrawn', 'cancelled'] },
+          },
+        });
+        if (currentCount + lockedEvent.group_size > lockedEvent.max_participants) {
+          return { errorStatus: 400 as const, error: 'Not enough spots available for your group' };
+        }
+
+        const limitCheck = await checkParticipationLimits(tx, {
+          students: [{ id: leader.id }, ...memberStudents.map((m) => ({ id: m.id, name: m.name }))],
+          categoryName: lockedEvent.category_name,
+          groupSize: lockedEvent.group_size,
+          excludeEventId: eventId,
+          lock: false,
+        });
+        if (!limitCheck.ok) {
+          return { errorStatus: 400 as const, error: limitCheck.error };
+        }
+
+        const cancelledGroup = await tx.groupRegistration.findFirst({
+          where: { event_id: eventId, leader_student_id: leader.id, status: 'cancelled' },
+          select: { id: true },
+        });
+        if (cancelledGroup) {
+          await tx.eventRegistration.updateMany({
+            where: { group_reg_id: cancelledGroup.id },
+            data: { group_reg_id: null },
+          });
+          await tx.groupMember.deleteMany({ where: { group_id: cancelledGroup.id } });
+          await tx.groupRegistration.delete({ where: { id: cancelledGroup.id } });
+        }
+
+        const group = await tx.groupRegistration.create({
+          data: {
+            event_id: eventId,
+            leader_student_id: leader.id,
+            team_name: team_name ? String(team_name).trim() : null,
+            status: 'pending',
+          },
+        });
+
+        await tx.groupMember.create({
+          data: { group_id: group.id, student_id: leader.id, status: 'accepted' },
+        });
+        await tx.eventRegistration.upsert({
+          where: { student_id_event_id: { student_id: leader.id, event_id: eventId } },
+          update: { group_reg_id: group.id, status: 'pending_group', approval_status: 'approved', registered_at: new Date() },
+          create: { student_id: leader.id, event_id: eventId, group_reg_id: group.id, status: 'pending_group', approval_status: 'approved' },
+        });
+
+        for (const m of memberStudents) {
+          await tx.groupMember.create({ data: { group_id: group.id, student_id: m.id, status: 'pending' } });
+          await tx.eventRegistration.upsert({
+            where: { student_id_event_id: { student_id: m.id, event_id: eventId } },
+            update: { group_reg_id: group.id, status: 'pending_group', approval_status: 'approved', registered_at: new Date() },
+            create: { student_id: m.id, event_id: eventId, group_reg_id: group.id, status: 'pending_group', approval_status: 'approved' },
+          });
+        }
+        return { ok: true as const };
+      },
+      { timeout: 10000 }
+    );
 
     if ('errorStatus' in txOutcome && txOutcome.errorStatus) {
       return res.status(txOutcome.errorStatus).json({ error: txOutcome.error });
@@ -261,52 +359,100 @@ router.post('/:groupId/respond', authenticateToken, requireStudent, async (req: 
     const student = await getMyStudent(req.user.id);
     if (!student) return res.status(404).json({ error: 'Student not found' });
 
-    const group = await prisma.groupRegistration.findUnique({ where: { id: groupId } });
-    if (!group) return res.status(404).json({ error: 'Group not found' });
-    if (group.status !== 'pending') return res.status(400).json({ error: 'This group registration is no longer pending' });
+    const groupLookup = await prisma.groupRegistration.findUnique({ where: { id: groupId } });
+    if (!groupLookup) return res.status(404).json({ error: 'Group not found' });
 
-    if (action === 'accept') {
-      const event = await prisma.event.findUnique({
-        where: { id: group.event_id },
-        select: { is_active: true, status: true, registration_deadline: true },
-      });
-      if (!event || !event.is_active) {
-        return res.status(404).json({ error: 'Event not found' });
-      }
-      if (event.status !== 'upcoming') {
-        return res.status(400).json({ error: 'Event registration is closed' });
-      }
-      if (event.registration_deadline) {
-        const deadlineStr = formatDateOnly(event.registration_deadline);
-        const todayStr = new Date().toISOString().slice(0, 10);
-        if (deadlineStr && todayStr > deadlineStr) {
-          return res.status(400).json({ error: 'Registration deadline has passed' });
+    const respondOutcome = await prisma.$transaction(
+      async (tx) => {
+        const lockedEvents = await tx.$queryRaw<
+          Array<{
+            id: number;
+            is_active: boolean;
+            status: string;
+            registration_deadline: Date | string | null;
+            group_size: number;
+            category_name: string;
+          }>
+        >(
+          Prisma.sql`
+            SELECT e.id, e.is_active, e.status, e.registration_deadline, e.group_size,
+                   c.name AS category_name
+            FROM events e
+            JOIN categories c ON c.id = e.category_id
+            WHERE e.id = ${groupLookup.event_id}
+            FOR UPDATE OF e
+          `
+        );
+        const event = lockedEvents[0];
+
+        const lockedGroups = await tx.$queryRaw<Array<{ id: number; event_id: number; status: string }>>(
+          Prisma.sql`SELECT id, event_id, status FROM group_registrations WHERE id = ${groupId} FOR UPDATE`
+        );
+        const group = lockedGroups[0];
+        if (!group) return { errorStatus: 404 as const, error: 'Group not found' };
+        if (group.status !== 'pending') {
+          return { errorStatus: 400 as const, error: 'This group registration is no longer pending' };
         }
-      }
-    }
 
-    const myMembership = await prisma.groupMember.findUnique({
-      where: { group_id_student_id: { group_id: groupId, student_id: student.id } },
-    });
-    if (!myMembership) return res.status(403).json({ error: 'You are not a member of this group' });
-    if (myMembership.status !== 'pending') return res.status(400).json({ error: 'You have already responded to this invitation' });
+        const myMembership = await tx.groupMember.findUnique({
+          where: { group_id_student_id: { group_id: groupId, student_id: student.id } },
+        });
+        if (!myMembership) return { errorStatus: 403 as const, error: 'You are not a member of this group' };
+        if (myMembership.status !== 'pending') {
+          return { errorStatus: 400 as const, error: 'You have already responded to this invitation' };
+        }
 
-    await prisma.$transaction(async (tx) => {
-      if (action === 'decline') {
-        await tx.groupRegistration.update({ where: { id: group.id }, data: { status: 'cancelled' } });
-        const members = await tx.groupMember.findMany({ where: { group_id: group.id }, select: { student_id: true } });
-        await tx.eventRegistration.deleteMany({
-          where: {
-            event_id: group.event_id,
-            student_id: { in: members.map((m) => m.student_id) },
-            status: 'pending_group',
-          },
+        if (action === 'decline') {
+          await tx.groupRegistration.update({ where: { id: group.id }, data: { status: 'cancelled' } });
+          const members = await tx.groupMember.findMany({ where: { group_id: group.id }, select: { student_id: true } });
+          await tx.eventRegistration.deleteMany({
+            where: {
+              event_id: group.event_id,
+              student_id: { in: members.map((m) => m.student_id) },
+              status: 'pending_group',
+            },
+          });
+          await tx.groupMember.update({
+            where: { group_id_student_id: { group_id: group.id, student_id: student.id } },
+            data: { status: 'declined', responded_at: new Date() },
+          });
+          return { ok: true as const, eventId: group.event_id };
+        }
+
+        if (!event || !event.is_active) {
+          return { errorStatus: 404 as const, error: 'Event not found' };
+        }
+        if (event.status !== 'upcoming') {
+          return { errorStatus: 400 as const, error: 'Event registration is closed' };
+        }
+        if (event.registration_deadline) {
+          const deadlineStr = formatDateOnly(event.registration_deadline);
+          const todayStr = new Date().toISOString().slice(0, 10);
+          if (deadlineStr && todayStr > deadlineStr) {
+            return { errorStatus: 400 as const, error: 'Registration deadline has passed' };
+          }
+        }
+
+        const allMembers = await tx.groupMember.findMany({
+          where: { group_id: group.id },
+          include: { student: { select: { id: true, name: true } } },
         });
-        await tx.groupMember.update({
-          where: { group_id_student_id: { group_id: group.id, student_id: student.id } },
-          data: { status: 'declined', responded_at: new Date() },
+        await lockStudents(
+          tx,
+          allMembers.map((m) => m.student_id)
+        );
+
+        const selfLimitCheck = await checkParticipationLimits(tx, {
+          students: [{ id: student.id }],
+          categoryName: event.category_name,
+          groupSize: event.group_size,
+          excludeEventId: group.event_id,
+          lock: false,
         });
-      } else {
+        if (!selfLimitCheck.ok) {
+          return { errorStatus: 400 as const, error: selfLimitCheck.error };
+        }
+
         await tx.groupMember.update({
           where: { group_id_student_id: { group_id: group.id, student_id: student.id } },
           data: { status: 'accepted', responded_at: new Date() },
@@ -314,23 +460,44 @@ router.post('/:groupId/respond', authenticateToken, requireStudent, async (req: 
 
         const pendingCount = await tx.groupMember.count({ where: { group_id: group.id, status: 'pending' } });
         if (pendingCount === 0) {
+          const allLimitCheck = await checkParticipationLimits(tx, {
+            students: allMembers.map((m) => ({
+              id: m.student_id,
+              name: m.student_id === student.id ? undefined : m.student.name,
+            })),
+            categoryName: event.category_name,
+            groupSize: event.group_size,
+            excludeEventId: group.event_id,
+            lock: false,
+          });
+          if (!allLimitCheck.ok) {
+            throw Object.assign(new Error(allLimitCheck.error), { statusCode: 400 });
+          }
+
           await tx.groupRegistration.update({ where: { id: group.id }, data: { status: 'complete' } });
-          const members = await tx.groupMember.findMany({ where: { group_id: group.id }, select: { student_id: true } });
           await tx.eventRegistration.updateMany({
             where: {
               event_id: group.event_id,
-              student_id: { in: members.map((m) => m.student_id) },
+              student_id: { in: allMembers.map((m) => m.student_id) },
               status: 'pending_group',
             },
             data: { status: 'registered' },
           });
         }
-      }
-    });
 
-    await logAction(req.user.id, 'UPDATE', 'group_members', String(groupId), `${action}d group invitation for event ${group.event_id}`);
+        return { ok: true as const, eventId: group.event_id };
+      },
+      { timeout: 10000 }
+    );
+
+    if ('errorStatus' in respondOutcome && respondOutcome.errorStatus) {
+      return res.status(respondOutcome.errorStatus).json({ error: respondOutcome.error });
+    }
+
+    await logAction(req.user.id, 'UPDATE', 'group_members', String(groupId), `${action}d group invitation for event ${respondOutcome.eventId}`);
     res.json({ success: true, action });
   } catch (e: any) {
+    if (e?.statusCode) return res.status(e.statusCode).json({ error: e.message });
     res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
@@ -354,7 +521,7 @@ router.delete('/:groupId', authenticateToken, requireStudent, async (req: any, r
         where: {
           event_id: group.event_id,
           group_reg_id: group.id,
-          status: { in: ['pending_group', 'registered'] },
+          status: { in: ['pending_group', 'registered', 'confirmed', 'withdrawal_pending'] },
         },
       });
     });
