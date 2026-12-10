@@ -22,6 +22,9 @@ export interface Admin {
   id: number; user_id: number; name: string;
   email?: string; phone?: string;
   username: string; is_active: number;
+  must_change_password?: number;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface Judge {

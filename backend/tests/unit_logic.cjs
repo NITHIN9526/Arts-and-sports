@@ -115,3 +115,29 @@ test('frontend API base URL resolves backend domain without duplicate /api or si
   );
   assert.equal(resolveApiBaseUrl('', false), '/api');
 });
+
+test('frontend evaluateAdminPassword enforces password strength rules accurately', () => {
+  const ts = require('typescript');
+  const adminsSrc = fs.readFileSync(path.join(__dirname, '../../frontend/src/pages/admin/AdminsPage.tsx'), 'utf8');
+  const startIdx = adminsSrc.indexOf('export function evaluateAdminPassword');
+  const endIdx = adminsSrc.indexOf('function generateStrongPassword');
+  assert.ok(startIdx !== -1 && endIdx > startIdx, 'evaluateAdminPassword must be exported in AdminsPage.tsx');
+  const transpiled = ts.transpileModule(adminsSrc.slice(startIdx, endIdx), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const exportsObj = {};
+  const evaluateAdminPassword = new Function(
+    'exports',
+    `const LEGACY_SHARED_PASSWORDS = new Set(['123','admin@123','judge@123','tutor@123','password','password123','123456789012']); ${transpiled}; return exports.evaluateAdminPassword;`
+  )(exportsObj);
+
+  assert.equal(evaluateAdminPassword('').valid, false);
+  assert.equal(evaluateAdminPassword('Short1A').valid, false);
+  assert.equal(evaluateAdminPassword('nouppercase1234').valid, false);
+  assert.equal(evaluateAdminPassword('NOLOWERCASE1234').valid, false);
+  assert.equal(evaluateAdminPassword('NoDigitsHereAtAll').valid, false);
+  assert.equal(evaluateAdminPassword('Admin@123').valid, false);
+  const strong = evaluateAdminPassword('StrongAdminPass#2026');
+  assert.equal(strong.valid, true);
+  assert.equal(strong.label, 'Strong');
+});
