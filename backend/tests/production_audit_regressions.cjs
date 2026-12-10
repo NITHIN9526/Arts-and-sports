@@ -70,15 +70,10 @@ test('judge-only relay scoring, deactivated judge score exclusion on finalize, a
   const j2Create = await request('/judges', {
     method: 'POST',
     token: admin.token,
-    body: { name: 'Deactivated Judge', username: 'audit_rel_judge2' },
+    body: { name: 'Deactivated Judge', username: 'audit_rel_judge2', password: 'Judge2@Password123' },
   });
   assert.equal(j2Create.status, 201, JSON.stringify(j2Create.data));
-  const j2Login = await login('audit_rel_judge2', j2Create.data.temporary_password);
-  assert.equal((await request('/auth/change-password', {
-    method: 'POST',
-    token: j2Login.token,
-    body: { currentPassword: j2Create.data.temporary_password, newPassword: 'Judge2@Password123' },
-  })).status, 200);
+  assert.equal(j2Create.data.temporary_password, undefined);
   const j2Auth = await login('audit_rel_judge2', 'Judge2@Password123');
   assert.equal((await request('/judges/my/profile', {
     method: 'PUT',
@@ -241,7 +236,7 @@ test('concurrent judge assignment respects max 5 active judges and rejects inact
     const j = await request('/judges', {
       method: 'POST',
       token: admin.token,
-      body: { name: `Cap Judge ${i}`, username: `cap_judge_${i}` },
+      body: { name: `Cap Judge ${i}`, username: `cap_judge_${i}`, password: `CapJudge${i}@Pass123` },
     });
     assert.equal(j.status, 201);
     createdJudgeIds.push(j.data.id);

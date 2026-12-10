@@ -53,6 +53,9 @@ export function validatePasswordStrength(password: string): string | null {
   if (LEGACY_SHARED_PASSWORDS.has(password.trim().toLowerCase())) {
     return 'Choose a stronger, unique password';
   }
+  if (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password)) {
+    return 'Password must include uppercase, lowercase, and numeric characters';
+  }
   return null;
 }
 

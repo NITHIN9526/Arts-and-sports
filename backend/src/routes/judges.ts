@@ -2,7 +2,7 @@ import express from 'express';
 import { prisma, pool, isUniqueViolation, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireAdmin, requireJudge } from '../middleware/auth';
 import { logAction } from '../middleware/audit';
-import { generateTemporaryPassword, hashPassword, validatePasswordStrength } from '../lib/security';
+import { hashPassword, validatePasswordStrength } from '../lib/security';
 
 const router = express.Router();
 
@@ -165,26 +165,34 @@ router.get('/:id', authenticateToken, requireAdmin, async (req, res) => {
 
 router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
   const { name, email, phone, username, password, user_id } = req.body || {};
-  if (!user_id && (!name || !username)) {
+  const hasExistingUserId = user_id !== undefined && user_id !== null && user_id !== '';
+  const cleanName = typeof name === 'string' ? name.trim() : '';
+  const cleanUsername = typeof username === 'string' ? username.trim() : '';
+
+  if (!cleanName) {
+    return res.status(400).json({ error: 'Judge name is required' });
+  }
+  if (!hasExistingUserId && !cleanUsername) {
     return res.status(400).json({ error: 'Name and username are required for new users' });
   }
 
   try {
-    let generatedPassword: string | undefined;
-    if (user_id === undefined || user_id === null || user_id === '') {
-      const supplied = typeof password === 'string' && password.length > 0 ? password : null;
-      if (supplied) {
-        const strengthError = validatePasswordStrength(supplied);
-        if (strengthError) return res.status(400).json({ error: strengthError });
+    let initialPassword: string | undefined;
+    if (!hasExistingUserId) {
+      if (typeof password !== 'string' || password.length === 0) {
+        return res.status(400).json({ error: 'Initial password is required' });
       }
-      generatedPassword = supplied || generateTemporaryPassword();
+      const strengthError = validatePasswordStrength(password);
+      if (strengthError) return res.status(400).json({ error: strengthError });
+      initialPassword = password;
     }
 
     let createdError: { status: number; message: string } | null = null;
-    let finalUserId = user_id ? Number(user_id) : 0;
-    const createdJudgeId = await prisma.$transaction(async (tx) => {
+    let finalUserId = hasExistingUserId ? Number(user_id) : 0;
+    const passwordHash = initialPassword ? await hashPassword(initialPassword) : null;
 
-      if (user_id !== undefined && user_id !== null && user_id !== '') {
+    const createdJudgeId = await prisma.$transaction(async (tx) => {
+      if (hasExistingUserId) {
         if (!Number.isInteger(finalUserId) || finalUserId <= 0) {
           createdError = { status: 400, message: 'Invalid user_id' };
           return;
@@ -205,28 +213,30 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
           return;
         }
       } else {
-        const hash = await hashPassword(generatedPassword!);
         const createdUser = await tx.user.create({
           data: {
-            username: String(username).trim(),
+            username: cleanUsername,
             email: email || null,
-            password_hash: hash,
+            password_hash: passwordHash!,
             role: 'judge',
-            must_change_password: true,
+            must_change_password: false,
           },
         });
         finalUserId = createdUser.id;
       }
 
-      if (!name || !String(name).trim()) {
-        createdError = { status: 400, message: 'Judge name is required' };
-        return;
-      }
       const createdJudge = await tx.judge.create({
-        data: { user_id: finalUserId, name: String(name).trim(), email: email || null, phone: phone || null },
+        data: { user_id: finalUserId, name: cleanName, email: email || null, phone: phone || null },
         select: { id: true },
       });
-      await logAction(req.user.id, 'CREATE', 'judges', String(finalUserId), `Created/Linked judge for user ${finalUserId}`, tx);
+      await logAction(
+        req.user.id,
+        'CREATE',
+        'judges',
+        String(createdJudge.id),
+        hasExistingUserId ? `Linked judge for user ${finalUserId}` : `Created judge ${cleanUsername} (user ${finalUserId})`,
+        tx
+      );
       return createdJudge.id;
     });
     if (createdError) return res.status((createdError as any).status).json({ error: (createdError as any).message });
@@ -234,13 +244,77 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
       success: true,
       id: createdJudgeId,
       user_id: finalUserId,
-      ...(generatedPassword ? { temporary_password: generatedPassword } : {}),
     });
   } catch (e: any) {
     if (isUniqueViolation(e)) return res.status(409).json({ error: 'Username or email already exists' });
     res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
   }
 });
+
+/**
+ * Reset or change a judge account's password while preserving judge profile and assignments.
+ */
+async function handleJudgePasswordReset(req: any, res: express.Response) {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Judge not found' });
+
+  const rawPassword =
+    typeof req.body?.password === 'string'
+      ? req.body.password
+      : typeof req.body?.newPassword === 'string'
+        ? req.body.newPassword
+        : '';
+
+  if (!rawPassword) {
+    return res.status(400).json({ error: 'New password is required' });
+  }
+  const strengthError = validatePasswordStrength(rawPassword);
+  if (strengthError) {
+    return res.status(400).json({ error: strengthError });
+  }
+
+  try {
+    const judge = await prisma.judge.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        user_id: true,
+        user: { select: { id: true, role: true, username: true } },
+      },
+    });
+    if (!judge || !judge.user) {
+      return res.status(404).json({ error: 'Judge not found' });
+    }
+    if (judge.user.role === 'superadmin' || judge.user.role === 'admin') {
+      return res.status(403).json({ error: 'Cannot reset this privileged account' });
+    }
+
+    const hash = await hashPassword(rawPassword);
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: judge.user_id },
+        data: {
+          password_hash: hash,
+          must_change_password: false,
+          failed_login_attempts: 0,
+          locked_until: null,
+        },
+      });
+      await tx.session.deleteMany({ where: { user_id: judge.user_id } });
+      await logAction(req.user.id, 'reset_judge_password', 'judges', String(judge.id), `Reset password for judge ${judge.user.username}`, tx);
+    });
+
+    res.json({
+      success: true,
+      message: 'Judge password updated and existing sessions invalidated',
+    });
+  } catch (e: any) {
+    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+  }
+}
+
+router.post('/:id/reset-password', authenticateToken, requireAdmin, handleJudgePasswordReset);
+router.put('/:id/password', authenticateToken, requireAdmin, handleJudgePasswordReset);
 
 router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
   const id = Number(req.params.id);

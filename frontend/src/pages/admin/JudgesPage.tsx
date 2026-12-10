@@ -3,37 +3,84 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../lib/api';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { Judge } from '../../types';
-import { X, UserPlus, RotateCcw, Trash2, Download, FileSpreadsheet, FileText as PdfIcon } from 'lucide-react';
+import { X, UserPlus, Trash2, Download, FileSpreadsheet, FileText as PdfIcon, KeyRound, Eye, EyeOff } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { FilterPanel, FilterConfig } from '../../components/ui/FilterPanel';
 import { exportToExcel, exportToPDF } from '../../lib/exportUtils';
+
+function validateJudgePassword(password: string, confirmPassword: string): string | null {
+  if (!password) return 'Password is required';
+  if (password.length < 12 || password.length > 128) return 'Password must be between 12 and 128 characters';
+  if (new TextEncoder().encode(password).length > 72) return 'Password must not exceed 72 UTF-8 bytes';
+  if (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password)) {
+    return 'Password must include uppercase, lowercase, and numeric characters';
+  }
+  if (password !== confirmPassword) return 'Passwords do not match';
+  return null;
+}
 
 function JudgeModal({ onClose, existing }: { onClose: () => void; existing?: Judge }) {
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<'new' | 'existing'>('new');
   const [form, setForm] = useState({
-    name: existing?.name || '', email: existing?.email || '', phone: existing?.phone || '', username: existing?.username || '', user_id: ''
+    name: existing?.name || '', email: existing?.email || '', phone: existing?.phone || '', username: existing?.username || '', user_id: '', password: ''
   });
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [formError, setFormError] = useState('');
 
   const { data: availableUsers } = useQuery({ queryKey: ['available-users'], queryFn: async () => (await api.get('/judges/available-users')).data, enabled: !existing });
 
   const mut = useMutation({
-    mutationFn: () => existing ? api.put(`/judges/${existing.id}`, form) : api.post('/judges', form),
-    onSuccess: (res) => {
-      const tempPw = res.data?.temporary_password;
-      toast.success(
-        existing
-          ? 'Judge updated!'
-          : tempPw
-            ? `Judge created! Temporary password: ${tempPw}`
-            : 'Judge created!',
-        { duration: existing ? 4000 : 10000 }
-      );
+    mutationFn: async () => {
+      if (existing) {
+        return (await api.put(`/judges/${existing.id}`, {
+          name: form.name,
+          email: form.email,
+          phone: form.phone,
+          username: form.username,
+        })).data;
+      }
+      const payload = mode === 'existing'
+        ? {
+            user_id: form.user_id,
+            name: form.name,
+            email: form.email,
+            phone: form.phone,
+          }
+        : {
+            name: form.name,
+            username: form.username,
+            email: form.email,
+            phone: form.phone,
+            password: form.password,
+          };
+      return (await api.post('/judges', payload)).data;
+    },
+    onSuccess: () => {
+      toast.success(existing ? 'Judge updated!' : 'Judge created!');
       queryClient.invalidateQueries({ queryKey: ['judges'] });
       onClose();
     },
-    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed')
+    onError: (err: any) => {
+      const msg = err.response?.data?.error || 'Failed';
+      setFormError(msg);
+      toast.error(msg);
+    }
   });
+
+  const handleSave = () => {
+    setFormError('');
+    if (!existing && mode === 'new') {
+      const pwError = validateJudgePassword(form.password, confirmPassword);
+      if (pwError) {
+        setFormError(pwError);
+        return;
+      }
+    }
+    mut.mutate();
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label={existing ? 'Edit Judge' : 'Add Judge'}>
@@ -45,12 +92,18 @@ function JudgeModal({ onClose, existing }: { onClose: () => void; existing?: Jud
         
         {!existing && (
           <div className="flex border-b">
-            <button type="button" className={`flex-1 py-3 text-sm font-medium ${mode === 'new' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500'}`} onClick={() => { setMode('new'); setForm({ ...form, user_id: '', username: '' }); }}>Create New User</button>
-            <button type="button" className={`flex-1 py-3 text-sm font-medium ${mode === 'existing' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500'}`} onClick={() => setMode('existing')}>Select Existing User</button>
+            <button type="button" className={`flex-1 py-3 text-sm font-medium ${mode === 'new' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500'}`} onClick={() => { setMode('new'); setFormError(''); setForm({ ...form, user_id: '', username: '' }); }}>Create New User</button>
+            <button type="button" className={`flex-1 py-3 text-sm font-medium ${mode === 'existing' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500'}`} onClick={() => { setMode('existing'); setFormError(''); }}>Select Existing User</button>
           </div>
         )}
 
-        <div className="p-6 space-y-4">
+        <div className="p-6 space-y-4 overflow-y-auto">
+          {formError && (
+            <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
+              {formError}
+            </div>
+          )}
+
           {!existing && mode === 'existing' && (
             <div>
               <label htmlFor="judge-existing-user" className="form-label">Select User *</label>
@@ -69,15 +122,181 @@ function JudgeModal({ onClose, existing }: { onClose: () => void; existing?: Jud
           {(!existing && mode === 'existing') ? null : (
             <div><label htmlFor="judge-modal-username" className="form-label">Username *</label><input id="judge-modal-username" className="form-input" value={form.username} onChange={e => setForm({...form, username: e.target.value})} disabled={existing !== undefined} /></div>
           )}
+
+          {!existing && mode === 'new' && (
+            <>
+              <div>
+                <label htmlFor="judge-modal-password" className="form-label">Initial Password *</label>
+                <div className="relative">
+                  <input
+                    id="judge-modal-password"
+                    type={showPassword ? 'text' : 'password'}
+                    className="form-input pr-10"
+                    value={form.password}
+                    onChange={e => setForm({...form, password: e.target.value})}
+                    placeholder="Minimum 12 characters"
+                    autoComplete="new-password"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(v => !v)}
+                    aria-label={showPassword ? 'Hide initial password' : 'Show initial password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+                <p className="text-xs text-gray-500 mt-1">12–128 characters (max 72 bytes), including uppercase, lowercase, and a number.</p>
+              </div>
+              <div>
+                <label htmlFor="judge-modal-confirm-password" className="form-label">Confirm Password *</label>
+                <div className="relative">
+                  <input
+                    id="judge-modal-confirm-password"
+                    type={showConfirm ? 'text' : 'password'}
+                    className="form-input pr-10"
+                    value={confirmPassword}
+                    onChange={e => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter initial password"
+                    autoComplete="new-password"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirm(v => !v)}
+                    aria-label={showConfirm ? 'Hide confirm password' : 'Show confirm password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
+                  >
+                    {showConfirm ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
           
           <div><label htmlFor="judge-modal-email" className="form-label">Email</label><input id="judge-modal-email" type="email" className="form-input" value={form.email} onChange={e => setForm({...form, email: e.target.value})} /></div>
           <div><label htmlFor="judge-modal-phone" className="form-label">Phone</label><input id="judge-modal-phone" className="form-input" value={form.phone} onChange={e => setForm({...form, phone: e.target.value})} /></div>
         </div>
         <div className="flex gap-3 p-6 border-t">
           <button type="button" onClick={onClose} className="flex-1 btn-secondary">Cancel</button>
-          <button type="button" onClick={() => mut.mutate()} disabled={!form.name || (!form.user_id && !form.username) || mut.isPending} className="flex-1 btn-primary">{mut.isPending ? 'Saving...' : 'Save'}</button>
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={
+              !form.name.trim() ||
+              (!existing && mode === 'existing' ? !form.user_id : !form.username.trim()) ||
+              (!existing && mode === 'new' && (!form.password || !confirmPassword)) ||
+              mut.isPending
+            }
+            className="flex-1 btn-primary"
+          >
+            {mut.isPending ? 'Saving...' : 'Save'}
+          </button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function ResetJudgePasswordModal({ judge, onClose }: { judge: Judge; onClose: () => void }) {
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [formError, setFormError] = useState('');
+
+  const mut = useMutation({
+    mutationFn: () => api.post(`/judges/${judge.id}/reset-password`, { password }),
+    onSuccess: () => {
+      toast.success(`Password updated for ${judge.name}`);
+      onClose();
+    },
+    onError: (err: any) => {
+      const msg = err.response?.data?.error || 'Failed to reset password';
+      setFormError(msg);
+      toast.error(msg);
+    }
+  });
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError('');
+    const pwError = validateJudgePassword(password, confirmPassword);
+    if (pwError) {
+      setFormError(pwError);
+      return;
+    }
+    mut.mutate();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true" aria-label={`Reset password for ${judge.name}`}>
+      <form onSubmit={handleSubmit} className="bg-white rounded-2xl shadow-xl w-full max-w-md flex flex-col max-h-[90dvh]">
+        <div className="flex items-center justify-between p-6 border-b">
+          <div>
+            <h2 className="text-xl font-bold">Reset Judge Password</h2>
+            <p className="text-xs text-gray-500 mt-0.5">{judge.name} (@{judge.username})</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close modal" className="p-1 hover:bg-gray-100 rounded-lg"><X size={20} /></button>
+        </div>
+        <div className="p-6 space-y-4 overflow-y-auto">
+          {formError && (
+            <div role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
+              {formError}
+            </div>
+          )}
+          <div>
+            <label htmlFor="reset-judge-password" className="form-label">New Password *</label>
+            <div className="relative">
+              <input
+                id="reset-judge-password"
+                type={showPassword ? 'text' : 'password'}
+                className="form-input pr-10"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
+                placeholder="Minimum 12 characters"
+                autoComplete="new-password"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(v => !v)}
+                aria-label={showPassword ? 'Hide new password' : 'Show new password'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
+              >
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+            <p className="text-xs text-gray-500 mt-1">12–128 characters (max 72 bytes), including uppercase, lowercase, and a number.</p>
+          </div>
+          <div>
+            <label htmlFor="reset-judge-confirm-password" className="form-label">Confirm New Password *</label>
+            <div className="relative">
+              <input
+                id="reset-judge-confirm-password"
+                type={showConfirm ? 'text' : 'password'}
+                className="form-input pr-10"
+                value={confirmPassword}
+                onChange={e => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter new password"
+                autoComplete="new-password"
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirm(v => !v)}
+                aria-label={showConfirm ? 'Hide confirm new password' : 'Show confirm new password'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
+              >
+                {showConfirm ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="flex gap-3 p-6 border-t">
+          <button type="button" onClick={onClose} className="flex-1 btn-secondary">Cancel</button>
+          <button type="submit" disabled={!password || !confirmPassword || mut.isPending} className="flex-1 btn-primary">
+            {mut.isPending ? 'Updating...' : 'Update Password'}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
@@ -140,6 +359,7 @@ function AssignEventsModal({ judge, onClose }: { judge: Judge; onClose: () => vo
 export function JudgesPage() {
   const [showModal, setShowModal] = useState<{ show: boolean, edit?: Judge }>({ show: false });
   const [assignModal, setAssignModal] = useState<{ show: boolean, judge?: Judge }>({ show: false });
+  const [resetPwModal, setResetPwModal] = useState<{ show: boolean, judge?: Judge }>({ show: false });
   const [search, setSearch] = useState('');
   const [activeFilters, setActiveFilters] = useState<Record<string, string>>({});
   
@@ -227,6 +447,7 @@ export function JudgesPage() {
                     <div className="flex gap-2">
                       <button onClick={() => setAssignModal({ show: true, judge: j })} className="btn-sm btn-primary">Assign Events</button>
                       <button onClick={() => setShowModal({ show: true, edit: j })} className="btn-sm btn-secondary">Edit</button>
+                      <button type="button" onClick={() => setResetPwModal({ show: true, judge: j })} className="btn-sm btn-secondary inline-flex items-center gap-1" aria-label={`Reset password for ${j.name}`}><KeyRound size={14}/> Password</button>
                       <button type="button" onClick={() => { if(confirm(`Deactivate judge ${j.name}?`)) deactivateMut.mutate(j.id); }} disabled={!j.is_active} aria-label={`Deactivate ${j.name}`} className="btn-sm btn-danger"><Trash2 size={14}/></button>
                     </div>
                   </td>
@@ -240,6 +461,7 @@ export function JudgesPage() {
 
       {showModal.show && <JudgeModal onClose={() => setShowModal({ show: false })} existing={showModal.edit} />}
       {assignModal.show && assignModal.judge && <AssignEventsModal onClose={() => setAssignModal({ show: false })} judge={assignModal.judge} />}
+      {resetPwModal.show && resetPwModal.judge && <ResetJudgePasswordModal onClose={() => setResetPwModal({ show: false })} judge={resetPwModal.judge} />}
     </div>
   );
 }

@@ -400,6 +400,9 @@ router.post('/admin-reset-password/:userId', authenticateToken, requireAdmin, as
     }
 
     const supplied = typeof req.body?.newPassword === 'string' && req.body.newPassword.length > 0 ? req.body.newPassword : null;
+    if (target.role === 'judge' && !supplied) {
+      return res.status(400).json({ error: 'New password is required for judge accounts' });
+    }
     if (supplied) {
       const strengthError = validatePasswordStrength(supplied);
       if (strengthError) return res.status(400).json({ error: strengthError });
@@ -412,7 +415,7 @@ router.post('/admin-reset-password/:userId', authenticateToken, requireAdmin, as
         where: { id: userId },
         data: {
           password_hash: hash,
-          must_change_password: true,
+          must_change_password: target.role !== 'judge' && !supplied,
           failed_login_attempts: 0,
           locked_until: null,
         },
@@ -423,8 +426,10 @@ router.post('/admin-reset-password/:userId', authenticateToken, requireAdmin, as
     await logAction(req.user.id, 'admin_reset_password', 'user', String(userId), 'Admin reset user password');
     res.json({
       success: true,
-      temporary_password: resetPassword,
-      message: 'Temporary password set and existing sessions invalidated',
+      ...(supplied ? {} : { temporary_password: resetPassword }),
+      message: supplied
+        ? 'Password updated and existing sessions invalidated'
+        : 'Temporary password set and existing sessions invalidated',
     });
   } catch (e: any) {
     res.status(500).json({ error: e.message });

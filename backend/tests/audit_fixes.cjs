@@ -187,7 +187,7 @@ test('events bulk-delete validation, judge deactivation finalization, and certif
   const j2Res = await rawRequest('/judges', {
     method: 'POST',
     token: admin.token,
-    body: { name: 'Temp Judge', username: 'audit_judge_2' },
+    body: { name: 'Temp Judge', username: 'audit_judge_2', password: 'TempJudge2@Pass123' },
   });
   assert.equal(j2Res.status, 201);
 

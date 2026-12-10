@@ -14,7 +14,6 @@
     }
   ],
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://arts-and-sports-api.onrender.com/api/:path*" },
     { "source": "/", "destination": "/index.html" },
     { "source": "/login", "destination": "/index.html" },
     { "source": "/tutor/login", "destination": "/index.html" },
