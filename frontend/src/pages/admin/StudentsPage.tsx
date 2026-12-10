@@ -11,6 +11,7 @@ import toast from 'react-hot-toast';
 import { X, Download, UserPlus, RotateCcw, Trash2, FileText as PdfIcon, FileSpreadsheet, Eye, Upload, Edit3, AlertTriangle, CheckCircle } from 'lucide-react';
 import { DEPARTMENTS, SEMESTERS } from '../../lib/constants';
 import { exportToExcel, exportToPDF } from '../../lib/exportUtils';
+import { fetchAllPaginated } from '../../lib/eventExport';
 import { FilterPanel, FilterConfig } from '../../components/ui/FilterPanel';
 import { useAuthStore } from '../../store/authStore';
 import ExcelJS from 'exceljs';
@@ -488,8 +489,15 @@ export function StudentsPage() {
   };
 
   const fetchAllFiltered = async () => {
-    const res = await api.get('/students', { params: { ...queryParams, limit: 10000, page: 1 } });
-    return res.data.data;
+    const { page: _p, limit: _l, ...rest } = queryParams;
+    return fetchAllPaginated<Student>('/students', rest);
+  };
+
+  const fetchSelectedStudents = async () => {
+    const currentMatches = (data?.data || []).filter((s: Student) => selectedIds.has(s.id));
+    if (currentMatches.length === selectedIds.size) return currentMatches;
+    const allFiltered = await fetchAllFiltered();
+    return allFiltered.filter((s: Student) => selectedIds.has(s.id));
   };
 
   const exportColumns = [
@@ -533,8 +541,8 @@ export function StudentsPage() {
           <div className="dropdown relative group">
             <button type="button" className="btn-secondary flex items-center gap-2"><Download size={16} /> Export</button>
             <div className="absolute right-0 mt-2 w-48 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-all z-50">
-              <button type="button" onClick={async () => exportToExcel(await fetchAllFiltered(), exportColumns, 'Filtered_Students')} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><FileSpreadsheet size={16} /> Export Excel</button>
-              <button type="button" onClick={async () => exportToPDF(await fetchAllFiltered(), exportColumns, 'Filtered_Students', 'Students Report', getFilterSubtitle())} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><PdfIcon size={16} /> Export PDF</button>
+              <button type="button" onClick={async () => { try { exportToExcel(await fetchAllFiltered(), exportColumns, 'Filtered_Students'); } catch (err: any) { toast.error(err?.response?.data?.error || 'Failed to export Excel'); } }} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><FileSpreadsheet size={16} /> Export Excel</button>
+              <button type="button" onClick={async () => { try { exportToPDF(await fetchAllFiltered(), exportColumns, 'Filtered_Students', 'Students Report', getFilterSubtitle()); } catch (err: any) { toast.error(err?.response?.data?.error || 'Failed to export PDF'); } }} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><PdfIcon size={16} /> Export PDF</button>
             </div>
           </div>
           <button onClick={() => setShowAdd(true)} className="btn-primary flex items-center gap-2"><UserPlus size={16} /> Add Student</button>
@@ -564,13 +572,13 @@ export function StudentsPage() {
                 <Edit3 size={12} /> Bulk Update
               </button>
               <button
-                onClick={() => exportToExcel(data?.data?.filter((s: Student) => selectedIds.has(s.id)) || [], exportColumns, 'Selected_Students')}
+                onClick={async () => { try { exportToExcel(await fetchSelectedStudents(), exportColumns, 'Selected_Students'); } catch (err: any) { toast.error(err?.response?.data?.error || 'Failed to export selected students'); } }}
                 className="btn-secondary flex items-center gap-1.5 py-1 px-2 text-xs bg-white text-gray-700 border-gray-200"
               >
                 <FileSpreadsheet size={12} /> Excel
               </button>
               <button
-                onClick={() => exportToPDF(data?.data?.filter((s: Student) => selectedIds.has(s.id)) || [], exportColumns, 'Selected_Students', 'Selected Students Report', getFilterSubtitle())}
+                onClick={async () => { try { exportToPDF(await fetchSelectedStudents(), exportColumns, 'Selected_Students', 'Selected Students Report', getFilterSubtitle()); } catch (err: any) { toast.error(err?.response?.data?.error || 'Failed to export selected students'); } }}
                 className="btn-secondary flex items-center gap-1.5 py-1 px-2 text-xs bg-white text-gray-700 border-gray-200"
               >
                 <PdfIcon size={12} /> PDF

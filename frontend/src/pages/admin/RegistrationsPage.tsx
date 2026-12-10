@@ -9,6 +9,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { FilterPanel, FilterConfig } from '../../components/ui/FilterPanel';
 import { Pagination } from '../../components/ui/Pagination';
 import { exportToExcel, exportToPDF } from '../../lib/exportUtils';
+import { fetchAllRegistrations } from '../../lib/eventExport';
 import { Download, FileSpreadsheet, FileText as PdfIcon, CheckCircle, XCircle, AlertCircle } from 'lucide-react';
 import { DEPARTMENTS, SEMESTERS } from '../../lib/constants';
 
@@ -79,8 +80,8 @@ export function RegistrationsPage() {
   })();
 
   const fetchAllFiltered = async () => {
-    const res = await api.get('/registrations', { params: { ...queryParams, limit: 10000, page: 1 } });
-    return res.data.data;
+    const { page: _p, limit: _l, ...rest } = queryParams;
+    return fetchAllRegistrations(rest);
   };
 
   const exportColumns = [
@@ -114,8 +115,8 @@ export function RegistrationsPage() {
           <div className="dropdown relative group">
             <button type="button" className="btn-secondary flex items-center gap-2"><Download size={16} /> Export Filtered</button>
             <div className="absolute right-0 mt-2 w-48 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-all z-50">
-              <button type="button" onClick={async () => exportToExcel(await fetchAllFiltered(), exportColumns, 'Filtered_Registrations')} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><FileSpreadsheet size={16}/> Export Excel</button>
-              <button type="button" onClick={async () => exportToPDF(await fetchAllFiltered(), exportColumns, 'Filtered_Registrations', 'Registrations Report', getFilterSubtitle())} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><PdfIcon size={16}/> Export PDF</button>
+              <button type="button" onClick={async () => { try { exportToExcel(await fetchAllFiltered(), exportColumns, 'Filtered_Registrations'); } catch (err: any) { toast.error(err?.response?.data?.error || 'Failed to export Excel'); } }} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><FileSpreadsheet size={16}/> Export Excel</button>
+              <button type="button" onClick={async () => { try { exportToPDF(await fetchAllFiltered(), exportColumns, 'Filtered_Registrations', 'Registrations Report', getFilterSubtitle()); } catch (err: any) { toast.error(err?.response?.data?.error || 'Failed to export PDF'); } }} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><PdfIcon size={16}/> Export PDF</button>
             </div>
           </div>
         </div>

@@ -95,7 +95,10 @@ export function CertificatePreview({ isOpen, onClose, cert, institutionName = 'S
 
           <p style={{ fontSize: 14, color: '#6B7280', marginBottom: 8 }}>This is to proudly certify that</p>
           <h3 style={{ fontSize: 32, fontWeight: 'bold', color: '#111827', marginBottom: 4 }}>{cert.student_name}</h3>
-          <p style={{ fontSize: 13, color: '#6B7280', marginBottom: 16 }}>Chest Number: <strong>{cert.chest_number}</strong></p>
+          <p style={{ fontSize: 13, color: '#6B7280', marginBottom: 16 }}>
+            Chest Number: <strong>{cert.chest_number || '-'}</strong>
+            {cert.prn ? <> · PRN: <strong>{cert.prn}</strong></> : null}
+          </p>
 
           <p style={{ fontSize: 15, color: '#374151', marginBottom: 8 }}>
             has achieved{' '}

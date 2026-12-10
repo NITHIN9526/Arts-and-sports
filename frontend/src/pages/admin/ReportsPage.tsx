@@ -3,8 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import api from '../../lib/api';
 import { useAuthStore } from '../../store/authStore';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
-import { exportToCSV } from '../../lib/utils';
-import { exportToExcel, exportToPDF } from '../../lib/exportUtils';
+import { exportToCSV, exportToExcel, exportToPDF } from '../../lib/exportUtils';
 import { Download, Printer, FileSpreadsheet, FileText, Search } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { VirtualTableBody } from '../../components/ui/VirtualTableBody';
@@ -75,7 +74,7 @@ export function ReportsPage() {
   };
 
   const handleExportCSV = () => {
-    if (filteredData.length) exportToCSV(filteredData, `${activeTab}_report.csv`);
+    if (filteredData.length) exportToCSV(filteredData, columns, `${activeTab}_report`);
   };
 
   return (

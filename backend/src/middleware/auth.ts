@@ -30,7 +30,7 @@ export async function authenticateToken(req: any, res: Response, next: NextFunct
       }),
       prisma.user.findUnique({
         where: { id: Number(decoded.id) },
-        select: { id: true, username: true, role: true, is_active: true, must_change_password: true },
+        select: { id: true, username: true, role: true, is_active: true, approval_status: true, must_change_password: true },
       }),
       prisma.tutor.findUnique({
         where: { user_id: Number(decoded.id) },
@@ -46,6 +46,7 @@ export async function authenticateToken(req: any, res: Response, next: NextFunct
       !session ||
       session.user_id !== decoded.id ||
       !user?.is_active ||
+      (user.role === 'student' && user.approval_status !== 'approved') ||
       (user.role === 'judge' && judge && !judge.is_active)
     ) {
       return res.status(401).json({ error: 'Session expired or account disabled' });

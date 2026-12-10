@@ -458,13 +458,13 @@ router.put('/:id', authenticateToken, async (req: any, res) => {
 
     let nextCaptainId = team.captain_student_id;
     let newCaptainUserId: number | null = null;
-    if (captain_prn !== undefined && ['admin', 'superadmin', 'tutor'].includes(req.user.role)) {
+    if (typeof captain_prn === 'string' && captain_prn.trim() && ['admin', 'superadmin', 'tutor'].includes(req.user.role)) {
       const { rows } = await pool.query(
         `SELECT s.id, s.user_id, s.department_code
          FROM students s
          JOIN users u ON u.id = s.user_id
-         WHERE s.prn = $1 AND u.is_active = true AND u.approval_status = 'approved'`,
-        [String(captain_prn).trim()]
+         WHERE LOWER(s.prn) = LOWER($1) AND u.is_active = true AND u.approval_status = 'approved'`,
+        [captain_prn.trim()]
       );
       const candidate = rows[0];
       if (!candidate) return res.status(404).json({ error: 'Captain student PRN not found' });
@@ -795,6 +795,9 @@ router.delete('/:id/members/:studentId', authenticateToken, async (req: any, res
   try {
     const team = await prisma.sportsTeam.findUnique({ where: { id } });
     if (!team) return res.status(404).json({ error: 'Team not found' });
+    if (/\brelay\b/i.test(team.sport) && req.user.role !== 'tutor') {
+      return res.status(403).json({ error: 'Only department tutors can manage relay team members' });
+    }
     if (!(await canManageTeam(req.user, team))) {
       return res.status(403).json({ error: 'Only the team captain, department tutor, or admin can remove members' });
     }

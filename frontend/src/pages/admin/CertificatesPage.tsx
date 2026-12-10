@@ -18,7 +18,7 @@ function IssueCertModal({ onClose }: { onClose: () => void }) {
   const user = useAuthStore(state => state.user);
   const [form, setForm] = useState({ studentId: '', eventId: '', certType: 'participation' });
 
-  const { data: students } = useQuery({ queryKey: ['students', 'cert-picker'], queryFn: async () => (await api.get('/students', { params: { limit: 1000 } })).data?.data || [] });
+  const { data: students } = useQuery({ queryKey: ['students', 'cert-picker'], queryFn: async () => (await api.get('/students', { params: { limit: 10000 } })).data?.data || [] });
   const { data: events } = useQuery({ queryKey: ['events', 'cert-picker'], queryFn: async () => (await api.get('/events')).data || [] });
 
   const mut = useMutation({

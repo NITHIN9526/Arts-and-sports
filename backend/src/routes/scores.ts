@@ -166,6 +166,14 @@ router.post('/event/:eventId/submit', requireJudge, async (req: any, res) => {
       const judge = judgeRows[0];
       if (!judge) return { status: 403 as const, error: 'Not assigned to this event' };
 
+      const alreadySubmitted = await tx.score.findFirst({
+        where: { event_id: eventId, judge_id: judge.id, submitted: true },
+        select: { id: true },
+      });
+      if (alreadySubmitted) {
+        return { status: 409 as const, error: 'Scores have already been submitted' };
+      }
+
       const eligibleRows = await tx.$queryRaw<Array<{ student_id: number }>>(
         Prisma.sql`
           SELECT st.id AS student_id

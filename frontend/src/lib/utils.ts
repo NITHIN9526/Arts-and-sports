@@ -26,8 +26,13 @@ export function getCertTypeLabel(type: string): string {
 export function exportToCSV(data: Record<string, any>[], filename: string) {
   if (!data.length) return;
   const keys = Object.keys(data[0]);
-  const csv = [keys.join(','), ...data.map(row => keys.map(k => JSON.stringify(row[k] ?? '')).join(','))].join('\n');
-  const blob = new Blob([csv], { type: 'text/csv' });
+  const sanitize = (raw: any) => {
+    const str = raw == null ? '' : String(raw);
+    const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
+  const csv = [keys.map(sanitize).join(','), ...data.map(row => keys.map(k => sanitize(row[k])).join(','))].join('\r\n');
+  const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = filename; a.click();

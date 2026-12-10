@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Users, Trophy, Edit2, Trash2 } from 'lucide-react';
+import { ArrowLeft, Users, Trophy, Edit2, Trash2, FileText } from 'lucide-react';
 import api from '../../lib/api';
 import { Event, Registration, Result, Category } from '../../types';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { formatDateTime } from '../../lib/utils';
+import { downloadEventRostersPDF } from '../../lib/eventExport';
 import toast from 'react-hot-toast';
 import { X } from 'lucide-react';
 
@@ -80,12 +81,13 @@ export function EventDetail() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [showEdit, setShowEdit] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
   const { data: event, isLoading: eventLoading, isError: eventError, refetch } = useQuery({
     queryKey: ['event', id], queryFn: async () => (await api.get(`/events/${id}`)).data as Event
   });
 
-  const { data: participants, isLoading: partsLoading } = useQuery({
+  const { data: participants, isLoading: partsLoading, isError: partsError, refetch: refetchParts } = useQuery({
     queryKey: ['eventParticipants', id], queryFn: async () => (await api.get(`/registrations/event/${id}`)).data as Registration[]
   });
 
@@ -128,12 +130,24 @@ export function EventDetail() {
   });
 
   if (eventLoading || partsLoading) return <LoadingSpinner />;
-  if (eventError) return <div className="card text-center py-8 space-y-3"><p className="text-red-600 font-medium">Failed to load event details.</p><button onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button></div>;
+  if (eventError || partsError) return <div className="card text-center py-8 space-y-3"><p className="text-red-600 font-medium">Failed to load event details.</p><button onClick={() => { refetch(); refetchParts(); }} className="btn-secondary btn-sm">Retry</button></div>;
   if (!event) return <div>Event not found</div>;
 
   const isGroup = (event.group_size || 1) > 1;
   const activeParticipants = participants?.filter(p => !['withdrawn', 'cancelled'].includes(p.status)) || [];
   const pendingWithdrawals = participants?.filter(p => p.status === 'withdrawal_pending') || [];
+
+  const handleExportPDF = async () => {
+    if (isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      await downloadEventRostersPDF([event]);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || 'Failed to fetch event participants for PDF export');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -148,7 +162,10 @@ export function EventDetail() {
           )}
           <StatusBadge status={event.status} />
         </div>
-        <button onClick={() => setShowEdit(true)} className="btn-secondary flex items-center gap-2"><Edit2 size={16} /> Edit</button>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={handleExportPDF} disabled={isExportingPdf} className="btn-secondary flex items-center gap-2 disabled:opacity-50"><FileText size={16} /> {isExportingPdf ? 'Exporting...' : 'Export PDF'}</button>
+          <button onClick={() => setShowEdit(true)} className="btn-secondary flex items-center gap-2"><Edit2 size={16} /> Edit</button>
+        </div>
       </div>
 
       {pendingWithdrawals.length > 0 && (

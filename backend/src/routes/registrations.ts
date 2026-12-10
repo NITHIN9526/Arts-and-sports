@@ -12,6 +12,7 @@ const router = express.Router();
 router.get('/', authenticateToken, requireAdmin, async (req, res) => {
   const search = req.query.search as string;
   const eventId = req.query.event_id as string;
+  const eventIdsRaw = req.query.event_ids as string;
   const status = req.query.status as string;
   const department = req.query.department as string;
   const semester = req.query.semester as string;
@@ -34,6 +35,15 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
       params.push(eventNum);
       conditions.push(`er.event_id = $${params.length}`);
     }
+    if (eventIdsRaw) {
+      const parsedIds = String(eventIdsRaw)
+        .split(',')
+        .map((v) => Number(v.trim()))
+        .filter((n) => Number.isInteger(n) && n > 0);
+      if (parsedIds.length === 0) return res.status(400).json({ error: 'Invalid event_ids' });
+      params.push(Array.from(new Set(parsedIds)));
+      conditions.push(`er.event_id = ANY($${params.length}::int[])`);
+    }
     if (status) {
       params.push(status);
       conditions.push(`er.status = $${params.length}`);
@@ -54,16 +64,34 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
       JOIN students s ON er.student_id = s.id
       JOIN events e ON er.event_id = e.id
       JOIN categories c ON e.category_id = c.id
+      LEFT JOIN group_registrations gr ON gr.id = er.group_reg_id AND gr.event_id = er.event_id
+      LEFT JOIN students sl ON sl.id = gr.leader_student_id
       WHERE ${conditions.join(' AND ')}
     `;
+
+    const orderClause = eventIdsRaw
+      ? `ORDER BY er.event_id ASC, COALESCE(gr.team_name, '') ASC, er.group_reg_id ASC NULLS LAST, s.chest_number ASC NULLS LAST, s.name ASC`
+      : `ORDER BY er.registered_at DESC`;
 
     const [totalRes, regsRes] = await Promise.all([
       pool.query(`SELECT COUNT(*)::int AS c ${baseQuery}`, params),
       pool.query(
-        `SELECT er.*, s.name AS student_name, s.prn, s.chest_number, s.department_code AS department, s.semester,
-                e.name AS event_name, e.group_size AS event_group_size, c.name AS category_name
+        `SELECT er.*,
+                s.name AS student_name,
+                s.prn,
+                s.chest_number,
+                s.department_code AS department,
+                s.department_code,
+                s.department_name,
+                s.semester,
+                e.name AS event_name,
+                e.group_size AS event_group_size,
+                c.name AS category_name,
+                gr.team_name,
+                gr.status AS group_status,
+                sl.name AS group_leader_name
          ${baseQuery}
-         ORDER BY er.registered_at DESC
+         ${orderClause}
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, limit, offset]
       ),
@@ -98,13 +126,38 @@ router.get('/event/:eventId', authenticateToken, async (req: any, res) => {
             })
           : null;
       if (!assign) return res.status(403).json({ error: 'Not assigned to this event' });
+
+      const { rows } = await pool.query(
+        `SELECT er.*, s.name AS student_name, s.chest_number,
+                gr.team_name, gr.status AS group_status
+         FROM event_registrations er
+         JOIN students s ON er.student_id = s.id
+         LEFT JOIN group_registrations gr ON gr.id = er.group_reg_id AND gr.event_id = er.event_id
+         WHERE er.event_id = $1
+         ORDER BY COALESCE(gr.team_name, '') ASC, er.group_reg_id ASC NULLS LAST, s.chest_number ASC NULLS LAST, s.name ASC`,
+        [eventId]
+      );
+      return res.json(rows);
     }
 
     const { rows } = await pool.query(
-      `SELECT er.*, s.name AS student_name, s.chest_number
+      `SELECT er.*,
+              s.name AS student_name,
+              s.prn,
+              s.chest_number,
+              s.department_code AS department,
+              s.department_code,
+              s.department_name,
+              s.semester,
+              gr.team_name,
+              gr.status AS group_status,
+              sl.name AS group_leader_name
        FROM event_registrations er
        JOIN students s ON er.student_id = s.id
-       WHERE er.event_id = $1`,
+       LEFT JOIN group_registrations gr ON gr.id = er.group_reg_id AND gr.event_id = er.event_id
+       LEFT JOIN students sl ON sl.id = gr.leader_student_id
+       WHERE er.event_id = $1
+       ORDER BY COALESCE(gr.team_name, '') ASC, er.group_reg_id ASC NULLS LAST, s.chest_number ASC NULLS LAST, s.name ASC`,
       [eventId]
     );
     res.json(rows);
