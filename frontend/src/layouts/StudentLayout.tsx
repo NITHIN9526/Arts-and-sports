@@ -1,5 +1,5 @@
 import React, { Suspense, useState } from 'react';
-import { Routes, Route, NavLink, useNavigate, Navigate, useLocation } from 'react-router-dom';
+import { Routes, Route, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { LogOut, LayoutDashboard, User, Calendar, ClipboardList, BarChart3, Award, FileText, KeyRound, MoreHorizontal, X, Users, Trophy, Bell, BookOpen, CalendarDays, Medal } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useQuery } from '@tanstack/react-query';
@@ -24,6 +24,7 @@ const TournamentsPage = lazyNamed(() => import('../pages/TournamentsPage'), 'Tou
 const NotificationsPage = lazyNamed(() => import('../pages/NotificationsPage'), 'NotificationsPage');
 const DepartmentLeaderboardPage = lazyNamed(() => import('../pages/DepartmentLeaderboardPage'), 'DepartmentLeaderboardPage');
 const EventCalendarPage = lazyNamed(() => import('../pages/EventCalendarPage'), 'EventCalendarPage');
+const NotFoundPage = lazyNamed(() => import('../pages/NotFoundPage'), 'NotFoundPage');
 
 export default function StudentLayout() {
   const [moreOpen, setMoreOpen] = useState(false);
@@ -132,7 +133,7 @@ export default function StudentLayout() {
             <Route path="certificates" element={<StudentCertificates />} />
             <Route path="notifications" element={<NotificationsPage />} />
             <Route path="change-password" element={<ChangePassword />} />
-            <Route path="*" element={<Navigate to="" replace />} />
+            <Route path="*" element={<NotFoundPage embedded />} />
             </Routes>
           </Suspense>
         </main>

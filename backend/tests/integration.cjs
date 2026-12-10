@@ -88,13 +88,24 @@ test('security and complete competition workflow', async () => {
   await pool.query("UPDATE users SET is_active = false WHERE username = 'judge1'");
   assert.equal((await request('/scores/event/1/judge', 'GET', undefined, judge)).status, 401);
 
-  const student = await login('student001', '123');
-  assert.ok(student);
+  const studentResetTarget = await pool.query("SELECT s.id, u.username FROM students s JOIN users u ON u.id = s.user_id WHERE u.username = 'student001'");
+  const stuReset = await request(`/students/${studentResetTarget.rows[0].id}/reset-password`, 'POST', {}, admin);
+  assert.equal(stuReset.status, 200);
+  const stuFirst = await request('/auth/login', 'POST', { username: 'student001', password: stuReset.data.temporary_password });
+  assert.equal(stuFirst.status, 200);
+  assert.equal(stuFirst.data.user.mustChangePassword, 1);
+  assert.equal((await request('/events', 'GET', undefined, stuFirst.data.token)).status, 403);
+  assert.equal((await request('/auth/change-password', 'POST', {
+    currentPassword: stuReset.data.temporary_password,
+    newPassword: 'StudentFirst@1234',
+  }, stuFirst.data.token)).status, 200);
+  assert.equal((await request('/events', 'GET', undefined, stuFirst.data.token)).status, 200);
 
   const reg = await request('/auth/register', 'POST', { name: 'Test Student', prn: 'TEST123', semester: 1, class_course: 'CHE' });
   assert.equal(reg.status, 201);
   assert.match(reg.data.message, /wait for admin approval/i);
-  assert.equal((await request('/auth/login', 'POST', { username: reg.data.username, password: '123' })).status, 403);
+  assert.ok(reg.data.temporary_password);
+  assert.equal((await request('/auth/login', 'POST', { username: reg.data.username, password: reg.data.temporary_password })).status, 403);
 
   const { rows: pendingRows } = await pool.query('SELECT id, is_active, approval_status FROM users WHERE username = $1', [reg.data.username]);
   const pending = pendingRows[0];
@@ -102,7 +113,12 @@ test('security and complete competition workflow', async () => {
   assert.equal(pending.is_active, false);
   assert.equal((await request('/auth/student-approval-requests', 'GET', undefined, admin)).status, 200);
   assert.equal((await request('/auth/student-approval-requests/' + pending.id, 'PUT', { status: 'approved' }, admin)).status, 200);
-  assert.ok(await login(reg.data.username, '123'));
+  const approvedToken = await login(reg.data.username, reg.data.temporary_password);
+  assert.ok(approvedToken);
+  assert.equal((await request('/auth/change-password', 'POST', {
+    currentPassword: reg.data.temporary_password,
+    newPassword: 'ApprovedStu@1234',
+  }, approvedToken)).status, 200);
 
   const oldSession = await login('admin2', 'Admin@123');
   const before = await login('admin2', 'Admin@123');

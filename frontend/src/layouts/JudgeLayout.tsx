@@ -1,7 +1,7 @@
 import React, { Suspense, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { LoadingSpinner } from '../components/ui/LoadingSpinner';
-import { Routes, Route, NavLink, useNavigate, Navigate, useLocation } from 'react-router-dom';
+import { Routes, Route, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { LogOut, LayoutDashboard, Calendar, CheckCircle, Award, BookOpen, MoreHorizontal, X, UserRound, Trophy, Bell, CalendarDays, Medal } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import toast from 'react-hot-toast';
@@ -20,6 +20,7 @@ const TournamentsPage = lazyNamed(() => import('../pages/TournamentsPage'), 'Tou
 const NotificationsPage = lazyNamed(() => import('../pages/NotificationsPage'), 'NotificationsPage');
 const DepartmentLeaderboardPage = lazyNamed(() => import('../pages/DepartmentLeaderboardPage'), 'DepartmentLeaderboardPage');
 const EventCalendarPage = lazyNamed(() => import('../pages/EventCalendarPage'), 'EventCalendarPage');
+const NotFoundPage = lazyNamed(() => import('../pages/NotFoundPage'), 'NotFoundPage');
 
 export default function JudgeLayout() {
   const { user, logout } = useAuthStore();
@@ -99,7 +100,7 @@ export default function JudgeLayout() {
               <Route path="results" element={<JudgeResultsPage />} />
               <Route path="notifications" element={<NotificationsPage />} />
               <Route path="profile" element={<JudgeProfilePage />} />
-              <Route path="*" element={<Navigate to="" replace />} />
+              <Route path="*" element={<NotFoundPage embedded />} />
             </Routes>}
           </Suspense>
         </main>

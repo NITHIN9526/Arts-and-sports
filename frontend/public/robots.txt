@@ -1,0 +1,12 @@
+User-agent: *
+Allow: /login
+Allow: /tutor/login
+Allow: /verify-certificate
+Disallow: /api/
+Disallow: /admin/
+Disallow: /superadmin/
+Disallow: /judge/
+Disallow: /tutor/
+Disallow: /student/
+
+Sitemap: /sitemap.xml

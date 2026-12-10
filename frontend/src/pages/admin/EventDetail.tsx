@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Users, Trophy, Edit2, Trash2 } from 'lucide-react';
+import { ArrowLeft, Users, Trophy, Edit2, Trash2, FileText } from 'lucide-react';
 import api from '../../lib/api';
 import { Event, Registration, Result, Category } from '../../types';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { formatDateTime } from '../../lib/utils';
+import { downloadEventRostersPDF } from '../../lib/eventExport';
 import toast from 'react-hot-toast';
 import { X } from 'lucide-react';
 
@@ -80,47 +81,78 @@ export function EventDetail() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [showEdit, setShowEdit] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
-  const { data: event, isLoading: eventLoading } = useQuery({
+  const { data: event, isLoading: eventLoading, isError: eventError, refetch } = useQuery({
     queryKey: ['event', id], queryFn: async () => (await api.get(`/events/${id}`)).data as Event
   });
 
-  const { data: participants, isLoading: partsLoading } = useQuery({
+  const { data: participants, isLoading: partsLoading, isError: partsError, refetch: refetchParts } = useQuery({
     queryKey: ['eventParticipants', id], queryFn: async () => (await api.get(`/registrations/event/${id}`)).data as Registration[]
   });
 
   const finalizeMutation = useMutation({
-    mutationFn: () => api.post(`/results/${id}/finalize`),
-    onSuccess: () => { toast.success('Results finalized!'); queryClient.invalidateQueries({ queryKey: ['event', id] }); },
+    mutationFn: () => api.post(`/results/event/${id}/finalize`),
+    onSuccess: () => {
+      toast.success('Results finalized!');
+      queryClient.invalidateQueries({ queryKey: ['event', id] });
+      queryClient.invalidateQueries({ queryKey: ['events'] });
+      queryClient.invalidateQueries({ queryKey: ['results'] });
+      queryClient.invalidateQueries({ queryKey: ['points'] });
+      queryClient.invalidateQueries({ queryKey: ['dept-leaderboard'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
     onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to finalize')
   });
 
+  const invalidateRegistrationQueries = () => {
+    queryClient.invalidateQueries({ queryKey: ['eventParticipants', id] });
+    queryClient.invalidateQueries({ queryKey: ['event', id] });
+    queryClient.invalidateQueries({ queryKey: ['registrations-global'] });
+  };
+
   const approveWithdrawMut = useMutation({
     mutationFn: (studentId: number) => api.put(`/registrations/event/${id}/student/${studentId}`, { status: 'withdrawn' }),
-    onSuccess: () => { toast.success('Withdrawal approved'); queryClient.invalidateQueries({ queryKey: ['eventParticipants', id] }); },
+    onSuccess: () => { toast.success('Withdrawal approved'); invalidateRegistrationQueries(); },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to approve withdrawal'),
   });
 
   const rejectWithdrawMut = useMutation({
     mutationFn: (studentId: number) => api.put(`/registrations/event/${id}/student/${studentId}`, { status: 'registered' }),
-    onSuccess: () => { toast.success('Withdrawal rejected'); queryClient.invalidateQueries({ queryKey: ['eventParticipants', id] }); },
+    onSuccess: () => { toast.success('Withdrawal rejected'); invalidateRegistrationQueries(); },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to reject withdrawal'),
   });
 
   const removeParticipantMut = useMutation({
     mutationFn: (studentId: number) => api.put(`/registrations/event/${id}/student/${studentId}`, { status: 'withdrawn' }),
-    onSuccess: () => { toast.success('Participant removed'); queryClient.invalidateQueries({ queryKey: ['eventParticipants', id] }); },
+    onSuccess: () => { toast.success('Participant removed'); invalidateRegistrationQueries(); },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to remove participant'),
   });
 
   if (eventLoading || partsLoading) return <LoadingSpinner />;
+  if (eventError || partsError) return <div className="card text-center py-8 space-y-3"><p className="text-red-600 font-medium">Failed to load event details.</p><button onClick={() => { refetch(); refetchParts(); }} className="btn-secondary btn-sm">Retry</button></div>;
   if (!event) return <div>Event not found</div>;
 
   const isGroup = (event.group_size || 1) > 1;
-  const activeParticipants = participants?.filter(p => p.approval_status === 'approved' && !['withdrawn'].includes(p.status)) || [];
+  const activeParticipants = participants?.filter(p => !['withdrawn', 'cancelled'].includes(p.status)) || [];
   const pendingWithdrawals = participants?.filter(p => p.status === 'withdrawal_pending') || [];
+
+  const handleExportPDF = async () => {
+    if (isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      await downloadEventRostersPDF([event]);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || 'Failed to fetch event participants for PDF export');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <button onClick={() => navigate('..')} className="p-2 bg-white rounded-lg border shadow-sm hover:bg-gray-50"><ArrowLeft size={20} /></button>
+        <button onClick={() => navigate('..', { relative: 'path' })} className="p-2 bg-white rounded-lg border shadow-sm hover:bg-gray-50"><ArrowLeft size={20} /></button>
         <div className="flex-1 flex items-center gap-3 flex-wrap">
           <h2 className="text-2xl font-bold">{event.name}</h2>
           {isGroup && (
@@ -130,7 +162,10 @@ export function EventDetail() {
           )}
           <StatusBadge status={event.status} />
         </div>
-        <button onClick={() => setShowEdit(true)} className="btn-secondary flex items-center gap-2"><Edit2 size={16} /> Edit</button>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={handleExportPDF} disabled={isExportingPdf} className="btn-secondary flex items-center gap-2 disabled:opacity-50"><FileText size={16} /> {isExportingPdf ? 'Exporting...' : 'Export PDF'}</button>
+          <button onClick={() => setShowEdit(true)} className="btn-secondary flex items-center gap-2"><Edit2 size={16} /> Edit</button>
+        </div>
       </div>
 
       {pendingWithdrawals.length > 0 && (
@@ -183,7 +218,7 @@ export function EventDetail() {
             <div className="space-y-3 text-sm">
               <div className="flex justify-between"><span className="text-gray-500">Category</span><span className="font-medium">{event.category_name}</span></div>
               <div className="flex justify-between"><span className="text-gray-500">Type</span><span className="font-medium">{isGroup ? `Group (${event.group_size} members)` : 'Individual'}</span></div>
-              <div className="flex justify-between"><span className="text-gray-500">Date & Time</span><span className="font-medium">{formatDateTime(event.date + 'T' + (event.time || '00:00'))}</span></div>
+              <div className="flex justify-between"><span className="text-gray-500">Date & Time</span><span className="font-medium">{event.date ? formatDateTime(event.date + 'T' + (event.time || '00:00')) : 'Date TBA'}</span></div>
               <div className="flex justify-between"><span className="text-gray-500">Venue</span><span className="font-medium">{event.venue || 'TBA'}</span></div>
               <div className="flex justify-between"><span className="text-gray-500">Capacity</span><span className="font-medium">{event.participant_count || 0} / {event.max_participants}</span></div>
               <div className="flex justify-between"><span className="text-gray-500">Points (1st/2nd/3rd)</span><span className="font-medium text-amber-600">{event.first_place_points} / {event.second_place_points} / {event.third_place_points}</span></div>
@@ -198,8 +233,8 @@ export function EventDetail() {
             ) : (
               <div className="text-center p-4 bg-amber-50 text-amber-700 rounded-lg">Results pending finalization</div>
             )}
-            {!event.results_finalized && event.status === 'completed' && (
-              <button onClick={() => { if(confirm('Finalize results? This cannot be undone.')) finalizeMutation.mutate(); }}
+            {!event.results_finalized && event.status !== 'cancelled' && (
+              <button type="button" onClick={() => { if(confirm('Finalize results? This cannot be undone.')) finalizeMutation.mutate(); }}
                 disabled={finalizeMutation.isPending} className="w-full btn-primary mt-4">
                 {finalizeMutation.isPending ? 'Finalizing...' : 'Finalize Results'}
               </button>

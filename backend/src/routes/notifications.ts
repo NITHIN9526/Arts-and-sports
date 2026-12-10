@@ -62,6 +62,7 @@ router.put('/read-all', authenticateToken, async (req: any, res) => {
 
 router.put('/:id/read', authenticateToken, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid notification ID' });
   try {
     const info = await prisma.notification.updateMany({
       where: { id, user_id: Number(req.user.id) },
@@ -88,7 +89,21 @@ router.post('/announce', authenticateToken, requireAdmin, async (req: any, res) 
     const roleFilter = typeof target_role === 'string' ? target_role.trim() : 'all';
     const deptFilter = typeof department_code === 'string' ? department_code.trim().toUpperCase() : '';
 
-    if (deptFilter && (roleFilter === 'student' || roleFilter === 'all')) {
+    if (deptFilter && roleFilter === 'all') {
+      const { rows } = await pool.query(
+        `SELECT u.id
+         FROM users u
+         JOIN students s ON s.user_id = u.id
+         WHERE u.is_active = true AND s.department_code = $1
+         UNION
+         SELECT u.id
+         FROM users u
+         JOIN tutors t ON t.user_id = u.id
+         WHERE u.is_active = true AND t.department_code = $1`,
+        [deptFilter]
+      );
+      userIds = rows.map((u) => u.id);
+    } else if (deptFilter && roleFilter === 'student') {
       const { rows } = await pool.query(
         `SELECT u.id
          FROM users u

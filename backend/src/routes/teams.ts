@@ -156,7 +156,7 @@ router.get('/lookup-prn/:prn', authenticateToken, async (req: any, res) => {
       `SELECT s.id, s.name, s.prn, s.department_code, s.department_name, s.semester, s.chest_number
        FROM students s
        JOIN users u ON u.id = s.user_id
-       WHERE s.prn = $1 AND u.is_active = true AND u.approval_status = 'approved'`,
+       WHERE LOWER(s.prn) = LOWER($1) AND u.is_active = true AND u.approval_status = 'approved'`,
       [prn]
     );
     const student = rows[0];
@@ -212,6 +212,9 @@ router.get('/', authenticateToken, async (req: any, res) => {
       conditions.push(`(t.name ILIKE $${idx} OR t.sport ILIKE $${idx} OR sc.name ILIKE $${idx} OR sc.prn ILIKE $${idx})`);
     }
 
+    if (!['admin', 'superadmin', 'tutor', 'student'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     if (req.user.role === 'tutor') {
       if (!req.user.departmentCode) return res.status(403).json({ error: 'Tutor department is not configured' });
       params.push(req.user.departmentCode);
@@ -259,6 +262,9 @@ router.get('/:id', authenticateToken, async (req: any, res) => {
     const team = rows[0];
     if (!team) return res.status(404).json({ error: 'Team not found' });
 
+    if (!['admin', 'superadmin', 'tutor', 'student'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     if (req.user.role === 'tutor' && team.department_code !== req.user.departmentCode) {
       return res.status(403).json({ error: 'Forbidden for teams outside your department' });
     }
@@ -287,6 +293,9 @@ router.post('/', authenticateToken, async (req: any, res) => {
   if (typeof sport !== 'string' || sport.trim().length < 2 || sport.trim().length > 50) {
     return res.status(400).json({ error: 'Valid sport is required' });
   }
+  if (/\brelay\b/i.test(sport.trim()) && req.user.role !== 'tutor') {
+    return res.status(403).json({ error: 'Only department tutors can manage relay teams' });
+  }
 
   try {
     const settings = await getTeamSettings();
@@ -309,12 +318,19 @@ router.post('/', authenticateToken, async (req: any, res) => {
       captain = me;
     } else {
       const requestedDept = typeof department_code === 'string' ? department_code.trim().toUpperCase() : '';
-      if (req.user.role === 'tutor') {
-        if (!req.user.departmentCode) return res.status(403).json({ error: 'Tutor department is not configured' });
-        if (requestedDept && requestedDept !== req.user.departmentCode) {
+      if (!['admin', 'superadmin', 'tutor', 'student'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    if (req.user.role === 'tutor') {
+        const dbTutor = await prisma.tutor.findUnique({
+          where: { user_id: Number(req.user.id) },
+          select: { department_code: true },
+        });
+        if (!dbTutor?.department_code) return res.status(403).json({ error: 'Tutor department is not configured' });
+        if (requestedDept && requestedDept !== dbTutor.department_code) {
           return res.status(403).json({ error: 'Tutors can only create teams in their assigned department' });
         }
-        deptCode = req.user.departmentCode;
+        deptCode = dbTutor.department_code;
       } else {
         deptCode = requestedDept;
       }
@@ -330,7 +346,7 @@ router.post('/', authenticateToken, async (req: any, res) => {
       const { rows: capRows } = await pool.query(
         `SELECT s.* FROM students s
          JOIN users u ON u.id = s.user_id
-         WHERE s.prn = $1 AND u.is_active = true AND u.approval_status = 'approved'`,
+         WHERE LOWER(s.prn) = LOWER($1) AND u.is_active = true AND u.approval_status = 'approved'`,
         [captain_prn.trim()]
       );
       captain = capRows[0];
@@ -343,20 +359,20 @@ router.post('/', authenticateToken, async (req: any, res) => {
     const cleanSport = sport.trim();
     const cleanName = name.trim();
 
-    const { rows: conflictRows } = await pool.query(
-      `SELECT t.name
-       FROM sports_team_members tm
-       JOIN sports_teams t ON t.id = tm.team_id
-       WHERE tm.student_id = $1 AND tm.status = 'accepted' AND t.status = 'active' AND LOWER(t.sport) = LOWER($2)`,
-      [captain.id, cleanSport]
-    );
-    if (conflictRows[0]) {
-      return res.status(409).json({
-        error: `${captain.name} is already a member of active ${cleanSport} team "${conflictRows[0].name}"`,
-      });
-    }
+    const txOutcome = await prisma.$transaction(async (tx) => {
+      const conflictRows: Array<{ name: string }> = await tx.$queryRaw`
+        SELECT t.name
+        FROM sports_team_members tm
+        JOIN sports_teams t ON t.id = tm.team_id
+        WHERE tm.student_id = ${captain.id} AND tm.status = 'accepted' AND t.status = 'active' AND LOWER(t.sport) = LOWER(${cleanSport})
+      `;
+      if (conflictRows[0]) {
+        return {
+          errorStatus: 409 as const,
+          error: `${captain.name} is already a member of active ${cleanSport} team "${conflictRows[0].name}"`,
+        };
+      }
 
-    const createdId = await prisma.$transaction(async (tx) => {
       const team = await tx.sportsTeam.create({
         data: {
           name: cleanName,
@@ -382,8 +398,13 @@ router.post('/', authenticateToken, async (req: any, res) => {
       });
 
       await logAction(req.user.id, 'CREATE', 'sports_teams', String(team.id), `Created ${cleanSport} team ${cleanName} (${deptCode})`, tx);
-      return team.id;
+      return { id: team.id };
     });
+
+    if ('errorStatus' in txOutcome && txOutcome.errorStatus) {
+      return res.status(txOutcome.errorStatus).json({ error: txOutcome.error });
+    }
+    const createdId = txOutcome.id;
 
     if (req.user.role !== 'student' && captain.user_id !== req.user.id) {
       await createNotification({
@@ -416,6 +437,7 @@ router.post('/', authenticateToken, async (req: any, res) => {
 
 router.put('/:id', authenticateToken, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Team not found' });
   try {
     const team = await prisma.sportsTeam.findUnique({ where: { id } });
     if (!team) return res.status(404).json({ error: 'Team not found' });
@@ -436,13 +458,13 @@ router.put('/:id', authenticateToken, async (req: any, res) => {
 
     let nextCaptainId = team.captain_student_id;
     let newCaptainUserId: number | null = null;
-    if (captain_prn !== undefined && ['admin', 'superadmin', 'tutor'].includes(req.user.role)) {
+    if (typeof captain_prn === 'string' && captain_prn.trim() && ['admin', 'superadmin', 'tutor'].includes(req.user.role)) {
       const { rows } = await pool.query(
         `SELECT s.id, s.user_id, s.department_code
          FROM students s
          JOIN users u ON u.id = s.user_id
-         WHERE s.prn = $1 AND u.is_active = true AND u.approval_status = 'approved'`,
-        [String(captain_prn).trim()]
+         WHERE LOWER(s.prn) = LOWER($1) AND u.is_active = true AND u.approval_status = 'approved'`,
+        [captain_prn.trim()]
       );
       const candidate = rows[0];
       if (!candidate) return res.status(404).json({ error: 'Captain student PRN not found' });
@@ -467,6 +489,39 @@ router.put('/:id', authenticateToken, async (req: any, res) => {
         ? status
         : team.status;
 
+    if (nextStatus === 'inactive' && team.status === 'active') {
+      const inActiveTournament = await prisma.tournamentTeam.findFirst({
+        where: {
+          team_id: team.id,
+          status: 'registered',
+          tournament: { status: { in: ['draft', 'registration_open', 'ongoing'] } },
+        },
+        select: { id: true },
+      });
+      if (inActiveTournament) {
+        return res.status(409).json({ error: 'Withdraw the team from active tournaments before deactivating it' });
+      }
+    }
+    if (nextStatus === 'active' && team.status !== 'active') {
+      const conflicts: Array<{ student_name: string; team_name: string }> = await pool
+        .query(
+          `SELECT s.name AS student_name, t2.name AS team_name
+           FROM sports_team_members tm1
+           JOIN students s ON s.id = tm1.student_id
+           JOIN sports_team_members tm2 ON tm2.student_id = tm1.student_id AND tm2.team_id != tm1.team_id AND tm2.status = 'accepted'
+           JOIN sports_teams t2 ON t2.id = tm2.team_id AND t2.status = 'active' AND LOWER(t2.sport) = LOWER($2)
+           WHERE tm1.team_id = $1 AND tm1.status = 'accepted'
+           LIMIT 1`,
+          [team.id, team.sport]
+        )
+        .then((r) => r.rows);
+      if (conflicts[0]) {
+        return res.status(409).json({
+          error: `${conflicts[0].student_name} already belongs to active ${team.sport} team "${conflicts[0].team_name}"`,
+        });
+      }
+    }
+
     await prisma.$transaction(async (tx) => {
       await tx.sportsTeam.update({
         where: { id: team.id },
@@ -490,6 +545,7 @@ router.put('/:id', authenticateToken, async (req: any, res) => {
       }
       await logAction(req.user.id, 'UPDATE', 'sports_teams', String(team.id), `Updated team ${nextName}`, tx);
     });
+    invalidateCachePrefix('points:');
 
     if (newCaptainUserId && nextCaptainId !== team.captain_student_id) {
       await createNotification({
@@ -527,6 +583,9 @@ router.post('/:id/invite', authenticateToken, async (req: any, res) => {
   try {
     const team = await prisma.sportsTeam.findFirst({ where: { id, status: 'active' } });
     if (!team) return res.status(404).json({ error: 'Active team not found' });
+    if (/\brelay\b/i.test(team.sport) && req.user.role !== 'tutor') {
+      return res.status(403).json({ error: 'Only department tutors can add members to relay teams' });
+    }
     if (!(await canManageTeam(req.user, team))) {
       return res.status(403).json({ error: 'Only the team captain, department tutor, or admin can invite members' });
     }
@@ -535,7 +594,7 @@ router.post('/:id/invite', authenticateToken, async (req: any, res) => {
       `SELECT s.*, u.is_active, u.approval_status
        FROM students s
        JOIN users u ON u.id = s.user_id
-       WHERE s.prn = $1`,
+       WHERE LOWER(s.prn) = LOWER($1)`,
       [prn]
     );
     const student = stuRows[0];
@@ -617,6 +676,9 @@ router.post('/:id/respond', authenticateToken, requireStudent, async (req: any, 
 
     const team = await prisma.sportsTeam.findFirst({ where: { id, status: 'active' } });
     if (!team) return res.status(404).json({ error: 'Active team not found' });
+    if (/\brelay\b/i.test(team.sport)) {
+      return res.status(403).json({ error: 'Students cannot modify relay team memberships' });
+    }
 
     const membership = await prisma.sportsTeamMember.findUnique({
       where: { team_id_student_id: { team_id: team.id, student_id: me.id } },
@@ -625,30 +687,36 @@ router.post('/:id/respond', authenticateToken, requireStudent, async (req: any, 
       return res.status(404).json({ error: 'No pending invitation found for this team' });
     }
 
-    if (action === 'accept') {
-      if (me.department_code !== team.department_code) {
-        return res.status(403).json({ error: 'Your department does not match this team' });
-      }
-      const acceptedCount = await prisma.sportsTeamMember.count({ where: { team_id: team.id, status: 'accepted' } });
-      if (acceptedCount >= team.max_members) {
-        return res.status(409).json({ error: 'This team is already full' });
-      }
-      const { rows: conflictRows } = await pool.query(
-        `SELECT t.name
-         FROM sports_team_members tm
-         JOIN sports_teams t ON t.id = tm.team_id
-         WHERE tm.student_id = $1 AND tm.team_id != $2 AND tm.status = 'accepted' AND t.status = 'active' AND LOWER(t.sport) = LOWER($3)`,
-        [me.id, team.id, team.sport]
-      );
-      if (conflictRows[0]) {
-        return res.status(409).json({ error: `You already belong to active ${team.sport} team "${conflictRows[0].name}"` });
-      }
-    }
-
     const nextStatus = action === 'accept' ? 'accepted' : 'rejected';
-    await prisma.sportsTeamMember.update({
-      where: { id: membership.id },
-      data: { status: nextStatus, responded_at: new Date() },
+    await prisma.$transaction(async (tx) => {
+      if (action === 'accept') {
+        await tx.$queryRaw`SELECT id FROM sports_teams WHERE id = ${team.id} FOR UPDATE`;
+        if (me.department_code !== team.department_code) {
+          throw Object.assign(new Error('Your department does not match this team'), { statusCode: 403 });
+        }
+        const acceptedCount = await tx.sportsTeamMember.count({ where: { team_id: team.id, status: 'accepted' } });
+        if (acceptedCount >= team.max_members) {
+          throw Object.assign(new Error('This team is already full'), { statusCode: 409 });
+        }
+        const conflicts: Array<{ name: string }> = await tx.$queryRaw`
+          SELECT t.name
+          FROM sports_team_members tm
+          JOIN sports_teams t ON t.id = tm.team_id
+          WHERE tm.student_id = ${me.id} AND tm.team_id != ${team.id} AND tm.status = 'accepted' AND t.status = 'active' AND LOWER(t.sport) = LOWER(${team.sport})
+        `;
+        if (conflicts[0]) {
+          throw Object.assign(new Error(`You already belong to active ${team.sport} team "${conflicts[0].name}"`), { statusCode: 409 });
+        }
+      }
+
+      const updated = await tx.sportsTeamMember.updateMany({
+        where: { id: membership.id, status: 'pending' },
+        data: { status: nextStatus, responded_at: new Date() },
+      });
+      if (updated.count === 0) {
+        throw Object.assign(new Error('No pending invitation found for this team'), { statusCode: 404 });
+      }
+      await logAction(req.user.id, 'UPDATE', 'sports_team_members', String(membership.id), `Student ${nextStatus} invitation for team ${team.name}`, tx);
     });
 
     const captainUserId = await getStudentUserId(team.captain_student_id);
@@ -664,10 +732,9 @@ router.post('/:id/respond', authenticateToken, requireStudent, async (req: any, 
       });
     }
 
-    await logAction(req.user.id, 'UPDATE', 'sports_team_members', String(membership.id), `Student ${nextStatus} invitation for team ${team.name}`);
     res.json({ success: true, status: nextStatus });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    res.status(e?.statusCode || 500).json({ error: e.message });
   }
 });
 
@@ -679,6 +746,9 @@ router.post('/:id/leave', authenticateToken, requireStudent, async (req: any, re
 
     const team = await prisma.sportsTeam.findFirst({ where: { id, status: 'active' } });
     if (!team) return res.status(404).json({ error: 'Active team not found' });
+    if (/\brelay\b/i.test(team.sport)) {
+      return res.status(403).json({ error: 'Relay team memberships can only be modified by your department tutor' });
+    }
 
     const settings = await getTeamSettings();
     if (!settings.allowTeamLeave || !team.allow_member_leave) {
@@ -725,6 +795,9 @@ router.delete('/:id/members/:studentId', authenticateToken, async (req: any, res
   try {
     const team = await prisma.sportsTeam.findUnique({ where: { id } });
     if (!team) return res.status(404).json({ error: 'Team not found' });
+    if (/\brelay\b/i.test(team.sport) && req.user.role !== 'tutor') {
+      return res.status(403).json({ error: 'Only department tutors can manage relay team members' });
+    }
     if (!(await canManageTeam(req.user, team))) {
       return res.status(403).json({ error: 'Only the team captain, department tutor, or admin can remove members' });
     }
@@ -767,13 +840,18 @@ router.delete('/:id/members/:studentId', authenticateToken, async (req: any, res
 
 router.delete('/:id', authenticateToken, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'Team not found' });
   try {
     const team = await prisma.sportsTeam.findUnique({ where: { id } });
     if (!team) return res.status(404).json({ error: 'Team not found' });
     if (!(await canManageTeam(req.user, team))) return res.status(403).json({ error: 'Forbidden' });
 
     const inTournament = await prisma.tournamentTeam.findFirst({
-      where: { team_id: team.id, status: 'registered' },
+      where: {
+        team_id: team.id,
+        status: 'registered',
+        tournament: { status: { in: ['draft', 'registration_open', 'ongoing'] } },
+      },
       select: { id: true },
     });
     if (inTournament) {
@@ -781,7 +859,10 @@ router.delete('/:id', authenticateToken, async (req: any, res) => {
     }
 
     const memberUserIds = await getTeamMemberUserIds(team.id);
-    await prisma.sportsTeam.update({ where: { id: team.id }, data: { status: 'inactive' } });
+    await prisma.$transaction(async (tx) => {
+      await tx.sportsTeam.update({ where: { id: team.id }, data: { status: 'inactive' } });
+      await logAction(req.user.id, 'DEACTIVATE', 'sports_teams', String(team.id), `Deactivated team ${team.name}`, tx);
+    });
 
     await notifyUsers(memberUserIds, {
       type: 'team_disbanded',
@@ -792,7 +873,6 @@ router.delete('/:id', authenticateToken, async (req: any, res) => {
       entityId: team.id,
     });
 
-    await logAction(req.user.id, 'DEACTIVATE', 'sports_teams', String(team.id), `Deactivated team ${team.name}`);
     invalidateCachePrefix('points:');
     res.json({ success: true });
   } catch (e: any) {

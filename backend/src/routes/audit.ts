@@ -28,10 +28,16 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
       conditions.push(`a.entity_type = $${params.length}`);
     }
     if (dateFrom) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) {
+        return res.status(400).json({ error: 'Invalid date_from format (expected YYYY-MM-DD)' });
+      }
       params.push(dateFrom);
       conditions.push(`a.created_at::date >= $${params.length}::date`);
     }
     if (dateTo) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+        return res.status(400).json({ error: 'Invalid date_to format (expected YYYY-MM-DD)' });
+      }
       params.push(dateTo);
       conditions.push(`a.created_at::date <= $${params.length}::date`);
     }

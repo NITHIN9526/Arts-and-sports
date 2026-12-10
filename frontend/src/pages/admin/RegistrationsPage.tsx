@@ -1,19 +1,27 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import toast from 'react-hot-toast';
 import api from '../../lib/api';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { Registration, Event } from '../../types';
 import { StatusBadge } from '../../components/ui/StatusBadge';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { FilterPanel, FilterConfig } from '../../components/ui/FilterPanel';
 import { Pagination } from '../../components/ui/Pagination';
 import { exportToExcel, exportToPDF } from '../../lib/exportUtils';
-import { Download, FileSpreadsheet, FileText as PdfIcon, CheckCircle, XCircle } from 'lucide-react';
+import { fetchAllRegistrations } from '../../lib/eventExport';
+import { Download, FileSpreadsheet, FileText as PdfIcon, CheckCircle, XCircle, AlertCircle } from 'lucide-react';
 import { DEPARTMENTS, SEMESTERS } from '../../lib/constants';
+
+type PendingAction =
+  | { kind: 'approve_withdraw' | 'reject_withdraw'; reg: any }
+  | null;
 
 export function RegistrationsPage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [activeFilters, setActiveFilters] = useState<Record<string, string>>({});
+  const [pendingAction, setPendingAction] = useState<PendingAction>(null);
   const queryClient = useQueryClient();
 
   const { data: events } = useQuery({ queryKey: ['events-minimal'], queryFn: async () => (await api.get('/events')).data });
@@ -37,33 +45,43 @@ export function RegistrationsPage() {
     status: activeFilters.status
   };
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['registrations-global', queryParams],
     queryFn: async () => (await api.get('/registrations', { params: queryParams })).data
   });
 
+  const invalidateAll = () => {
+    queryClient.invalidateQueries({ queryKey: ['registrations-global'] });
+    queryClient.invalidateQueries({ queryKey: ['events-minimal'] });
+    queryClient.invalidateQueries({ queryKey: ['events'] });
+    queryClient.invalidateQueries({ queryKey: ['eventParticipants'] });
+    queryClient.invalidateQueries({ queryKey: ['event'] });
+  };
+
   const approveWithdrawMut = useMutation({
     mutationFn: (r: Registration) => api.put(`/registrations/event/${r.event_id}/student/${r.student_id}`, { status: 'withdrawn' }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['registrations-global'] }),
+    onSuccess: () => { toast.success('Withdrawal approved'); setPendingAction(null); invalidateAll(); },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to approve withdrawal'),
   });
 
   const rejectWithdrawMut = useMutation({
     mutationFn: (r: Registration) => api.put(`/registrations/event/${r.event_id}/student/${r.student_id}`, { status: 'registered' }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['registrations-global'] }),
+    onSuccess: () => { toast.success('Withdrawal rejected'); setPendingAction(null); invalidateAll(); },
+    onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to reject withdrawal'),
   });
 
-  const approveRegistrationMut = useMutation({
-    mutationFn: (r: Registration) => api.put(`/registrations/event/${r.event_id}/student/${r.student_id}`, { approval_status: 'approved' }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['registrations-global'] }),
-  });
-  const rejectRegistrationMut = useMutation({
-    mutationFn: (r: Registration) => api.put(`/registrations/event/${r.event_id}/student/${r.student_id}`, { approval_status: 'rejected' }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['registrations-global'] }),
-  });
+  const isMutating = approveWithdrawMut.isPending || rejectWithdrawMut.isPending;
+
+  const confirmDialogConfig = (() => {
+    if (!pendingAction) return null;
+    const { kind, reg } = pendingAction;
+    if (kind === 'approve_withdraw') return { title: 'Approve Withdrawal', message: `Approve ${reg.student_name}'s withdrawal from "${reg.event_name}"?`, confirmLabel: 'Approve Withdrawal', variant: 'warning' as const, onConfirm: () => approveWithdrawMut.mutate(reg) };
+    return { title: 'Reject Withdrawal', message: `Reject ${reg.student_name}'s withdrawal request from "${reg.event_name}"?`, confirmLabel: 'Reject Withdrawal', variant: 'danger' as const, onConfirm: () => rejectWithdrawMut.mutate(reg) };
+  })();
 
   const fetchAllFiltered = async () => {
-    const res = await api.get('/registrations', { params: { ...queryParams, limit: 10000, page: 1 } });
-    return res.data.data;
+    const { page: _p, limit: _l, ...rest } = queryParams;
+    return fetchAllRegistrations(rest);
   };
 
   const exportColumns = [
@@ -95,10 +113,10 @@ export function RegistrationsPage() {
         <h2 className="text-2xl font-bold">Registrations</h2>
         <div className="flex gap-2">
           <div className="dropdown relative group">
-            <button className="btn-secondary flex items-center gap-2"><Download size={16} /> Export Filtered</button>
-            <div className="absolute right-0 mt-2 w-48 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50">
-              <button onClick={async () => exportToExcel(await fetchAllFiltered(), exportColumns, 'Filtered_Registrations')} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><FileSpreadsheet size={16}/> Export Excel</button>
-              <button onClick={async () => exportToPDF(await fetchAllFiltered(), exportColumns, 'Filtered_Registrations', 'Registrations Report', getFilterSubtitle())} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><PdfIcon size={16}/> Export PDF</button>
+            <button type="button" className="btn-secondary flex items-center gap-2"><Download size={16} /> Export Filtered</button>
+            <div className="absolute right-0 mt-2 w-48 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-all z-50">
+              <button type="button" onClick={async () => { try { exportToExcel(await fetchAllFiltered(), exportColumns, 'Filtered_Registrations'); } catch (err: any) { toast.error(err?.response?.data?.error || 'Failed to export Excel'); } }} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><FileSpreadsheet size={16}/> Export Excel</button>
+              <button type="button" onClick={async () => { try { exportToPDF(await fetchAllFiltered(), exportColumns, 'Filtered_Registrations', 'Registrations Report', getFilterSubtitle()); } catch (err: any) { toast.error(err?.response?.data?.error || 'Failed to export PDF'); } }} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><PdfIcon size={16}/> Export PDF</button>
             </div>
           </div>
         </div>
@@ -116,7 +134,13 @@ export function RegistrationsPage() {
       />
 
       <div className="card !p-0">
-        {isLoading ? <LoadingSpinner /> : (
+        {isLoading ? <LoadingSpinner /> : isError ? (
+          <div className="p-8 text-center space-y-3">
+            <AlertCircle className="mx-auto text-red-500" size={28} />
+            <p className="text-sm text-gray-700 font-medium">Failed to load registrations.</p>
+            <button type="button" onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+          </div>
+        ) : (
           <>
             <div className="md:hidden divide-y divide-gray-100">
               {data?.data?.map((r: any) => (
@@ -129,25 +153,16 @@ export function RegistrationsPage() {
                     </div>
                     <StatusBadge status={r.status} />
                   </div>
-                  <div className="text-xs bg-gray-50 rounded-lg p-2.5 flex items-center justify-between gap-2">
+                  <div className="text-xs bg-gray-50 rounded-lg p-2.5 flex items-center justify-between gap-2 flex-wrap">
                     <div>
                       <p className="font-medium text-gray-900">{r.event_name}</p>
                       <p className="text-gray-500">{r.category_name}</p>
                     </div>
-                    <span className={`font-semibold shrink-0 ${r.approval_status === 'approved' ? 'text-emerald-700' : r.approval_status === 'rejected' ? 'text-red-700' : 'text-amber-700'}`}>
-                      {r.approval_status || 'approved'}
-                    </span>
                   </div>
-                  {r.approval_status === 'pending' && r.status === 'registered' && (
-                    <div className="grid grid-cols-2 gap-2">
-                      <button onClick={() => approveRegistrationMut.mutate(r)} className="btn-sm btn-primary flex items-center justify-center gap-1"><CheckCircle size={14}/> Approve</button>
-                      <button onClick={() => rejectRegistrationMut.mutate(r)} className="btn-sm btn-secondary flex items-center justify-center gap-1"><XCircle size={14}/> Reject</button>
-                    </div>
-                  )}
                   {r.status === 'withdrawal_pending' && (
                     <div className="grid grid-cols-2 gap-2">
-                      <button onClick={() => approveWithdrawMut.mutate(r)} className="btn-sm btn-primary flex items-center justify-center gap-1"><CheckCircle size={14}/> Approve Withdraw</button>
-                      <button onClick={() => rejectWithdrawMut.mutate(r)} className="btn-sm btn-secondary flex items-center justify-center gap-1"><XCircle size={14}/> Reject Withdraw</button>
+                      <button type="button" disabled={isMutating} onClick={() => setPendingAction({ kind: 'approve_withdraw', reg: r })} className="btn-sm btn-primary flex items-center justify-center gap-1 disabled:opacity-50"><CheckCircle size={14}/> Approve Withdraw</button>
+                      <button type="button" disabled={isMutating} onClick={() => setPendingAction({ kind: 'reject_withdraw', reg: r })} className="btn-sm btn-secondary flex items-center justify-center gap-1 disabled:opacity-50"><XCircle size={14}/> Reject Withdraw</button>
                     </div>
                   )}
                 </article>
@@ -173,19 +188,15 @@ export function RegistrationsPage() {
                         <div className="font-medium">{r.event_name}</div>
                         <div className="text-xs text-gray-500">{r.category_name}</div>
                       </td>
-                      <td><StatusBadge status={r.status} /><div className="text-xs mt-1">Approval: <span className={r.approval_status === 'approved' ? 'text-emerald-700' : r.approval_status === 'rejected' ? 'text-red-700' : 'text-amber-700'}>{r.approval_status || 'approved'}</span></div></td>
+                      <td>
+                        <StatusBadge status={r.status} />
+                      </td>
                       <td>{new Date(r.registered_at).toLocaleDateString()}</td>
                       <td>
-                        {r.approval_status === 'pending' && r.status === 'registered' && (
-                          <div className="flex gap-2 mb-2">
-                            <button onClick={() => approveRegistrationMut.mutate(r)} className="btn-sm btn-primary flex items-center gap-1"><CheckCircle size={14}/> Approve</button>
-                            <button onClick={() => rejectRegistrationMut.mutate(r)} className="btn-sm btn-secondary flex items-center gap-1"><XCircle size={14}/> Reject</button>
-                          </div>
-                        )}
                         {r.status === 'withdrawal_pending' && (
                           <div className="flex gap-2">
-                            <button onClick={() => approveWithdrawMut.mutate(r)} className="btn-sm btn-primary flex items-center gap-1"><CheckCircle size={14}/> Approve</button>
-                            <button onClick={() => rejectWithdrawMut.mutate(r)} className="btn-sm btn-secondary flex items-center gap-1"><XCircle size={14}/> Reject</button>
+                            <button type="button" disabled={isMutating} onClick={() => setPendingAction({ kind: 'approve_withdraw', reg: r })} className="btn-sm btn-primary flex items-center gap-1 disabled:opacity-50"><CheckCircle size={14}/> Approve</button>
+                            <button type="button" disabled={isMutating} onClick={() => setPendingAction({ kind: 'reject_withdraw', reg: r })} className="btn-sm btn-secondary flex items-center gap-1 disabled:opacity-50"><XCircle size={14}/> Reject</button>
                           </div>
                         )}
                       </td>
@@ -199,6 +210,19 @@ export function RegistrationsPage() {
           </>
         )}
       </div>
+
+      {confirmDialogConfig && (
+        <ConfirmDialog
+          isOpen={!!confirmDialogConfig}
+          onClose={() => { if (!isMutating) setPendingAction(null); }}
+          onConfirm={confirmDialogConfig.onConfirm}
+          title={confirmDialogConfig.title}
+          message={confirmDialogConfig.message}
+          confirmLabel={confirmDialogConfig.confirmLabel}
+          variant={confirmDialogConfig.variant}
+          isLoading={isMutating}
+        />
+      )}
     </div>
   );
 }

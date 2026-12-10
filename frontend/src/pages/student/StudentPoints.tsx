@@ -4,12 +4,18 @@ import api from '../../lib/api';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 
 export function StudentPoints() {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['student-dashboard'],
     queryFn: async () => (await api.get('/dashboard')).data
   });
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3 max-w-4xl mx-auto">
+      <p className="text-red-600 font-medium">Failed to load your points summary.</p>
+      <button type="button" onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">

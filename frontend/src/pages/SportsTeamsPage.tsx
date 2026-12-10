@@ -56,7 +56,7 @@ export function SportsTeamsPage() {
     queryFn: async () => (await api.get('/teams/sports')).data,
   });
 
-  const { data: teamsRes, isLoading } = useQuery({
+  const { data: teamsRes, isLoading, isError, refetch } = useQuery({
     queryKey: ['teams-list', page, search, sportFilter, deptFilter],
     queryFn: async () => (await api.get('/teams', {
       params: {
@@ -386,24 +386,34 @@ export function SportsTeamsPage() {
       {/* Filter bar */}
       <div className="card !p-4">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="relative">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input
-              value={search}
-              onChange={e => { setPage(1); setSearch(e.target.value); }}
-              placeholder="Search team, sport, or captain PRN..."
-              className="form-input pl-9"
-            />
+          <div>
+            <label htmlFor="teams-search" className="block text-xs font-semibold text-gray-600 mb-1">Search Teams</label>
+            <div className="relative">
+              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+              <input
+                id="teams-search"
+                value={search}
+                onChange={e => { setPage(1); setSearch(e.target.value); }}
+                placeholder="Search team, sport, or captain PRN..."
+                className="form-input pl-9"
+              />
+            </div>
           </div>
-          <select value={sportFilter} onChange={e => { setPage(1); setSportFilter(e.target.value); }} className="form-input">
-            <option value="">All Sports</option>
-            {sportsList.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-          {isAdmin && (
-            <select value={deptFilter} onChange={e => { setPage(1); setDeptFilter(e.target.value); }} className="form-input">
-              <option value="">All Departments</option>
-              {departments.map(d => <option key={d.code} value={d.code}>{d.code} - {d.name}</option>)}
+          <div>
+            <label htmlFor="teams-sport" className="block text-xs font-semibold text-gray-600 mb-1">Sport</label>
+            <select id="teams-sport" value={sportFilter} onChange={e => { setPage(1); setSportFilter(e.target.value); }} className="form-input">
+              <option value="">All Sports</option>
+              {sportsList.map(s => <option key={s} value={s}>{s}</option>)}
             </select>
+          </div>
+          {isAdmin && (
+            <div>
+              <label htmlFor="teams-dept" className="block text-xs font-semibold text-gray-600 mb-1">Department</label>
+              <select id="teams-dept" value={deptFilter} onChange={e => { setPage(1); setDeptFilter(e.target.value); }} className="form-input">
+                <option value="">All Departments</option>
+                {departments.map(d => <option key={d.code} value={d.code}>{d.code} - {d.name}</option>)}
+              </select>
+            </div>
           )}
         </div>
       </div>
@@ -415,6 +425,11 @@ export function SportsTeamsPage() {
         </h3>
         {isLoading ? (
           <LoadingSpinner />
+        ) : isError ? (
+          <div className="card text-center py-8 space-y-3">
+            <p className="text-red-600 font-medium">Failed to load sports teams. Please try again.</p>
+            <button onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+          </div>
         ) : teams.length === 0 ? (
           <div className="card">
             <EmptyState icon={Users} title="No sports teams found" description="Create a department team to get started with tournament registrations." />

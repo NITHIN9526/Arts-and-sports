@@ -133,7 +133,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
         `SELECT e.*, c.name AS category_name
          FROM events e
          JOIN categories c ON c.id = e.category_id
-         WHERE e.is_active = true AND e.status != 'cancelled'`
+         WHERE e.is_active = true`
       ),
       pool.query(
         `SELECT tm.*, t.name AS tournament_name, t.sport, t.format, t.department_scope,
@@ -378,6 +378,7 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
 
 router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid calendar event ID' });
   try {
     const existing = await prisma.calendarEvent.findFirst({ where: { id, is_active: true } });
     if (!existing) return res.status(404).json({ error: 'Calendar event not found' });
@@ -440,6 +441,7 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
 
 router.delete('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid calendar event ID' });
   try {
     const info = await prisma.calendarEvent.updateMany({ where: { id, is_active: true }, data: { is_active: false } });
     if (info.count === 0) return res.status(404).json({ error: 'Calendar event not found' });

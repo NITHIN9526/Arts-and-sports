@@ -58,9 +58,10 @@ export function FilterPanel({
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
             {filters.map(f => (
               <div key={f.key} className="flex flex-col gap-1.5">
-                <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">{f.label}</label>
+                <label htmlFor={`filter-${f.key}`} className="text-xs font-semibold text-gray-600 uppercase tracking-wider">{f.label}</label>
                 <select 
-                  className="form-input text-sm py-2"
+                  id={`filter-${f.key}`}
+                  className="form-input text-base sm:text-sm py-2"
                   value={activeFilters[f.key] || ''}
                   onChange={(e) => onFilterChange(f.key, e.target.value)}
                 >
@@ -81,7 +82,7 @@ export function FilterPanel({
               {search && (
                 <span className="inline-flex items-center gap-1 bg-gray-100 text-gray-700 text-xs font-medium px-2 py-1 rounded-md">
                   Search: {search}
-                  <button onClick={() => onSearchChange('')} className="hover:text-red-500"><X size={12} /></button>
+                  <button type="button" aria-label="Clear search filter" onClick={() => onSearchChange('')} className="hover:text-red-500"><X size={12} /></button>
                 </span>
               )}
               
@@ -92,7 +93,7 @@ export function FilterPanel({
                 return (
                   <span key={f.key} className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-700 border border-indigo-100 text-xs font-medium px-2 py-1 rounded-md">
                     {f.label}: {optionLabel}
-                    <button onClick={() => onFilterChange(f.key, '')} className="hover:text-red-500"><X size={12} /></button>
+                    <button type="button" aria-label={`Clear ${f.label} filter`} onClick={() => onFilterChange(f.key, '')} className="hover:text-red-500"><X size={12} /></button>
                   </span>
                 );
               })}

@@ -10,7 +10,6 @@ export async function participants(eventId: any): Promise<any[]> {
      JOIN users u ON u.id = st.user_id
      WHERE er.event_id = $1
        AND er.status IN ('registered','confirmed')
-       AND er.approval_status = 'approved'
        AND u.is_active = true
        AND (
          er.group_reg_id IS NULL
@@ -50,7 +49,10 @@ export async function completeScores(eventId: any, judgeId?: number): Promise<bo
   const judges: { id: number }[] = judgeId
     ? [{ id: judgeId }]
     : await prisma.judgeAssignment
-        .findMany({ where: { event_id: eid }, select: { judge_id: true } })
+        .findMany({
+          where: { event_id: eid, judge: { is_active: true } },
+          select: { judge_id: true },
+        })
         .then((list) => list.map((j) => ({ id: j.judge_id })));
 
   if (people.length === 0 || judges.length === 0) return false;

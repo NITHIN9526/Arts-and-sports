@@ -11,7 +11,7 @@ import { useProgressiveList } from '../../hooks/useProgressiveList';
 export function PointsTablePage() {
   const [department, setDepartment] = useState('');
 
-  const { data: points, isLoading } = useQuery({
+  const { data: points, isLoading, isError, refetch } = useQuery({
     queryKey: ['points', department],
     queryFn: async () => (await api.get('/points', { params: department ? { department_code: department } : undefined })).data as PointsEntry[]
   });
@@ -33,8 +33,9 @@ export function PointsTablePage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <h2 className="text-2xl font-bold">Points Table</h2>
-        <div className="flex flex-wrap gap-2">
-          <select value={department} onChange={e => setDepartment(e.target.value)} className="form-input w-auto">
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="points-dept-filter" className="sr-only">Filter by Department</label>
+          <select id="points-dept-filter" aria-label="Filter by Department" value={department} onChange={e => setDepartment(e.target.value)} className="form-input w-auto">
             <option value="">All Departments</option>
             <option value="CHE">CHE</option>
             <option value="CE">CE</option>
@@ -63,7 +64,12 @@ export function PointsTablePage() {
       </div>
 
       <div className="card !p-0">
-        {isLoading ? <LoadingSpinner /> : (
+        {isLoading ? <LoadingSpinner /> : isError ? (
+          <div className="text-center py-8 space-y-3">
+            <p className="text-red-600 font-medium">Failed to load points leaderboard.</p>
+            <button type="button" onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+          </div>
+        ) : (
           <>
             <div className="md:hidden divide-y divide-gray-100">
               {mobileRows.visibleItems.map((p: PointsEntry) => (

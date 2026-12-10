@@ -5,6 +5,7 @@ import { Modal } from './ui/Modal';
 import { Download, Printer } from 'lucide-react';
 import { Certificate } from '../types';
 import { getCertTypeLabel, formatDate } from '../lib/utils';
+import toast from 'react-hot-toast';
 
 interface CertificatePreviewProps {
   isOpen: boolean;
@@ -19,13 +20,17 @@ export function CertificatePreview({ isOpen, onClose, cert, institutionName = 'S
 
   const handleDownload = async () => {
     if (!certRef.current || !cert) return;
-    const { default: html2canvas } = await import('html2canvas');
-    const { default: jsPDF } = await import('jspdf');
-    const canvas = await html2canvas(certRef.current, { scale: 2, useCORS: true });
-    const imgData = canvas.toDataURL('image/png');
-    const pdf = new jsPDF({ orientation: 'landscape', unit: 'px', format: [canvas.width/2, canvas.height/2] });
-    pdf.addImage(imgData, 'PNG', 0, 0, canvas.width/2, canvas.height/2);
-    pdf.save(`certificate-${cert.cert_id}.pdf`);
+    try {
+      const { default: html2canvas } = await import('html2canvas');
+      const { default: jsPDF } = await import('jspdf');
+      const canvas = await html2canvas(certRef.current, { scale: 2, useCORS: true });
+      const imgData = canvas.toDataURL('image/png');
+      const pdf = new jsPDF({ orientation: 'landscape', unit: 'px', format: [canvas.width/2, canvas.height/2] });
+      pdf.addImage(imgData, 'PNG', 0, 0, canvas.width/2, canvas.height/2);
+      pdf.save(`certificate-${cert.cert_id}.pdf`);
+    } catch {
+      toast.error('Failed to generate certificate PDF');
+    }
   };
 
   const handlePrint = () => {
@@ -90,7 +95,10 @@ export function CertificatePreview({ isOpen, onClose, cert, institutionName = 'S
 
           <p style={{ fontSize: 14, color: '#6B7280', marginBottom: 8 }}>This is to proudly certify that</p>
           <h3 style={{ fontSize: 32, fontWeight: 'bold', color: '#111827', marginBottom: 4 }}>{cert.student_name}</h3>
-          <p style={{ fontSize: 13, color: '#6B7280', marginBottom: 16 }}>Chest Number: <strong>{cert.chest_number}</strong></p>
+          <p style={{ fontSize: 13, color: '#6B7280', marginBottom: 16 }}>
+            Chest Number: <strong>{cert.chest_number || '-'}</strong>
+            {cert.prn ? <> · PRN: <strong>{cert.prn}</strong></> : null}
+          </p>
 
           <p style={{ fontSize: 15, color: '#374151', marginBottom: 8 }}>
             has achieved{' '}

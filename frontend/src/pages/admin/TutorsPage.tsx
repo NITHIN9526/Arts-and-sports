@@ -13,7 +13,7 @@ export function TutorsPage() {
   const [showForm, setShowForm] = useState(false);
   const [editingTutor, setEditingTutor] = useState<Tutor | null>(null);
   const [form, setForm] = useState({ name: '', username: '', email: '', phone: '', department_code: '', password: '' });
-  const { data: tutors, isLoading } = useQuery({ queryKey: ['tutors'], queryFn: async () => (await api.get('/tutors')).data as Tutor[] });
+  const { data: tutors, isLoading, isError, refetch } = useQuery({ queryKey: ['tutors'], queryFn: async () => (await api.get('/tutors')).data as Tutor[] });
   const { data: departments } = useQuery({ queryKey: ['tutor-departments'], queryFn: async () => (await api.get('/tutors/departments')).data as Department[] });
   const create = useMutation({
     mutationFn: async () => (await api.post('/tutors', form)).data,
@@ -53,19 +53,25 @@ export function TutorsPage() {
     onError: (error: any) => toast.error(error.response?.data?.error || 'Could not deactivate tutor')
   });
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load tutors. Please try again.</p>
+      <button onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
   return <div className="space-y-6">
     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
       <div><h2 className="text-2xl font-bold">Department Tutors</h2><p className="text-sm text-gray-500 mt-1">Create tutors and assign each account to a department.</p></div>
       <button onClick={() => { setEditingTutor(null); setShowForm(v => !v); setForm({ name: '', username: '', email: '', phone: '', department_code: '', password: '' }); }} className="btn-primary inline-flex items-center gap-2"><UserPlus size={16}/> Add Tutor</button>
     </div>
     {(showForm || editingTutor) && <form className="card grid grid-cols-1 sm:grid-cols-2 gap-4" onSubmit={e => { e.preventDefault(); editingTutor ? update.mutate() : create.mutate(); }}>
-      <div className="sm:col-span-2 flex items-center justify-between"><h3 className="font-semibold">{editingTutor ? 'Edit Department Tutor' : 'Add Department Tutor'}</h3><button type="button" aria-label="Close form" onClick={() => setEditingTutor(null)} className="p-2 rounded-lg hover:bg-gray-100"><X size={18}/></button></div>
-      <div><label className="form-label">Full name *</label><input className="form-input" required value={form.name} onChange={e => setForm({...form, name:e.target.value})}/></div>
-      <div><label className="form-label">Username *</label><input className="form-input" required value={form.username} onChange={e => setForm({...form, username:e.target.value})} disabled={!!editingTutor}/>{editingTutor && <p className="text-xs text-gray-500 mt-1">Username cannot be changed here.</p>}</div>
-      <div><label className="form-label">Department *</label><select className="form-input bg-white" required value={form.department_code} onChange={e => setForm({...form, department_code:e.target.value})}><option value="">Select department</option>{departments?.map(d => <option key={d.code} value={d.code}>{d.name} ({d.code})</option>)}</select></div>
-      {!editingTutor && <div><label className="form-label">Temporary password</label><input className="form-input" type="password" minLength={8} placeholder="Leave blank for default" value={form.password} onChange={e => setForm({...form, password:e.target.value})}/><p className="text-xs text-gray-500 mt-1">At least 8 characters. Default password: Tutor@123. Password change is optional.</p></div>}
-      <div><label className="form-label">Email</label><input className="form-input" type="email" value={form.email} onChange={e => setForm({...form, email:e.target.value})}/></div>
-      <div><label className="form-label">Phone</label><input className="form-input" value={form.phone} onChange={e => setForm({...form, phone:e.target.value})}/></div>
+      <div className="sm:col-span-2 flex items-center justify-between"><h3 className="font-semibold">{editingTutor ? 'Edit Department Tutor' : 'Add Department Tutor'}</h3><button type="button" aria-label="Close form" onClick={() => { setShowForm(false); setEditingTutor(null); }} className="p-2 rounded-lg hover:bg-gray-100"><X size={18}/></button></div>
+      <div><label htmlFor="tutor-name" className="form-label">Full name *</label><input id="tutor-name" className="form-input" required value={form.name} onChange={e => setForm({...form, name:e.target.value})}/></div>
+      <div><label htmlFor="tutor-username" className="form-label">Username *</label><input id="tutor-username" className="form-input" required value={form.username} onChange={e => setForm({...form, username:e.target.value})} disabled={!!editingTutor}/>{editingTutor && <p className="text-xs text-gray-500 mt-1">Username cannot be changed here.</p>}</div>
+      <div><label htmlFor="tutor-dept" className="form-label">Department *</label><select id="tutor-dept" className="form-input bg-white" required value={form.department_code} onChange={e => setForm({...form, department_code:e.target.value})}><option value="">Select department</option>{departments?.map(d => <option key={d.code} value={d.code}>{d.name} ({d.code})</option>)}</select></div>
+      {!editingTutor && <div><label htmlFor="tutor-password" className="form-label">Temporary password</label><input id="tutor-password" className="form-input" type="password" minLength={12} placeholder="Leave blank to auto-generate" value={form.password} onChange={e => setForm({...form, password:e.target.value})}/><p className="text-xs text-gray-500 mt-1">Leave blank to generate a unique temporary password (or enter 12+ characters with upper, lower, and digit). Password change is required on first login.</p></div>}
+      <div><label htmlFor="tutor-email" className="form-label">Email</label><input id="tutor-email" className="form-input" type="email" value={form.email} onChange={e => setForm({...form, email:e.target.value})}/></div>
+      <div><label htmlFor="tutor-phone" className="form-label">Phone</label><input id="tutor-phone" className="form-input" value={form.phone} onChange={e => setForm({...form, phone:e.target.value})}/></div>
       <div className="sm:col-span-2 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => { setShowForm(false); setEditingTutor(null); }}>Cancel</button><button type="submit" className="btn-primary" disabled={create.isPending || update.isPending || !form.name.trim() || !form.username.trim() || !form.department_code}>{update.isPending ? 'Saving...' : create.isPending ? 'Creating...' : editingTutor ? 'Save Changes' : 'Create Tutor'}</button></div>
     </form>}
     <div className="card !p-0 overflow-hidden"><div className="table-container border-0 rounded-none"><table className="table"><thead><tr><th>Tutor</th><th>Username</th><th>Department</th><th>Contact</th><th>Status</th><th>Action</th></tr></thead><tbody>

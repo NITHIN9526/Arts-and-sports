@@ -3,9 +3,9 @@ import { useQuery } from '@tanstack/react-query';
 import api from '../../lib/api';
 import { useAuthStore } from '../../store/authStore';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
-import { exportToCSV } from '../../lib/utils';
-import { exportToExcel, exportToPDF } from '../../lib/exportUtils';
+import { exportToCSV, exportToExcel, exportToPDF } from '../../lib/exportUtils';
 import { Download, Printer, FileSpreadsheet, FileText, Search } from 'lucide-react';
+import toast from 'react-hot-toast';
 import { VirtualTableBody } from '../../components/ui/VirtualTableBody';
 
 const allReportTypes = [
@@ -31,7 +31,7 @@ export function ReportsPage() {
   const [activeTab, setActiveTab] = useState(availableReports[0]?.id || 'department-participation');
   const [search, setSearch] = useState('');
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['report', activeTab],
     queryFn: async () => (await api.get(`/reports/${activeTab}`)).data,
   });
@@ -57,16 +57,24 @@ export function ReportsPage() {
 
   const handleExportExcel = async () => {
     if (!filteredData.length) return;
-    await exportToExcel(filteredData, columns, `${activeTab}_report`);
+    try {
+      await exportToExcel(filteredData, columns, `${activeTab}_report`);
+    } catch {
+      toast.error('Failed to export Excel report');
+    }
   };
 
-  const handleExportPDF = () => {
+  const handleExportPDF = async () => {
     if (!filteredData.length) return;
-    exportToPDF(filteredData, columns, `${activeTab}_report`, activeTitle, search ? `Search: ${search}` : '');
+    try {
+      await exportToPDF(filteredData, columns, `${activeTab}_report`, activeTitle, search ? `Search: ${search}` : '');
+    } catch {
+      toast.error('Failed to export PDF report');
+    }
   };
 
   const handleExportCSV = () => {
-    if (filteredData.length) exportToCSV(filteredData, `${activeTab}_report.csv`);
+    if (filteredData.length) exportToCSV(filteredData, columns, `${activeTab}_report`);
   };
 
   return (
@@ -101,14 +109,20 @@ export function ReportsPage() {
 
       <div className="card !p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="relative max-w-sm w-full">
-          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder={`Filter ${activeTitle.toLowerCase()}...`} className="form-input pl-9" />
+          <label htmlFor="report-filter-search" className="sr-only">Filter report records</label>
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+          <input id="report-filter-search" value={search} onChange={e => setSearch(e.target.value)} placeholder={`Filter ${activeTitle.toLowerCase()}...`} className="form-input pl-9" />
         </div>
         <span className="text-xs font-medium text-gray-500">{filteredData.length} record(s)</span>
       </div>
 
       <div className="card !p-0">
-        {isLoading ? <LoadingSpinner /> : (
+        {isLoading ? <LoadingSpinner /> : isError ? (
+          <div className="text-center py-8 space-y-3">
+            <p className="text-red-600 font-medium">Failed to load report data.</p>
+            <button type="button" onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+          </div>
+        ) : (
           <div className="table-container border-0 rounded-none print:shadow-none print:border-none">
             <table className="table print:text-xs">
               <thead>

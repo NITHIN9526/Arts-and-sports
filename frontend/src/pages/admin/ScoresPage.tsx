@@ -22,15 +22,23 @@ export function ScoresPage() {
   const eventList: Event[] = useMemo(() => (Array.isArray(events) ? events : []), [events]);
   // The API returns the participant score rows directly as an array, not { matrix: [...] }.
   const scoreRows: ScoreEntry[] = useMemo(() => (Array.isArray(scores) ? scores : []), [scores]);
-  const judges = scoreRows[0]?.judge_scores ?? [];
+  const judges = useMemo(() => {
+    const map = new Map<number, ScoreEntry['judge_scores'][number]>();
+    for (const row of scoreRows) {
+      for (const js of row.judge_scores || []) {
+        if (!map.has(js.judge_id)) map.set(js.judge_id, js);
+      }
+    }
+    return Array.from(map.values());
+  }, [scoreRows]);
 
   return (
     <div className="space-y-6">
       <h2 className="text-2xl font-bold">Scores Overview</h2>
       <div className="card p-4">
-        <label className="form-label">Select Event</label>
+        <label htmlFor="admin-scores-event" className="form-label">Select Event</label>
         {eventsLoading ? <LoadingSpinner /> : (
-          <select value={selectedEvent} onChange={e => setSelectedEvent(e.target.value)} className="form-input max-w-md">
+          <select id="admin-scores-event" value={selectedEvent} onChange={e => setSelectedEvent(e.target.value)} className="form-input max-w-md">
             <option value="">-- Choose Event --</option>
             {eventList.map(e => <option key={e.id} value={e.id}>{e.name}</option>)}
           </select>
@@ -72,7 +80,7 @@ export function ScoresPage() {
                           );
                         })}
                         <td className="bg-indigo-50/50 font-bold text-indigo-600">
-                          {row.avg_score !== null ? row.avg_score.toFixed(2) : '-'}
+                          {row.avg_score != null ? Number(row.avg_score).toFixed(2) : '-'}
                         </td>
                       </tr>
                     );

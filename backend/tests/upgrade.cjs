@@ -39,6 +39,15 @@ test('department sports teams, PRN invites, tournaments, event registrations, no
     return r.data.token;
   }
 
+  async function completePasswordChange(token, currentPassword, newPassword = 'TutorTest@12345') {
+    const r = await request('/auth/change-password', 'POST', {
+      currentPassword,
+      newPassword,
+    }, token);
+    assert.equal(r.status, 200, `Password change failed: ${JSON.stringify(r.data)}`);
+    return token;
+  }
+
   const admin = await login('admin1', 'Admin@123');
   const sa = await login('superadmin', 'Admin@123');
   const judge1 = await login('judge1', 'Judge@123');
@@ -47,7 +56,7 @@ test('department sports teams, PRN invites, tournaments, event registrations, no
 
   const tCheRes = await request('/tutors', 'POST', { name: 'CHE Tutor', username: 'tutor_che', department_code: 'CHE' }, admin);
   assert.equal(tCheRes.status, 201);
-  const tutorChe = await login('tutor_che', 'Tutor@123');
+  const tutorChe = await completePasswordChange(await login('tutor_che', tCheRes.data.temporary_password), tCheRes.data.temporary_password);
 
   const createStu = async (name, prn, dept, sem = 1) => {
     const r = await request('/students', 'POST', { name, prn, class_course: dept, semester: sem, gender: 'male' }, admin);
@@ -62,11 +71,11 @@ test('department sports teams, PRN invites, tournaments, event registrations, no
   await createStu('CE Player Two', 'PRNCE002', 'CE');
   const sMe1 = await createStu('ME Captain', 'PRNME001', 'ME');
 
-  const tokChe1 = await login(s1.username, '123');
-  const tokChe2 = await login(s2.username, '123');
-  const tokChe3 = await login(s3.username, '123');
-  const tokCe1 = await login(sCe1.username, '123');
-  const tokMe1 = await login(sMe1.username, '123');
+  const tokChe1 = await completePasswordChange(await login(s1.username, s1.temporary_password), s1.temporary_password, 'StudentTest@12345');
+  const tokChe2 = await completePasswordChange(await login(s2.username, s2.temporary_password), s2.temporary_password, 'StudentTest@12345');
+  const tokChe3 = await completePasswordChange(await login(s3.username, s3.temporary_password), s3.temporary_password, 'StudentTest@12345');
+  const tokCe1 = await completePasswordChange(await login(sCe1.username, sCe1.temporary_password), sCe1.temporary_password, 'StudentTest@12345');
+  const tokMe1 = await completePasswordChange(await login(sMe1.username, sMe1.temporary_password), sMe1.temporary_password, 'StudentTest@12345');
 
   const teamCheRes = await request('/teams', 'POST', { name: 'CHE United', sport: 'Football', max_members: 2, allow_member_leave: true }, tokChe1);
   assert.equal(teamCheRes.status, 201, JSON.stringify(teamCheRes.data));
@@ -178,10 +187,9 @@ test('department sports teams, PRN invites, tournaments, event registrations, no
   const evId = evRes.data.id;
 
   assert.equal((await request(`/registrations/event/${evId}`, 'POST', {}, tokChe1)).status, 201);
-  assert.equal((await request(`/registrations/event/${evId}/student/${s1.id}`, 'PUT', { approval_status: 'approved' }, admin)).status, 200);
   const myRegs = await request('/registrations/me', 'GET', undefined, tokChe1);
   assert.equal(myRegs.status, 200);
-  assert.ok(myRegs.data.some((r) => r.event_id === evId && r.approval_status === 'approved'));
+  assert.ok(myRegs.data.some((r) => r.event_id === evId && r.status === 'registered' && r.approval_status === 'approved'));
 
   assert.equal((await request('/attendance/my-passes', 'GET', undefined, tokChe1)).status, 404);
   assert.equal((await request('/attendance', 'GET', undefined, admin)).status, 404);

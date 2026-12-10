@@ -341,17 +341,29 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
 
 router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid tournament ID' });
   try {
     const t = await prisma.tournament.findUnique({ where: { id } });
     if (!t) return res.status(404).json({ error: 'Tournament not found' });
 
     const { name, start_date, end_date, venue, status, max_teams, department_scope } = req.body || {};
+    const nextMaxTeams = max_teams !== undefined ? Number(max_teams) : t.max_teams;
+    if (!Number.isInteger(nextMaxTeams) || nextMaxTeams < 2 || nextMaxTeams > 128) {
+      return res.status(400).json({ error: 'max_teams must be an integer between 2 and 128' });
+    }
+    const registeredCount = await prisma.tournamentTeam.count({ where: { tournament_id: t.id, status: 'registered' } });
+    if (nextMaxTeams < registeredCount) {
+      return res.status(409).json({ error: `Cannot reduce max_teams below currently registered teams (${registeredCount})` });
+    }
     const nextStatus = ['draft', 'registration_open', 'ongoing', 'completed', 'cancelled'].includes(status) ? status : t.status;
+    const normalizedScope = Array.isArray(department_scope)
+      ? department_scope.map((s: any) => String(s).trim().toUpperCase()).filter(Boolean)
+      : [];
     const nextScope =
       department_scope === undefined
         ? t.department_scope
-        : Array.isArray(department_scope) && department_scope.length > 0
-          ? JSON.stringify(department_scope)
+        : normalizedScope.length > 0
+          ? JSON.stringify(normalizedScope)
           : null;
 
     const updated = await prisma.tournament.update({
@@ -362,11 +374,12 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
         end_date: end_date !== undefined ? parseOptionalDate(end_date) : t.end_date,
         venue: venue !== undefined ? (venue || null) : t.venue,
         status: nextStatus,
-        max_teams: max_teams !== undefined ? Number(max_teams) : t.max_teams,
+        max_teams: nextMaxTeams,
         department_scope: nextScope,
       },
     });
 
+    invalidateCachePrefix('points:');
     await logAction(req.user.id, 'UPDATE', 'tournaments', String(t.id), `Updated tournament ${t.name}`);
     res.json(await hydrateTournament(updated));
   } catch (e: any) {
@@ -376,10 +389,12 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
 
 router.delete('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid tournament ID' });
   try {
     const t = await prisma.tournament.findUnique({ where: { id } });
     if (!t) return res.status(404).json({ error: 'Tournament not found' });
     await prisma.tournament.update({ where: { id: t.id }, data: { status: 'cancelled' } });
+    invalidateCachePrefix('points:');
     await logAction(req.user.id, 'CANCEL', 'tournaments', String(t.id), `Cancelled tournament ${t.name}`);
     res.json({ success: true });
   } catch (e: any) {
@@ -390,6 +405,7 @@ router.delete('/:id', authenticateToken, requireAdmin, async (req: any, res) => 
 router.post('/:id/teams', authenticateToken, async (req: any, res) => {
   const id = Number(req.params.id);
   const teamId = Number(req.body?.team_id ?? req.body?.teamId);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid tournament ID' });
   if (!Number.isInteger(teamId) || teamId <= 0) return res.status(400).json({ error: 'Valid team_id is required' });
 
   try {
@@ -428,24 +444,34 @@ router.post('/:id/teams', authenticateToken, async (req: any, res) => {
       return res.status(400).json({ error: `Department ${team.department_code} is not permitted in this tournament` });
     }
 
-    const count = await prisma.tournamentTeam.count({ where: { tournament_id: tournament.id, status: 'registered' } });
-    if (count >= tournament.max_teams) {
-      return res.status(409).json({ error: 'Tournament has reached maximum team capacity' });
-    }
+    const regOutcome = await prisma.$transaction(async (tx) => {
+      const existing = await tx.tournamentTeam.findUnique({
+        where: { tournament_id_team_id: { tournament_id: tournament.id, team_id: team.id } },
+      });
+      if (existing && existing.status === 'registered') {
+        return { errorStatus: 409, error: 'Team is already registered in this tournament' } as const;
+      }
 
-    const existing = await prisma.tournamentTeam.findUnique({
-      where: { tournament_id_team_id: { tournament_id: tournament.id, team_id: team.id } },
+      const count = await tx.tournamentTeam.count({ where: { tournament_id: tournament.id, status: 'registered' } });
+      if (count >= tournament.max_teams) {
+        return { errorStatus: 409, error: 'Tournament has reached maximum team capacity' } as const;
+      }
+
+      if (existing) {
+        await tx.tournamentTeam.update({
+          where: { id: existing.id },
+          data: { status: 'registered', seed: count + 1, registered_at: new Date() },
+        });
+      } else {
+        await tx.tournamentTeam.create({
+          data: { tournament_id: tournament.id, team_id: team.id, seed: count + 1, status: 'registered' },
+        });
+      }
+      return { errorStatus: null } as const;
     });
-    if (existing) {
-      if (existing.status === 'registered') return res.status(409).json({ error: 'Team is already registered in this tournament' });
-      await prisma.tournamentTeam.update({
-        where: { id: existing.id },
-        data: { status: 'registered', seed: count + 1, registered_at: new Date() },
-      });
-    } else {
-      await prisma.tournamentTeam.create({
-        data: { tournament_id: tournament.id, team_id: team.id, seed: count + 1, status: 'registered' },
-      });
+
+    if (regOutcome.errorStatus) {
+      return res.status(regOutcome.errorStatus).json({ error: regOutcome.error });
     }
 
     await logAction(req.user.id, 'REGISTER', 'tournament_teams', `${tournament.id}-${team.id}`, `Registered team ${team.name} in ${tournament.name}`);
@@ -458,6 +484,9 @@ router.post('/:id/teams', authenticateToken, async (req: any, res) => {
 router.delete('/:id/teams/:teamId', authenticateToken, async (req: any, res) => {
   const id = Number(req.params.id);
   const teamId = Number(req.params.teamId);
+  if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(teamId) || teamId <= 0) {
+    return res.status(400).json({ error: 'Invalid tournament or team ID' });
+  }
   try {
     const tournament = await prisma.tournament.findUnique({ where: { id } });
     if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
@@ -490,6 +519,7 @@ router.delete('/:id/teams/:teamId', authenticateToken, async (req: any, res) => 
 
 router.post('/:id/generate-fixtures', authenticateToken, requireAdmin, async (req: any, res) => {
   const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Invalid tournament ID' });
   try {
     const tournament = await prisma.tournament.findUnique({ where: { id } });
     if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
@@ -646,10 +676,45 @@ router.post('/:id/generate-fixtures', authenticateToken, requireAdmin, async (re
   }
 });
 
+async function completeLeagueIfFinished(tx: any, tournamentId: number) {
+  const remaining = await tx.tournamentMatch.count({
+    where: { tournament_id: tournamentId, status: { notIn: ['completed', 'bye', 'cancelled'] } },
+  });
+  if (remaining === 0) {
+    const standingsRows = await tx.tournamentTeam.findMany({
+      where: { tournament_id: tournamentId, status: 'registered' },
+      select: { team_id: true, points: true, goals_for: true, goals_against: true, wins: true },
+    });
+    standingsRows.sort(
+      (x: any, y: any) =>
+        y.points - x.points ||
+        y.goals_for - y.goals_against - (x.goals_for - x.goals_against) ||
+        y.goals_for - x.goals_for ||
+        y.wins - x.wins
+    );
+    await tx.tournament.update({
+      where: { id: tournamentId },
+      data: {
+        winner_team_id: standingsRows[0]?.team_id || null,
+        runner_up_team_id: standingsRows[1]?.team_id || null,
+        status: 'completed',
+      },
+    });
+  }
+}
+
 router.put('/:id/matches/:matchId', authenticateToken, requireAdmin, async (req: any, res) => {
   const tournamentId = Number(req.params.id);
   const matchId = Number(req.params.matchId);
+  if (!Number.isInteger(tournamentId) || tournamentId <= 0 || !Number.isInteger(matchId) || matchId <= 0) {
+    return res.status(400).json({ error: 'Invalid tournament or match ID' });
+  }
   try {
+    const tournament = await prisma.tournament.findUnique({ where: { id: tournamentId }, select: { id: true, format: true, status: true } });
+    if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+    if (tournament.status === 'cancelled' || tournament.status === 'completed') {
+      return res.status(409).json({ error: 'Cannot edit matches in a completed or cancelled tournament' });
+    }
     const match = await prisma.tournamentMatch.findFirst({ where: { id: matchId, tournament_id: tournamentId } });
     if (!match) return res.status(404).json({ error: 'Match not found' });
     if (match.status === 'completed' || match.status === 'bye') {
@@ -675,16 +740,21 @@ router.put('/:id/matches/:matchId', authenticateToken, requireAdmin, async (req:
     }
 
     const nextStatus = ['scheduled', 'live', 'cancelled'].includes(status) ? status : match.status;
-    await prisma.tournamentMatch.update({
-      where: { id: match.id },
-      data: {
-        match_date: match_date !== undefined ? parseOptionalDate(match_date) : match.match_date,
-        match_time: match_time !== undefined ? match_time || null : match.match_time,
-        venue: venue !== undefined ? venue?.trim() || null : match.venue,
-        official_id: resolvedOfficialId,
-        official_name: resolvedOfficialName,
-        status: nextStatus,
-      },
+    await prisma.$transaction(async (tx) => {
+      await tx.tournamentMatch.update({
+        where: { id: match.id },
+        data: {
+          match_date: match_date !== undefined ? parseOptionalDate(match_date) : match.match_date,
+          match_time: match_time !== undefined ? match_time || null : match.match_time,
+          venue: venue !== undefined ? venue?.trim() || null : match.venue,
+          official_id: resolvedOfficialId,
+          official_name: resolvedOfficialName,
+          status: nextStatus,
+        },
+      });
+      if (tournament.format === 'league' && nextStatus === 'cancelled') {
+        await completeLeagueIfFinished(tx, tournament.id);
+      }
     });
 
     const userIds = [
@@ -711,9 +781,15 @@ router.put('/:id/matches/:matchId', authenticateToken, requireAdmin, async (req:
 router.post('/:id/matches/:matchId/result', authenticateToken, async (req: any, res) => {
   const tournamentId = Number(req.params.id);
   const matchId = Number(req.params.matchId);
+  if (!Number.isInteger(tournamentId) || tournamentId <= 0 || !Number.isInteger(matchId) || matchId <= 0) {
+    return res.status(400).json({ error: 'Invalid tournament or match ID' });
+  }
   try {
     const tournament = await prisma.tournament.findUnique({ where: { id: tournamentId } });
     if (!tournament) return res.status(404).json({ error: 'Tournament not found' });
+    if (tournament.status === 'cancelled' || tournament.status === 'completed') {
+      return res.status(409).json({ error: 'Cannot record results for a completed or cancelled tournament' });
+    }
 
     const match = await prisma.tournamentMatch.findFirst({ where: { id: matchId, tournament_id: tournamentId } });
     if (!match) return res.status(404).json({ error: 'Match not found' });
@@ -757,6 +833,18 @@ router.post('/:id/matches/:matchId/result', authenticateToken, async (req: any, 
       isDraw = true;
     }
 
+    if (tournament.format === 'knockout' && match.status === 'completed' && match.next_match_id && match.winner_team_id !== winnerTeamId) {
+      const downstream = await prisma.tournamentMatch.findUnique({
+        where: { id: match.next_match_id },
+        select: { status: true },
+      });
+      if (downstream && downstream.status !== 'scheduled') {
+        return res.status(409).json({
+          error: 'Cannot change knockout winner because the next-round match has already started or completed',
+        });
+      }
+    }
+
     await prisma.$transaction(async (tx) => {
       await tx.tournamentMatch.update({
         where: { id: match.id },
@@ -779,30 +867,7 @@ router.post('/:id/matches/:matchId/result', authenticateToken, async (req: any, 
           });
         }
       } else {
-        const remaining = await tx.tournamentMatch.count({
-          where: { tournament_id: tournament.id, status: { notIn: ['completed', 'bye', 'cancelled'] } },
-        });
-        if (remaining === 0) {
-          const standingsRows = await tx.tournamentTeam.findMany({
-            where: { tournament_id: tournament.id, status: 'registered' },
-            select: { team_id: true, points: true, goals_for: true, goals_against: true, wins: true },
-          });
-          standingsRows.sort(
-            (x, y) =>
-              y.points - x.points ||
-              y.goals_for - y.goals_against - (x.goals_for - x.goals_against) ||
-              y.goals_for - x.goals_for ||
-              y.wins - x.wins
-          );
-          await tx.tournament.update({
-            where: { id: tournament.id },
-            data: {
-              winner_team_id: standingsRows[0]?.team_id || null,
-              runner_up_team_id: standingsRows[1]?.team_id || null,
-              status: 'completed',
-            },
-          });
-        }
+        await completeLeagueIfFinished(tx, tournament.id);
       }
 
       await logAction(req.user.id, 'RESULT', 'tournament_matches', String(match.id), `Recorded match result ${scoreA}-${scoreB}`, tx);

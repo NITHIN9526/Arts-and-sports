@@ -75,14 +75,14 @@ export function TournamentsPage() {
     queryFn: async () => (await api.get('/teams/sports')).data,
   });
 
-  const { data: listRes, isLoading } = useQuery({
+  const { data: listRes, isLoading, isError, refetch } = useQuery({
     queryKey: ['tournaments-list', page, search, sportFilter, statusFilter],
     queryFn: async () => (await api.get('/tournaments', {
       params: { page, limit: 12, search: search || undefined, sport: sportFilter || undefined, status: statusFilter || undefined }
     })).data,
   });
 
-  const { data: detail, isLoading: detailLoading } = useQuery({
+  const { data: detail, isLoading: detailLoading, isError: detailError, refetch: refetchDetail } = useQuery({
     queryKey: ['tournament-detail', selectedId],
     queryFn: async () => (await api.get(`/tournaments/${selectedId}`)).data as Tournament,
     enabled: selectedId !== null,
@@ -206,9 +206,19 @@ export function TournamentsPage() {
   const sportsList: string[] = meta?.sports || ['Football', 'Cricket', 'Volleyball', 'Basketball', 'Badminton'];
   const tournaments: Tournament[] = listRes?.data || [];
   const total: number = listRes?.total || 0;
+  const assignedMatchIds = new Set((judgeMatches || []).map((jm: TournamentMatch) => jm.id));
 
   // Detail View
   if (selectedId !== null) {
+    if (detailError) return (
+      <div className="card text-center py-8 space-y-3">
+        <p className="text-red-600 font-medium">Failed to load tournament details.</p>
+        <div className="flex justify-center gap-2">
+          <button onClick={() => setSelectedId(null)} className="btn-secondary btn-sm">Back</button>
+          <button onClick={() => refetchDetail()} className="btn-primary btn-sm">Retry</button>
+        </div>
+      </div>
+    );
     if (detailLoading || !detail) return <LoadingSpinner />;
 
     const hasFixtures = (detail.matches?.length ?? 0) > 0;
@@ -328,7 +338,7 @@ export function TournamentsPage() {
                             <span className="inline-flex items-center gap-1"><MapPin size={12} /> {m.venue || 'Venue TBD'}</span>
                             <span>Official: <strong>{m.resolved_official_name || 'Unassigned'}</strong></span>
                           </div>
-                          {(isAdmin || isJudge) && (
+                          {(isAdmin || (isJudge && m.team_a_id && m.team_b_id && assignedMatchIds.has(m.id))) && (
                             <div className="flex flex-wrap gap-2 pt-2 border-t border-gray-100">
                               {isAdmin && (
                                 <button
@@ -346,7 +356,7 @@ export function TournamentsPage() {
                                   <Edit3 size={13} /> Schedule / Official
                                 </button>
                               )}
-                              {m.team_a_id && m.team_b_id && (
+                              {m.team_a_id && m.team_b_id && (isAdmin || (isJudge && assignedMatchIds.has(m.id))) && (
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -449,7 +459,7 @@ export function TournamentsPage() {
                       <td><span className="badge badge-blue">{t.department_code}</span></td>
                       <td>{t.captain_name}</td>
                       <td>
-                        {!hasFixtures && (isAdmin || isTutor || isStudent) && (
+                        {!hasFixtures && (isAdmin || ((isTutor || isStudent) && t.department_code === user?.departmentCode)) && (
                           <button type="button" onClick={() => withdrawMut.mutate(t.team_id)} className="text-xs text-red-600 hover:underline">
                             Withdraw
                           </button>
@@ -631,25 +641,39 @@ export function TournamentsPage() {
 
       <div className="card !p-4">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="relative">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input value={search} onChange={e => { setPage(1); setSearch(e.target.value); }} placeholder="Search tournaments..." className="form-input pl-9" />
+          <div>
+            <label htmlFor="tournaments-search" className="block text-xs font-semibold text-gray-600 mb-1">Search Tournaments</label>
+            <div className="relative">
+              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+              <input id="tournaments-search" value={search} onChange={e => { setPage(1); setSearch(e.target.value); }} placeholder="Search tournaments..." className="form-input pl-9" />
+            </div>
           </div>
-          <select value={sportFilter} onChange={e => { setPage(1); setSportFilter(e.target.value); }} className="form-input">
-            <option value="">All Sports</option>
-            {sportsList.map(s => <option key={s} value={s}>{s}</option>)}
-          </select>
-          <select value={statusFilter} onChange={e => { setPage(1); setStatusFilter(e.target.value); }} className="form-input">
-            <option value="">Active Statuses</option>
-            <option value="registration_open">Registration Open</option>
-            <option value="ongoing">Ongoing</option>
-            <option value="completed">Completed</option>
-          </select>
+          <div>
+            <label htmlFor="tournaments-sport" className="block text-xs font-semibold text-gray-600 mb-1">Sport</label>
+            <select id="tournaments-sport" value={sportFilter} onChange={e => { setPage(1); setSportFilter(e.target.value); }} className="form-input">
+              <option value="">All Sports</option>
+              {sportsList.map(s => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="tournaments-status" className="block text-xs font-semibold text-gray-600 mb-1">Status</label>
+            <select id="tournaments-status" value={statusFilter} onChange={e => { setPage(1); setStatusFilter(e.target.value); }} className="form-input">
+              <option value="">Active Statuses</option>
+              <option value="registration_open">Registration Open</option>
+              <option value="ongoing">Ongoing</option>
+              <option value="completed">Completed</option>
+            </select>
+          </div>
         </div>
       </div>
 
       {isLoading ? (
         <LoadingSpinner />
+      ) : isError ? (
+        <div className="card text-center py-8 space-y-3">
+          <p className="text-red-600 font-medium">Failed to load tournaments. Please try again.</p>
+          <button onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+        </div>
       ) : tournaments.length === 0 ? (
         <div className="card">
           <EmptyState icon={Trophy} title="No tournaments found" description="Create a sports tournament to organize knockout or league competitions." />
@@ -658,7 +682,14 @@ export function TournamentsPage() {
         <>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {tournaments.map(t => (
-              <div key={t.id} onClick={() => setSelectedId(t.id)} className="card cursor-pointer hover:border-indigo-300 transition-colors flex flex-col justify-between gap-4">
+              <div
+                key={t.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => setSelectedId(t.id)}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedId(t.id); } }}
+                className="card cursor-pointer hover:border-indigo-300 transition-colors flex flex-col justify-between gap-4"
+              >
                 <div>
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="font-bold text-lg text-gray-900">{t.name}</h3>

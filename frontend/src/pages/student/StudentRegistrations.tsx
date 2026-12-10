@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../lib/api';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { Registration, GroupInvitation, GroupRegistration, GroupMember } from '../../types';
 import toast from 'react-hot-toast';
-import { Users, CheckCircle, XCircle, Clock, Ban } from 'lucide-react';
+import { Users, CheckCircle, XCircle, Clock, Ban, AlertTriangle } from 'lucide-react';
 
 const ACTIVE_STATUSES = ['registered', 'confirmed', 'pending_group', 'withdrawal_pending'];
 const CANCELLED_STATUSES = ['withdrawn', 'cancelled'];
@@ -29,8 +30,9 @@ const statusClass: Record<string, string> = {
 
 export function StudentRegistrations() {
   const queryClient = useQueryClient();
+  const [withdrawTarget, setWithdrawTarget] = useState<Registration | null>(null);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['my-registrations'],
     queryFn: async () => (await api.get('/registrations/me')).data as Registration[]
   });
@@ -49,6 +51,7 @@ export function StudentRegistrations() {
     mutationFn: (id: number) => api.delete(`/registrations/event/${id}`),
     onSuccess: () => {
       toast.success('Withdrawal request submitted');
+      setWithdrawTarget(null);
       queryClient.invalidateQueries({ queryKey: ['my-registrations'] });
       queryClient.invalidateQueries({ queryKey: ['student-events'] });
     },
@@ -62,12 +65,23 @@ export function StudentRegistrations() {
       toast.success(vars.action === 'accept' ? 'Invitation accepted! 🎉' : 'Invitation declined.');
       queryClient.invalidateQueries({ queryKey: ['my-invitations'] });
       queryClient.invalidateQueries({ queryKey: ['my-registrations'] });
+      queryClient.invalidateQueries({ queryKey: ['my-groups'] });
       queryClient.invalidateQueries({ queryKey: ['student-events'] });
+      queryClient.invalidateQueries({ queryKey: ['student-dashboard'] });
     },
     onError: (err: any) => toast.error(err.response?.data?.error || 'Failed to respond')
   });
 
   if (isLoading || invLoading || myGroupsLoading) return <LoadingSpinner />;
+  if (isError) {
+    return (
+      <div className="card text-center py-12 space-y-3">
+        <AlertTriangle className="mx-auto text-red-500" size={32} />
+        <p className="font-semibold text-gray-900">Failed to load your registrations</p>
+        <button type="button" onClick={() => refetch()} className="btn-primary btn-sm">Retry</button>
+      </div>
+    );
+  }
 
   const pendingInvitations = invitations?.filter(i => i.status === 'pending') || [];
   const activeRegs = data?.filter(r => ACTIVE_STATUSES.includes(r.status)) || [];
@@ -186,9 +200,46 @@ export function StudentRegistrations() {
 
       {/* ── Active Registrations ── */}
       <div>
-        <h3 className="font-semibold text-gray-700 mb-3">Active Registrations {activeRegs.length > 0 && <span className="ml-1 text-sm text-gray-400">({activeRegs.length})</span>}</h3>
+        <h3 className="font-semibold text-gray-700 mb-3">My Event Registrations {activeRegs.length > 0 && <span className="ml-1 text-sm text-gray-400">({activeRegs.length})</span>}</h3>
         <div className="card !p-0">
-          <div className="table-container touch-scroll border-0 rounded-none">
+          {/* Mobile card layout */}
+          <div className="md:hidden divide-y divide-gray-100">
+            {activeRegs.map((r: Registration) => (
+              <article key={r.id} className="p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-bold text-gray-900">{r.team_name ? `${r.team_name} (${r.event_name})` : r.event_name}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">{r.category_name} · {r.registered_at ? new Date(r.registered_at).toLocaleDateString() : '-'}</p>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className={`badge ${statusClass[r.status] || 'badge-gray'}`}>{statusLabel[r.status] || r.status}</span>
+                  {r.status === 'registered' && (
+                    <button
+                      type="button"
+                      onClick={() => setWithdrawTarget(r)}
+                      disabled={withdrawMut.isPending}
+                      className="btn-sm btn-danger disabled:opacity-50"
+                    >
+                      Request Withdrawal
+                    </button>
+                  )}
+                </div>
+                {r.status === 'withdrawal_pending' && (
+                  <p className="text-xs text-amber-600 font-medium italic">Awaiting admin approval for withdrawal</p>
+                )}
+                {r.status === 'pending_group' && (
+                  <p className="text-xs text-violet-600 font-medium italic flex items-center gap-1"><Users size={11} /> Waiting for group members</p>
+                )}
+              </article>
+            ))}
+            {!activeRegs.length && (
+              <p className="text-center py-8 text-sm text-gray-400">You have no event registrations yet.</p>
+            )}
+          </div>
+
+          {/* Desktop table layout */}
+          <div className="hidden md:block table-container touch-scroll border-0 rounded-none">
             <table className="table">
               <thead>
                 <tr><th>Event</th><th>Category</th><th>Date</th><th>Status</th><th>Actions</th></tr>
@@ -200,16 +251,15 @@ export function StudentRegistrations() {
                     <td><span className="badge badge-gray">{r.category_name}</span></td>
                     <td className="text-sm text-gray-500">{r.registered_at ? new Date(r.registered_at).toLocaleDateString() : '-'}</td>
                     <td>
-                      <span className={`badge ${statusClass[r.status] || 'badge-gray'}`}>
-                        {statusLabel[r.status] || r.status}
-                      </span>
+                      <span className={`badge ${statusClass[r.status] || 'badge-gray'}`}>{statusLabel[r.status] || r.status}</span>
                     </td>
                     <td>
                       {r.status === 'registered' && (
                         <button
-                          onClick={() => { if (window.confirm(`Request withdrawal from "${r.event_name}"? An admin must approve.`)) withdrawMut.mutate(r.event_id); }}
+                          type="button"
+                          onClick={() => setWithdrawTarget(r)}
                           disabled={withdrawMut.isPending}
-                          className="btn-sm btn-danger">
+                          className="btn-sm btn-danger disabled:opacity-50">
                           Request Withdrawal
                         </button>
                       )}
@@ -230,6 +280,19 @@ export function StudentRegistrations() {
           </div>
         </div>
       </div>
+
+      {withdrawTarget && (
+        <ConfirmDialog
+          isOpen={!!withdrawTarget}
+          onClose={() => { if (!withdrawMut.isPending) setWithdrawTarget(null); }}
+          onConfirm={() => withdrawMut.mutate(withdrawTarget.event_id)}
+          title="Request Withdrawal"
+          message={`Request withdrawal from "${withdrawTarget.event_name}"? An administrator will need to approve it.`}
+          confirmLabel="Request Withdrawal"
+          variant="danger"
+          isLoading={withdrawMut.isPending}
+        />
+      )}
 
       {/* ── Cancelled / Withdrawn History ── */}
       {cancelledRegs.length > 0 && (

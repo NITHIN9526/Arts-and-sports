@@ -1,5 +1,24 @@
 import { create } from 'zustand';
 import { User } from '../types';
+import { queryClient } from '../lib/queryClient';
+
+const VALID_ROLES = new Set(['superadmin', 'admin', 'judge', 'student', 'tutor']);
+
+function isTokenExpired(token: string | null): boolean {
+  if (!token) return true;
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return true;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64));
+    if (typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now()) {
+      return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
 
 interface AuthState {
   user: User | null;
@@ -10,20 +29,38 @@ interface AuthState {
   updateUser: (user: Partial<User>) => void;
 }
 
-const savedToken = localStorage.getItem('token');
+const rawToken = localStorage.getItem('token');
 let savedUser: User | null = null;
-try { savedUser = JSON.parse(localStorage.getItem('user') || 'null'); } catch { localStorage.removeItem('user'); localStorage.removeItem('token'); }
+let savedToken: string | null = isTokenExpired(rawToken) ? null : rawToken;
+try {
+  const parsed = JSON.parse(localStorage.getItem('user') || 'null');
+  if (parsed && typeof parsed === 'object' && parsed.id && VALID_ROLES.has(parsed.role) && savedToken) {
+    savedUser = parsed;
+  } else {
+    savedUser = null;
+    savedToken = null;
+    localStorage.removeItem('user');
+    localStorage.removeItem('token');
+  }
+} catch {
+  savedUser = null;
+  savedToken = null;
+  localStorage.removeItem('user');
+  localStorage.removeItem('token');
+}
 
 export const useAuthStore = create<AuthState>((set) => ({
   token: savedToken,
   user: savedUser,
-  isAuthenticated: !!savedToken,
+  isAuthenticated: Boolean(savedToken && savedUser),
   login: (token, user) => {
+    queryClient.clear();
     localStorage.setItem('token', token);
     localStorage.setItem('user', JSON.stringify(user));
     set({ token, user, isAuthenticated: true });
   },
   logout: () => {
+    queryClient.clear();
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     set({ token: null, user: null, isAuthenticated: false });
@@ -35,4 +72,3 @@ export const useAuthStore = create<AuthState>((set) => ({
     return { user };
   })
 }));
-

@@ -23,9 +23,11 @@ router.get('/students', authenticateToken, requireAdmin, async (req, res) => {
        FROM students s
        LEFT JOIN results r ON r.student_id = s.id AND r.finalized = true
        LEFT JOIN (
-         SELECT student_id, COUNT(*)::int AS event_count
-         FROM event_registrations
-         GROUP BY student_id
+         SELECT er.student_id, COUNT(*)::int AS event_count
+         FROM event_registrations er
+         JOIN events e ON e.id = er.event_id
+         WHERE er.status NOT IN ('withdrawn', 'cancelled') AND e.is_active = true
+         GROUP BY er.student_id
        ) er_counts ON er_counts.student_id = s.id
        GROUP BY s.id, s.student_id, s.prn, s.name, s.chest_number, s.department_code, s.semester, er_counts.event_count
        ORDER BY total_points DESC`
@@ -57,6 +59,7 @@ router.get('/events', authenticateToken, requireAdmin, async (req, res) => {
        LEFT JOIN (
          SELECT event_id, COUNT(*)::int AS participant_count
          FROM event_registrations
+         WHERE status IN ('registered','confirmed','pending_group')
          GROUP BY event_id
        ) er_counts ON er_counts.event_id = e.id`
     );
@@ -92,6 +95,9 @@ router.get('/results', authenticateToken, requireAdmin, async (_req, res) => {
 });
 
 router.get('/points', authenticateToken, requireStudentManager, async (req: any, res) => {
+  if (req.user.role === 'tutor' && !req.user.departmentCode) {
+    return res.status(403).json({ error: 'Tutor department is not configured' });
+  }
   const dept =
     req.user.role === 'tutor'
       ? req.user.departmentCode
@@ -101,7 +107,7 @@ router.get('/points', authenticateToken, requireStudentManager, async (req: any,
 
   try {
     const params: any[] = [];
-    let where = 'WHERE 1=1';
+    let where = 'WHERE u.is_active = true';
     if (dept) {
       params.push(dept);
       where += ` AND s.department_code = $${params.length}`;
@@ -115,16 +121,24 @@ router.get('/points', authenticateToken, requireStudentManager, async (req: any,
               COALESCE(SUM(CASE WHEN c.name = 'Track & Field' THEN r.points_awarded ELSE 0 END), 0)::int AS track_points,
               COALESCE(SUM(r.points_awarded), 0)::int AS total_points
        FROM students s
+       JOIN users u ON u.id = s.user_id
        LEFT JOIN results r ON r.student_id = s.id AND r.finalized = true
-       LEFT JOIN events e ON r.event_id = e.id
+       LEFT JOIN events e ON r.event_id = e.id AND e.is_active = true
        LEFT JOIN categories c ON e.category_id = c.id
        ${where}
        GROUP BY s.id, s.name, s.prn, s.chest_number, s.department_code, s.department_name
        ORDER BY total_points DESC, s.name ASC`,
       params
     );
-    let rank = 1;
-    results.forEach((r) => (r.rank = rank++));
+    let currentRank = 0;
+    let lastPts: number | null = null;
+    results.forEach((r, idx) => {
+      if (lastPts === null || r.total_points !== lastPts) {
+        currentRank = idx + 1;
+        lastPts = r.total_points;
+      }
+      r.rank = currentRank;
+    });
     res.json(results);
   } catch (e: any) {
     res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
@@ -161,6 +175,9 @@ router.get('/judges', authenticateToken, requireAdmin, async (_req, res) => {
 });
 
 router.get('/department-participation', authenticateToken, requireStudentManager, async (req: any, res) => {
+  if (req.user.role === 'tutor' && !req.user.departmentCode) {
+    return res.status(403).json({ error: 'Tutor department is not configured' });
+  }
   const dept = req.user.role === 'tutor' ? req.user.departmentCode : '';
   try {
     const params: any[] = [];
@@ -169,13 +186,14 @@ router.get('/department-participation', authenticateToken, requireStudentManager
       `SELECT s.department_code,
               COALESCE(MAX(s.department_name), s.department_code) AS department_name,
               COUNT(DISTINCT s.id)::int AS total_students,
-              COUNT(DISTINCT CASE WHEN er.approval_status = 'approved' AND er.status IN ('registered','confirmed') THEN er.student_id END)::int AS active_event_participants,
-              COUNT(DISTINCT CASE WHEN er.approval_status = 'approved' AND er.status IN ('registered','confirmed') THEN er.id END)::int AS approved_registrations,
+              COUNT(DISTINCT CASE WHEN er.status IN ('registered','confirmed') AND e.is_active = true THEN er.student_id END)::int AS active_event_participants,
+              COUNT(DISTINCT CASE WHEN er.status IN ('registered','confirmed') AND e.is_active = true THEN er.id END)::int AS approved_registrations,
               (SELECT COUNT(*)::int FROM sports_teams st WHERE st.department_code = s.department_code AND st.status = 'active') AS sports_teams,
               (SELECT COUNT(DISTINCT tm.student_id)::int FROM sports_team_members tm JOIN sports_teams st2 ON st2.id = tm.team_id WHERE st2.department_code = s.department_code AND st2.status = 'active' AND tm.status = 'accepted') AS team_players,
-              COALESCE((SELECT SUM(r.points_awarded)::int FROM results r JOIN students s4 ON s4.id = r.student_id WHERE s4.department_code = s.department_code AND r.finalized = true), 0) AS total_points
+              COALESCE((SELECT SUM(r.points_awarded)::int FROM results r JOIN students s4 ON s4.id = r.student_id JOIN events e4 ON e4.id = r.event_id WHERE s4.department_code = s.department_code AND r.finalized = true AND e4.is_active = true), 0) AS total_points
        FROM students s
        LEFT JOIN event_registrations er ON er.student_id = s.id
+       LEFT JOIN events e ON e.id = er.event_id
        WHERE s.department_code IS NOT NULL ${deptFilter}
        GROUP BY s.department_code
        ORDER BY total_points DESC, approved_registrations DESC`,
@@ -188,6 +206,9 @@ router.get('/department-participation', authenticateToken, requireStudentManager
 });
 
 router.get('/team-stats', authenticateToken, requireStudentManager, async (req: any, res) => {
+  if (req.user.role === 'tutor' && !req.user.departmentCode) {
+    return res.status(403).json({ error: 'Tutor department is not configured' });
+  }
   const dept =
     req.user.role === 'tutor'
       ? req.user.departmentCode
@@ -246,6 +267,9 @@ router.get('/tournament-results', authenticateToken, requireStudentManager, asyn
 });
 
 router.get('/student-performance', authenticateToken, requireStudentManager, async (req: any, res) => {
+  if (req.user.role === 'tutor' && !req.user.departmentCode) {
+    return res.status(403).json({ error: 'Tutor department is not configured' });
+  }
   const dept =
     req.user.role === 'tutor'
       ? req.user.departmentCode
@@ -262,7 +286,7 @@ router.get('/student-performance', authenticateToken, requireStudentManager, asy
 
     const { rows } = await pool.query(
       `SELECT s.id, s.student_id, s.prn, s.name, s.chest_number, s.department_code, s.semester,
-              COUNT(DISTINCT CASE WHEN er.approval_status = 'approved' THEN er.event_id END)::int AS events_participated,
+              COUNT(DISTINCT CASE WHEN er.status IN ('registered','confirmed') THEN er.event_id END)::int AS events_participated,
               COUNT(DISTINCT CASE WHEN r.position = 1 AND r.finalized = true THEN r.id END)::int AS first_places,
               COUNT(DISTINCT CASE WHEN r.position = 2 AND r.finalized = true THEN r.id END)::int AS second_places,
               COUNT(DISTINCT CASE WHEN r.position = 3 AND r.finalized = true THEN r.id END)::int AS third_places,

@@ -51,7 +51,7 @@ npx prisma generate
 npx prisma migrate deploy
 ```
 
-On first backend startup (`npm run dev` or `npm start`), `initDB()` automatically ensures official departments, default settings, and initial seed accounts exist if the `users` table is empty.
+On first backend startup (`npm run dev` or `npm start`), `initDB()` automatically ensures official departments, default settings, and initial seed accounts exist if the `users` table is empty, and promotes any legacy pending event registrations so students can participate immediately without registration approval.
 
 ### 4. Start development servers
 ```bash
@@ -175,20 +175,21 @@ Tests automatically create isolated per-suite PostgreSQL databases and never tou
 
 ---
 
-## Default Login Credentials
+## Default Login Credentials (Development Seed Only)
+
+> **Important:** Student accounts do **not** share a default password. Each newly created, imported, or seeded student receives a unique generated temporary password (`temporary_password`) and is required to set a strong password (12+ characters with uppercase, lowercase, and numeric characters) on first sign-in.
 
 | Role | Username | Password | Notes |
 |---|---|---|---|
-| Super Admin | `superadmin` | `Admin@123` | Full system access |
-| Admin 1 | `admin1` | `Admin@123` | Manage students, events, judges |
-| Admin 2 | `admin2` | `Admin@123` | Manage students, events, judges |
-| Judge 1 | `judge1` | `Judge@123` | Score assigned events |
-| Judge 2 | `judge2` | `Judge@123` | Score assigned events |
-| Tutor | Set by admin | `Tutor@123` | Default password for newly created tutors |
-| Student 1 | `student001` | `123` | Existing student policy retained |
-| ... | `student015` | `123` | 15 sample students total |
+| Super Admin | `superadmin` | `Admin@123` (dev seed) | Full system access |
+| Admin 1 | `admin1` | `Admin@123` (dev seed) | Manage students, events, judges |
+| Admin 2 | `admin2` | `Admin@123` (dev seed) | Manage students, events, judges |
+| Judge 1 | `judge1` | `Judge@123` (dev seed) | Score assigned events |
+| Judge 2 | `judge2` | `Judge@123` (dev seed) | Score assigned events |
+| Tutor | Set by admin | Unique generated `temporary_password` | Returned once on creation; change required on first login |
+| Students | PRN / `student001`..`student015` | Unique generated `temporary_password` | Returned once on creation/import/reset; change required on first login |
 
-> **Security notice:** Change all default administrator, judge, and tutor credentials before deploying to production.
+> **Security notice:** Change all seeded administrator and judge credentials immediately before deploying to production, and configure `JWT_SECRET` in `backend/.env`.
 
 ---
 
@@ -219,3 +220,4 @@ project/
 ├── .env.example
 └── package.json
 ```
+# talentX

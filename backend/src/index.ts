@@ -25,10 +25,12 @@ import teamRoutes from './routes/teams';
 import tournamentRoutes from './routes/tournaments';
 import notificationRoutes from './routes/notifications';
 import calendarRoutes from './routes/calendar';
+import relayRoutes from './routes/relay';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 
 const configuredOrigins = process.env.APP_ORIGINS;
 if (process.env.NODE_ENV === 'production' && !configuredOrigins?.trim()) {
@@ -84,6 +86,49 @@ app.use(
 
 export const dbReady = initDB();
 
+app.get('/robots.txt', (_req: Request, res: Response) => {
+  res.type('text/plain; charset=utf-8').send(
+    [
+      'User-agent: *',
+      'Allow: /login',
+      'Allow: /verify-certificate',
+      'Disallow: /api/',
+      'Disallow: /admin/',
+      'Disallow: /superadmin/',
+      'Disallow: /judge/',
+      'Disallow: /tutor/',
+      'Disallow: /student/',
+      'Sitemap: /sitemap.xml',
+    ].join('\n')
+  );
+});
+
+app.get('/sitemap.xml', (req: Request, res: Response) => {
+  const host = req.get('host');
+  const proto = req.protocol || 'https';
+  const baseUrl = host ? `${proto}://${host}` : '';
+  const urls = ['/login', '/tutor/login', '/verify-certificate'];
+  const xml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...urls.map((u) => `  <url><loc>${baseUrl}${u}</loc><changefreq>weekly</changefreq></url>`),
+    '</urlset>',
+  ].join('\n');
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.send(xml);
+});
+
+app.get(['/health', '/api/health'], async (_req: Request, res: Response) => {
+  try {
+    await dbReady;
+    const { prisma } = await import('./db/database');
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({ status: 'ok', database: 'connected', uptime: Math.round(process.uptime()) });
+  } catch {
+    res.status(503).json({ status: 'error', database: 'disconnected' });
+  }
+});
+
 app.use('/api', async (_req: Request, _res: Response, next: NextFunction) => {
   try {
     await dbReady;
@@ -97,11 +142,31 @@ app.use(
   '/api/auth/login',
   rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit: 10,
+    limit: 15,
     skipSuccessfulRequests: true,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: { error: 'Too many login attempts; try again later' },
+  })
+);
+app.use(
+  '/api/auth/change-password',
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 20,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Too many password change attempts; try again later' },
+  })
+);
+app.use(
+  '/api/certificates/verify',
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 60,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Too many verification attempts; try again later' },
   })
 );
 app.use('/api/auth/register', rateLimit({ windowMs: 60 * 60 * 1000, limit: 30, message: { error: 'Too many registrations; try again later' } }));
@@ -126,6 +191,7 @@ app.use('/api/teams', teamRoutes);
 app.use('/api/tournaments', tournamentRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/calendar', calendarRoutes);
+app.use('/api/relay', relayRoutes);
 
 app.use((req: Request, res: Response) => {
   res.status(404).json({ error: 'Route not found' });
@@ -135,6 +201,7 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   if (process.env.NODE_ENV !== 'production') console.error(err);
   if (err?.message === 'Origin not allowed by CORS') return res.status(403).json({ error: 'Origin not allowed' });
   if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Request body is too large' });
+  if (err?.type === 'entity.parse.failed' || err instanceof SyntaxError) return res.status(400).json({ error: 'Malformed JSON request body' });
   res.status(500).json({ error: 'Internal server error' });
 });
 
@@ -143,7 +210,7 @@ export { app };
 if (require.main === module) {
   dbReady
     .then(() => {
-      const server = app.listen(PORT, process.env.HOST || '127.0.0.1', () => {
+      const server = app.listen(PORT, process.env.HOST || '0.0.0.0', () => {
         console.log(`🚀 Server listening on port ${PORT}`);
       });
 

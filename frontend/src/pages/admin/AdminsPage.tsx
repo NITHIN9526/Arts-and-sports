@@ -14,8 +14,16 @@ function AdminModal({ onClose, existing }: { onClose: () => void; existing?: Adm
 
   const mut = useMutation({
     mutationFn: () => existing ? api.put(`/admins/${existing.id}`, form) : api.post('/admins', form),
-    onSuccess: () => {
-      toast.success(existing ? 'Admin updated!' : 'Admin created! Default password is Admin@123');
+    onSuccess: (res) => {
+      const tempPw = res.data?.temporary_password;
+      toast.success(
+        existing
+          ? 'Admin updated!'
+          : tempPw
+            ? `Admin created! Temporary password: ${tempPw}`
+            : 'Admin created!',
+        { duration: existing ? 4000 : 10000 }
+      );
       queryClient.invalidateQueries({ queryKey: ['admins'] });
       onClose();
     },
@@ -27,17 +35,17 @@ function AdminModal({ onClose, existing }: { onClose: () => void; existing?: Adm
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-md flex flex-col max-h-[90dvh]">
         <div className="flex items-center justify-between p-6 border-b">
           <h2 className="text-xl font-bold">{existing ? 'Edit Admin' : 'Add Admin'}</h2>
-          <button onClick={onClose} className="p-1 hover:bg-gray-100 rounded-lg"><X size={20} /></button>
+          <button type="button" onClick={onClose} aria-label="Close modal" className="p-1 hover:bg-gray-100 rounded-lg"><X size={20} /></button>
         </div>
         <div className="p-6 space-y-4">
-          <div><label className="form-label">Full Name *</label><input className="form-input" value={form.name} onChange={e => setForm({...form, name: e.target.value})} /></div>
-          <div><label className="form-label">Username *</label><input className="form-input" value={form.username} onChange={e => setForm({...form, username: e.target.value})} /></div>
-          <div><label className="form-label">Email</label><input type="email" className="form-input" value={form.email} onChange={e => setForm({...form, email: e.target.value})} /></div>
-          <div><label className="form-label">Phone</label><input className="form-input" value={form.phone} onChange={e => setForm({...form, phone: e.target.value})} /></div>
+          <div><label htmlFor="admin-name" className="form-label">Full Name *</label><input id="admin-name" className="form-input" value={form.name} onChange={e => setForm({...form, name: e.target.value})} /></div>
+          <div><label htmlFor="admin-username" className="form-label">Username *</label><input id="admin-username" className="form-input" value={form.username} onChange={e => setForm({...form, username: e.target.value})} /></div>
+          <div><label htmlFor="admin-email" className="form-label">Email</label><input id="admin-email" type="email" className="form-input" value={form.email} onChange={e => setForm({...form, email: e.target.value})} /></div>
+          <div><label htmlFor="admin-phone" className="form-label">Phone</label><input id="admin-phone" className="form-input" value={form.phone} onChange={e => setForm({...form, phone: e.target.value})} /></div>
         </div>
         <div className="flex gap-3 p-6 border-t">
-          <button onClick={onClose} className="flex-1 btn-secondary">Cancel</button>
-          <button onClick={() => mut.mutate()} disabled={!form.name || !form.username || mut.isPending} className="flex-1 btn-primary">{mut.isPending ? 'Saving...' : 'Save'}</button>
+          <button type="button" onClick={onClose} className="flex-1 btn-secondary">Cancel</button>
+          <button type="button" onClick={() => mut.mutate()} disabled={!form.name || !form.username || mut.isPending} className="flex-1 btn-primary">{mut.isPending ? 'Saving...' : 'Save'}</button>
         </div>
       </div>
     </div>
@@ -47,7 +55,7 @@ function AdminModal({ onClose, existing }: { onClose: () => void; existing?: Adm
 export function AdminsPage() {
   const [showModal, setShowModal] = useState<{ show: boolean, edit?: Admin }>({ show: false });
   const queryClient = useQueryClient();
-  const { data, isLoading } = useQuery({ queryKey: ['admins'], queryFn: async () => (await api.get('/admins')).data });
+  const { data, isLoading, isError, refetch } = useQuery({ queryKey: ['admins'], queryFn: async () => (await api.get('/admins')).data });
 
   const deactivateMut = useMutation({
     mutationFn: (id: number) => api.delete(`/admins/${id}`),
@@ -56,6 +64,12 @@ export function AdminsPage() {
   });
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load administrators.</p>
+      <button type="button" onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
 
   return (
     <div className="space-y-6">
@@ -78,7 +92,7 @@ export function AdminsPage() {
                   <td>
                     <div className="flex gap-2">
                       <button onClick={() => setShowModal({ show: true, edit: a })} className="btn-sm btn-secondary">Edit</button>
-                      <button onClick={() => { if(confirm(`Deactivate admin ${a.name}?`)) deactivateMut.mutate(a.id); }} disabled={!a.is_active} className="btn-sm btn-danger"><Trash2 size={14}/></button>
+                      <button type="button" onClick={() => { if(confirm(`Deactivate admin ${a.name}?`)) deactivateMut.mutate(a.id); }} disabled={!a.is_active} aria-label={`Deactivate ${a.name}`} className="btn-sm btn-danger"><Trash2 size={14}/></button>
                     </div>
                   </td>
                 </tr>

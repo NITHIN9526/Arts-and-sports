@@ -19,8 +19,16 @@ function JudgeModal({ onClose, existing }: { onClose: () => void; existing?: Jud
 
   const mut = useMutation({
     mutationFn: () => existing ? api.put(`/judges/${existing.id}`, form) : api.post('/judges', form),
-    onSuccess: () => {
-      toast.success(existing ? 'Judge updated!' : 'Judge created!');
+    onSuccess: (res) => {
+      const tempPw = res.data?.temporary_password;
+      toast.success(
+        existing
+          ? 'Judge updated!'
+          : tempPw
+            ? `Judge created! Temporary password: ${tempPw}`
+            : 'Judge created!',
+        { duration: existing ? 4000 : 10000 }
+      );
       queryClient.invalidateQueries({ queryKey: ['judges'] });
       onClose();
     },
@@ -32,21 +40,21 @@ function JudgeModal({ onClose, existing }: { onClose: () => void; existing?: Jud
       <div className="bg-white rounded-2xl shadow-xl w-full max-w-md flex flex-col max-h-[90dvh]">
         <div className="flex items-center justify-between p-6 border-b">
           <h2 className="text-xl font-bold">{existing ? 'Edit Judge' : 'Add Judge'}</h2>
-          <button onClick={onClose} className="p-1 hover:bg-gray-100 rounded-lg"><X size={20} /></button>
+          <button type="button" onClick={onClose} aria-label="Close modal" className="p-1 hover:bg-gray-100 rounded-lg"><X size={20} /></button>
         </div>
         
         {!existing && (
           <div className="flex border-b">
-            <button className={`flex-1 py-3 text-sm font-medium ${mode === 'new' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500'}`} onClick={() => { setMode('new'); setForm({ ...form, user_id: '', username: '' }); }}>Create New User</button>
-            <button className={`flex-1 py-3 text-sm font-medium ${mode === 'existing' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500'}`} onClick={() => setMode('existing')}>Select Existing User</button>
+            <button type="button" className={`flex-1 py-3 text-sm font-medium ${mode === 'new' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500'}`} onClick={() => { setMode('new'); setForm({ ...form, user_id: '', username: '' }); }}>Create New User</button>
+            <button type="button" className={`flex-1 py-3 text-sm font-medium ${mode === 'existing' ? 'text-blue-600 border-b-2 border-blue-600' : 'text-gray-500'}`} onClick={() => setMode('existing')}>Select Existing User</button>
           </div>
         )}
 
         <div className="p-6 space-y-4">
           {!existing && mode === 'existing' && (
             <div>
-              <label className="form-label">Select User *</label>
-              <select className="form-input" value={form.user_id} onChange={e => {
+              <label htmlFor="judge-existing-user" className="form-label">Select User *</label>
+              <select id="judge-existing-user" className="form-input" value={form.user_id} onChange={e => {
                 const u = availableUsers?.find((u: any) => u.id.toString() === e.target.value);
                 setForm({...form, user_id: e.target.value, name: u?.name || '', email: u?.email || '', username: u?.username || ''});
               }}>
@@ -56,18 +64,18 @@ function JudgeModal({ onClose, existing }: { onClose: () => void; existing?: Jud
             </div>
           )}
 
-          <div><label className="form-label">Full Name *</label><input className="form-input" value={form.name} onChange={e => setForm({...form, name: e.target.value})} /></div>
+          <div><label htmlFor="judge-modal-name" className="form-label">Full Name *</label><input id="judge-modal-name" className="form-input" value={form.name} onChange={e => setForm({...form, name: e.target.value})} /></div>
           
           {(!existing && mode === 'existing') ? null : (
-            <div><label className="form-label">Username *</label><input className="form-input" value={form.username} onChange={e => setForm({...form, username: e.target.value})} disabled={existing !== undefined} /></div>
+            <div><label htmlFor="judge-modal-username" className="form-label">Username *</label><input id="judge-modal-username" className="form-input" value={form.username} onChange={e => setForm({...form, username: e.target.value})} disabled={existing !== undefined} /></div>
           )}
           
-          <div><label className="form-label">Email</label><input type="email" className="form-input" value={form.email} onChange={e => setForm({...form, email: e.target.value})} /></div>
-          <div><label className="form-label">Phone</label><input className="form-input" value={form.phone} onChange={e => setForm({...form, phone: e.target.value})} /></div>
+          <div><label htmlFor="judge-modal-email" className="form-label">Email</label><input id="judge-modal-email" type="email" className="form-input" value={form.email} onChange={e => setForm({...form, email: e.target.value})} /></div>
+          <div><label htmlFor="judge-modal-phone" className="form-label">Phone</label><input id="judge-modal-phone" className="form-input" value={form.phone} onChange={e => setForm({...form, phone: e.target.value})} /></div>
         </div>
         <div className="flex gap-3 p-6 border-t">
-          <button onClick={onClose} className="flex-1 btn-secondary">Cancel</button>
-          <button onClick={() => mut.mutate()} disabled={!form.name || (!form.user_id && !form.username) || mut.isPending} className="flex-1 btn-primary">{mut.isPending ? 'Saving...' : 'Save'}</button>
+          <button type="button" onClick={onClose} className="flex-1 btn-secondary">Cancel</button>
+          <button type="button" onClick={() => mut.mutate()} disabled={!form.name || (!form.user_id && !form.username) || mut.isPending} className="flex-1 btn-primary">{mut.isPending ? 'Saving...' : 'Save'}</button>
         </div>
       </div>
     </div>
@@ -77,7 +85,9 @@ function JudgeModal({ onClose, existing }: { onClose: () => void; existing?: Jud
 function AssignEventsModal({ judge, onClose }: { judge: Judge; onClose: () => void }) {
   const queryClient = useQueryClient();
   const { data: events, isLoading } = useQuery({ queryKey: ['events'], queryFn: async () => (await api.get('/events')).data });
-  const [selectedIds, setSelectedIds] = useState<number[]>(judge.assigned_events?.map(e => e.id) || []);
+  const [selectedIds, setSelectedIds] = useState<number[]>(
+    judge.assigned_events?.map((e: any) => Number(e.event_id ?? e.id)).filter((n: number) => Number.isInteger(n) && n > 0) || []
+  );
 
   const mut = useMutation({
     mutationFn: () => api.post(`/judges/${judge.id}/assignments`, { eventIds: selectedIds }),
@@ -136,7 +146,7 @@ export function JudgesPage() {
   const queryClient = useQueryClient();
   
   const queryParams = { search, status: activeFilters.status };
-  const { data: judges, isLoading } = useQuery({ queryKey: ['judges', queryParams], queryFn: async () => (await api.get('/judges', { params: queryParams })).data });
+  const { data: judges, isLoading, isError, refetch } = useQuery({ queryKey: ['judges', queryParams], queryFn: async () => (await api.get('/judges', { params: queryParams })).data });
 
   const deactivateMut = useMutation({
     mutationFn: (id: number) => api.delete(`/judges/${id}`),
@@ -167,6 +177,12 @@ export function JudgesPage() {
   };
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load judges. Please try again.</p>
+      <button onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
 
   return (
     <div className="space-y-4">
@@ -174,10 +190,10 @@ export function JudgesPage() {
         <h2 className="text-2xl font-bold">Judges</h2>
         <div className="flex gap-2">
           <div className="dropdown relative group">
-            <button className="btn-secondary flex items-center gap-2"><Download size={16} /> Export Filtered</button>
-            <div className="absolute right-0 mt-2 w-48 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50">
-              <button onClick={() => exportToExcel(judges || [], exportColumns, 'Filtered_Judges')} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><FileSpreadsheet size={16}/> Export Excel</button>
-              <button onClick={() => exportToPDF(judges || [], exportColumns, 'Filtered_Judges', 'Judges Report', getFilterSubtitle())} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><PdfIcon size={16}/> Export PDF</button>
+            <button type="button" aria-haspopup="true" className="btn-secondary flex items-center gap-2"><Download size={16} /> Export Filtered</button>
+            <div className="absolute right-0 mt-2 w-48 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-all z-50">
+              <button type="button" onClick={() => exportToExcel(judges || [], exportColumns, 'Filtered_Judges')} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><FileSpreadsheet size={16}/> Export Excel</button>
+              <button type="button" onClick={() => exportToPDF(judges || [], exportColumns, 'Filtered_Judges', 'Judges Report', getFilterSubtitle())} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><PdfIcon size={16}/> Export PDF</button>
             </div>
           </div>
           <button onClick={() => setShowModal({ show: true })} className="btn-primary flex items-center gap-2"><UserPlus size={16} /> Add Judge</button>
@@ -211,7 +227,7 @@ export function JudgesPage() {
                     <div className="flex gap-2">
                       <button onClick={() => setAssignModal({ show: true, judge: j })} className="btn-sm btn-primary">Assign Events</button>
                       <button onClick={() => setShowModal({ show: true, edit: j })} className="btn-sm btn-secondary">Edit</button>
-                      <button onClick={() => { if(confirm(`Deactivate judge ${j.name}?`)) deactivateMut.mutate(j.id); }} disabled={!j.is_active} className="btn-sm btn-danger"><Trash2 size={14}/></button>
+                      <button type="button" onClick={() => { if(confirm(`Deactivate judge ${j.name}?`)) deactivateMut.mutate(j.id); }} disabled={!j.is_active} aria-label={`Deactivate ${j.name}`} className="btn-sm btn-danger"><Trash2 size={14}/></button>
                     </div>
                   </td>
                 </tr>

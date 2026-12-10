@@ -65,16 +65,16 @@ test('duplicate PRN prevention, department management, concurrent users, SQLite-
   assert.equal(deptListBefore.status, 200);
   assert.ok(deptListBefore.data.length >= 6);
 
-  const newDeptRes = await request('/tutors/departments', 'POST', { code: 'AI', name: 'ARTIFICIAL INTELLIGENCE' }, admin);
+  const newDeptRes = await request('/tutors/departments', 'POST', { code: 'TSTAI', name: 'TEST ARTIFICIAL INTELLIGENCE' }, admin);
   assert.equal(newDeptRes.status, 201);
-  assert.equal(newDeptRes.data.code, 'AI');
-  assert.equal((await request('/tutors/departments', 'POST', { code: 'AI', name: 'DUPLICATE' }, admin)).status, 409);
+  assert.equal(newDeptRes.data.code, 'TSTAI');
+  assert.equal((await request('/tutors/departments', 'POST', { code: 'TSTAI', name: 'DUPLICATE' }, admin)).status, 409);
 
   // 2. Duplicate PRN prevention
   const createS1 = await request('/students', 'POST', {
     name: 'PRN GUARD ONE',
     prn: 'PRNGUARD01',
-    class_course: 'AI',
+    class_course: 'TSTAI',
     semester: 1,
     gender: 'male',
   }, admin);
@@ -83,7 +83,7 @@ test('duplicate PRN prevention, department management, concurrent users, SQLite-
   const dupCreate = await request('/students', 'POST', {
     name: 'PRN GUARD DUP',
     prn: 'PRNGUARD01',
-    class_course: 'AI',
+    class_course: 'TSTAI',
     semester: 1,
   }, admin);
   assert.equal(dupCreate.status, 409);
@@ -92,7 +92,7 @@ test('duplicate PRN prevention, department management, concurrent users, SQLite-
     name: 'Self Reg Dup',
     prn: 'prnguard01',
     semester: 1,
-    class_course: 'AI',
+    class_course: 'TSTAI',
   });
   assert.equal(dupReg.status, 409);
 
@@ -114,11 +114,13 @@ test('duplicate PRN prevention, department management, concurrent users, SQLite-
   const chestSet = new Set(concurrentAdminCreates.map((r) => r.data.chest_number));
   assert.equal(chestSet.size, 8, 'Concurrent chest number generation must yield 8 unique chest numbers');
 
-  const concurrentLogins = await Promise.all(
-    ['admin1', 'superadmin', 'judge1', 'student001', 'student002'].map((u) =>
-      login(u, u.startsWith('student') ? '123' : u.startsWith('judge') ? 'Judge@123' : 'Admin@123')
-    )
-  );
+  const concurrentLogins = await Promise.all([
+    login('admin1', 'Admin@123'),
+    login('superadmin', 'Admin@123'),
+    login('judge1', 'Judge@123'),
+    login(concurrentAdminCreates[0].data.username, concurrentAdminCreates[0].data.temporary_password),
+    login(concurrentAdminCreates[1].data.username, concurrentAdminCreates[1].data.temporary_password),
+  ]);
   assert.equal(concurrentLogins.length, 5);
 
   // 4. Backup and Restore Integrity Test (pg_dump + pg_restore --list + pg_restore)

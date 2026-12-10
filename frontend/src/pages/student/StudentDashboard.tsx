@@ -11,8 +11,6 @@ import toast from 'react-hot-toast';
 
 const timelineBadge: Record<string, { color: string; icon: any }> = {
   registration: { color: 'bg-blue-100 text-blue-700', icon: Calendar },
-  registration_approved: { color: 'bg-emerald-100 text-emerald-700', icon: CheckCircle },
-  registration_rejected: { color: 'bg-red-100 text-red-700', icon: XCircle },
   team_invitation: { color: 'bg-violet-100 text-violet-700', icon: Users },
   team_accepted: { color: 'bg-emerald-100 text-emerald-700', icon: Users },
   team_rejected: { color: 'bg-red-100 text-red-700', icon: XCircle },
@@ -24,7 +22,7 @@ export function StudentDashboard() {
   const queryClient = useQueryClient();
   const [timelineLimit, setTimelineLimit] = useState(8);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['student-dashboard'],
     queryFn: async () => (await api.get('/dashboard')).data,
   });
@@ -48,6 +46,12 @@ export function StudentDashboard() {
   });
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load dashboard. Please try again.</p>
+      <button onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
 
   const summary = data?.registrationsSummary || { approved: 0, pending: 0, rejected: 0, total: 0 };
   const timelineItems: any[] = timelineRes?.data || [];
@@ -115,8 +119,12 @@ export function StudentDashboard() {
                     <p className="font-semibold text-gray-900 truncate">{e.name}</p>
                     <p className="text-xs text-gray-500">{e.category_name} · {e.date || 'Date TBD'} {e.venue ? `· ${e.venue}` : ''}</p>
                   </div>
-                  <span className={`badge ${e.approval_status === 'approved' ? 'badge-green' : 'badge-amber'}`}>
-                    {e.approval_status || e.registration_status}
+                  <span className={`badge shrink-0 ${e.registration_status === 'pending_group' ? 'badge-purple' : e.registration_status === 'withdrawal_pending' ? 'badge-amber' : 'badge-green'}`}>
+                    {e.registration_status === 'pending_group'
+                      ? 'Awaiting Group'
+                      : e.registration_status === 'withdrawal_pending'
+                      ? 'Withdrawal Pending'
+                      : 'Registered'}
                   </span>
                 </div>
               ))}

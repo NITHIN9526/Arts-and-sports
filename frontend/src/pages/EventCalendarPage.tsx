@@ -174,10 +174,14 @@ export function EventCalendarPage() {
 
   const renderEventPill = (item: any) => {
     const st = typeStyles[item.event_type] || typeStyles.general;
+    const isCancelled = item.status === 'cancelled';
     return (
-      <div key={item.uid} className="p-1.5 rounded-md bg-gray-50 border border-gray-200 text-[11px] space-y-0.5">
+      <div key={item.uid} className={`p-1.5 rounded-md border text-[11px] space-y-0.5 ${isCancelled ? 'bg-red-50/70 border-red-200 opacity-80' : 'bg-gray-50 border-gray-200'}`}>
         <div className="flex items-center justify-between gap-1">
-          <span className={`badge ${st.badge} !text-[10px] !px-1.5 !py-0`}>{st.label}</span>
+          <div className="flex items-center gap-1 min-w-0">
+            <span className={`badge ${st.badge} !text-[10px] !px-1.5 !py-0`}>{st.label}</span>
+            {isCancelled && <span className="badge badge-red !text-[10px] !px-1.5 !py-0">Cancelled</span>}
+          </div>
           {isAdmin && item.editable && (
             <span className="inline-flex gap-1">
               <button type="button" onClick={() => openEdit(item)} className="text-gray-500 hover:text-indigo-600"><Edit3 size={11} /></button>
@@ -185,7 +189,7 @@ export function EventCalendarPage() {
             </span>
           )}
         </div>
-        <p className="font-semibold text-gray-900 truncate" title={item.title}>{item.title}</p>
+        <p className={`font-semibold text-gray-900 truncate ${isCancelled ? 'line-through' : ''}`} title={item.title}>{item.title}</p>
         {(item.start_time || item.venue) && (
           <p className="text-gray-500 truncate">{item.start_time || ''} {item.venue ? `· ${item.venue}` : ''}</p>
         )}
@@ -223,27 +227,39 @@ export function EventCalendarPage() {
 
       {/* Filters */}
       <div className="card !p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="relative">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search title or venue..." className="form-input pl-9" />
+        <div>
+          <label htmlFor="calendar-search" className="block text-xs font-semibold text-gray-600 mb-1">Search</label>
+          <div className="relative">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+            <input id="calendar-search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search title or venue..." className="form-input pl-9" />
+          </div>
         </div>
-        <select value={eventType} onChange={e => setEventType(e.target.value)} className="form-input">
-          <option value="">All Activity Types</option>
-          <option value="arts">Arts Events</option>
-          <option value="sports">Sports Events</option>
-          <option value="track">Track & Field</option>
-          <option value="tournament">Sports Tournaments</option>
-          <option value="deadline">Registration Deadlines</option>
-          <option value="general">General</option>
-        </select>
-        <select value={department} onChange={e => setDepartment(e.target.value)} className="form-input">
-          <option value="">All Departments</option>
-          {DEPARTMENTS.map(d => <option key={d.code} value={d.code}>{d.code} - {d.name}</option>)}
-        </select>
-        <input type="date" value={dateFilter} onChange={e => {
-          setDateFilter(e.target.value);
-          if (e.target.value) setCursorDate(new Date(e.target.value + 'T00:00:00'));
-        }} className="form-input" />
+        <div>
+          <label htmlFor="calendar-type" className="block text-xs font-semibold text-gray-600 mb-1">Activity Type</label>
+          <select id="calendar-type" value={eventType} onChange={e => setEventType(e.target.value)} className="form-input">
+            <option value="">All Activity Types</option>
+            <option value="arts">Arts Events</option>
+            <option value="sports">Sports Events</option>
+            <option value="track">Track & Field</option>
+            <option value="tournament">Sports Tournaments</option>
+            <option value="deadline">Registration Deadlines</option>
+            <option value="general">General</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="calendar-dept" className="block text-xs font-semibold text-gray-600 mb-1">Department</label>
+          <select id="calendar-dept" value={department} onChange={e => setDepartment(e.target.value)} className="form-input">
+            <option value="">All Departments</option>
+            {DEPARTMENTS.map(d => <option key={d.code} value={d.code}>{d.code} - {d.name}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="calendar-date" className="block text-xs font-semibold text-gray-600 mb-1">Jump to Date</label>
+          <input id="calendar-date" type="date" value={dateFilter} onChange={e => {
+            setDateFilter(e.target.value);
+            if (e.target.value) setCursorDate(new Date(e.target.value + 'T00:00:00'));
+          }} className="form-input" />
+        </div>
       </div>
 
       {view !== 'agenda' && (
@@ -326,15 +342,17 @@ export function EventCalendarPage() {
           ) : (
             items.map(item => {
               const st = typeStyles[item.event_type] || typeStyles.general;
+              const isCancelled = item.status === 'cancelled';
               return (
-                <div key={item.uid} className="card flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div key={item.uid} className={`card flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${isCancelled ? 'border-red-200 bg-red-50/40 opacity-85' : ''}`}>
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className={`badge ${st.badge}`}>{st.label}</span>
+                      {isCancelled && <span className="badge badge-red">Cancelled</span>}
                       {item.department_code && <span className="badge badge-blue">{item.department_code}</span>}
                       <span className="text-xs font-mono text-gray-500">{item.date}</span>
                     </div>
-                    <h3 className="font-bold text-gray-900">{item.title}</h3>
+                    <h3 className={`font-bold text-gray-900 ${isCancelled ? 'line-through' : ''}`}>{item.title}</h3>
                     {item.description && <p className="text-xs text-gray-600">{item.description}</p>}
                     <div className="flex flex-wrap gap-4 text-xs text-gray-500 pt-1">
                       {item.start_time && <span className="inline-flex items-center gap-1"><Clock size={12} /> {item.start_time}{item.end_time ? ` - ${item.end_time}` : ''}</span>}

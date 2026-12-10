@@ -1,4 +1,4 @@
-const { test, after } = require('node:test');
+const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { performance } = require('node:perf_hooks');
 const { prepareTestDatabase } = require('./helpers/pg_setup.cjs');
@@ -6,22 +6,25 @@ const { prepareTestDatabase } = require('./helpers/pg_setup.cjs');
 let server;
 let closeDB;
 
+before(async () => {
+  await prepareTestDatabase('performance');
+  const { app, dbReady } = require('../dist/index');
+  const { closeDB: close } = require('../dist/db/database');
+  closeDB = close;
+  await dbReady;
+  await new Promise((resolve) => {
+    server = app.listen(0, '127.0.0.1', resolve);
+  });
+});
+
 after(async () => {
   if (server) server.close();
   if (closeDB) await closeDB();
 });
 
 test('database performance indexes and cache primitives', async () => {
-  await prepareTestDatabase('performance');
-  const { app, dbReady } = require('../dist/index');
-  const { pool, closeDB: close } = require('../dist/db/database');
+  const { pool } = require('../dist/db/database');
   const { getCached, setCached, invalidateCachePrefix, clearCache } = require('../dist/lib/cache');
-  closeDB = close;
-
-  await dbReady;
-  await new Promise((resolve) => {
-    server = app.listen(0, '127.0.0.1', resolve);
-  });
 
   const { rows: idxRows } = await pool.query(`
     SELECT indexname FROM pg_indexes
@@ -30,10 +33,14 @@ test('database performance indexes and cache primitives', async () => {
       'idx_event_regs_student_status',
       'idx_judge_assign_judge',
       'idx_cert_student',
-      'idx_group_members_student'
+      'idx_group_members_student',
+      'idx_students_dept_sem',
+      'idx_students_name',
+      'idx_event_regs_registered_at',
+      'idx_notifications_dedup'
     )
   `);
-  assert.equal(idxRows.length, 5, 'All PostgreSQL performance indexes must exist');
+  assert.equal(idxRows.length, 9, 'All PostgreSQL performance indexes must exist');
 
   clearCache();
   setCached('demo:1', { ok: true }, 5000);
@@ -77,21 +84,44 @@ test('cache headers, automatic cache invalidation, optional pagination, and data
 
   const depts = ['CHE', 'CE', 'ME', 'ELE', 'EEE', 'IE'];
   await prisma.$transaction(async (tx) => {
-    const studentIds = [];
-    for (let i = 1; i <= 200; i++) {
-      const dept = depts[i % depts.length];
-      const u = await tx.user.create({
-        data: { username: `perf_stu_${i}`, password_hash: 'x', role: 'student', approval_status: 'approved', is_active: true },
+    const usersData = [];
+    for (let i = 1; i <= 1000; i++) {
+      usersData.push({
+        username: `perf_stu_${i}`,
+        password_hash: 'x',
+        role: 'student',
+        approval_status: 'approved',
+        is_active: true,
       });
-      const st = await tx.student.create({
-        data: {
-          user_id: u.id, student_id: `STDPERF${i}`, prn: `PRNPERF${1000 + i}`,
-          name: `Perf Student ${i}`, chest_number: `P${100 + i}`,
-          department_code: dept, department_name: dept, semester: (i % 6) + 1, gender: i % 2 === 0 ? 'female' : 'male',
-        },
-      });
-      studentIds.push(st.id);
     }
+    await tx.user.createMany({ data: usersData });
+    const createdUsers = await tx.user.findMany({
+      where: { username: { startsWith: 'perf_stu_' } },
+      select: { id: true, username: true },
+      orderBy: { id: 'asc' },
+    });
+
+    const studentsData = createdUsers.map((u, idx) => {
+      const i = idx + 1;
+      const dept = depts[i % depts.length];
+      return {
+        user_id: u.id,
+        student_id: `STDPERF${i}`,
+        prn: `PRNPERF${10000 + i}`,
+        name: `Perf Student ${i}`,
+        chest_number: `P${1000 + i}`,
+        department_code: dept,
+        department_name: dept,
+        semester: (i % 6) + 1,
+        gender: i % 2 === 0 ? 'female' : 'male',
+      };
+    });
+    await tx.student.createMany({ data: studentsData });
+    const createdStudents = await tx.student.findMany({
+      where: { student_id: { startsWith: 'STDPERF' } },
+      select: { id: true },
+    });
+    const studentIds = createdStudents.map((s) => s.id);
 
     const catRow = await tx.category.findFirst({ where: { is_active: true }, select: { id: true } });
     const eventIds = [];
@@ -99,7 +129,7 @@ test('cache headers, automatic cache invalidation, optional pagination, and data
       const ev = await tx.event.create({
         data: {
           name: `Perf Event ${i}`, category_id: catRow.id, date: new Date('2026-12-10T00:00:00Z'),
-          time: '10:00', venue: 'Main Arena', max_participants: 100, group_size: 1, status: 'upcoming', is_active: true,
+          time: '10:00', venue: 'Main Arena', max_participants: 200, group_size: 1, status: 'upcoming', is_active: true,
         },
       });
       eventIds.push(ev.id);
@@ -107,7 +137,7 @@ test('cache headers, automatic cache invalidation, optional pagination, and data
 
     const pairs = new Set();
     const regData = [];
-    for (let i = 0; i < 300; i++) {
+    for (let i = 0; i < 1000; i++) {
       const sid = studentIds[i % studentIds.length];
       const eid = eventIds[i % eventIds.length];
       const key = `${sid}:${eid}`;
@@ -117,7 +147,7 @@ test('cache headers, automatic cache invalidation, optional pagination, and data
       }
     }
     await tx.eventRegistration.createMany({ data: regData, skipDuplicates: true });
-  }, { timeout: 30000 });
+  }, { timeout: 60000 });
 
   const catCold = await request('/categories', 'GET', undefined, admin);
   const catWarm = await request('/categories', 'GET', undefined, admin);
@@ -159,16 +189,25 @@ test('cache headers, automatic cache invalidation, optional pagination, and data
   const reportPerf = await request('/reports/student-performance?page=1&limit=20', 'GET', undefined, admin);
   assert.equal(reportPerf.status, 200);
   assert.equal(reportPerf.data.data.length, 20);
-  assert.ok(reportPerf.data.total >= 200);
+  assert.ok(reportPerf.data.total >= 1000);
+
+  const studentsPage = await request('/students?page=25&limit=20', 'GET', undefined, admin);
+  assert.equal(studentsPage.status, 200);
+  assert.equal(studentsPage.data.data.length, 20);
+  assert.ok(studentsPage.data.total >= 1000);
+
+  const analyticsRes = await request('/dashboard/admin-analytics', 'GET', undefined, admin);
+  assert.equal(analyticsRes.status, 200);
+  assert.ok(analyticsRes.data.overview.totalRegisteredStudents.value >= 1000);
 
   const dashRes = await request('/dashboard', 'GET', undefined, admin);
   assert.equal(dashRes.status, 200);
-  assert.ok(dashRes.data.totalStudents >= 200);
+  assert.ok(dashRes.data.totalStudents >= 1000);
   assert.ok(dashRes.data.totalEvents >= 50);
 
   // Also ensure pool query works cleanly
   const { rows: cntRows } = await pool.query('SELECT COUNT(*)::int AS cnt FROM students');
-  assert.ok(cntRows[0].cnt >= 215);
+  assert.ok(cntRows[0].cnt >= 1015);
 
   console.log('[PERF BENCHMARK]', JSON.stringify({
     eventsFullMs: Number(eventsFull.elapsedMs.toFixed(2)),

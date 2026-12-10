@@ -56,10 +56,11 @@ export interface Event {
 
 export interface Registration {
   id: number; student_id: number; event_id: number; approval_status?: 'pending' | 'approved' | 'rejected';
-  student_name?: string; chest_number?: string;
-  event_name?: string; category_name?: string;
+  student_name?: string; prn?: string; chest_number?: string;
+  department?: string; department_code?: string; department_name?: string; semester?: number;
+  event_name?: string; category_name?: string; event_group_size?: number;
   date?: string; status: string; registered_at: string;
-  team_name?: string;
+  group_reg_id?: number | null; team_name?: string | null; group_status?: string | null; group_leader_name?: string | null;
 }
 
 export interface GroupMember {
@@ -135,7 +136,7 @@ export interface Certificate {
   id: number; cert_id: string; verification_code?: string;
   status?: 'valid' | 'revoked'; revoked_at?: string | null; revoke_reason?: string | null;
   student_id: number;
-  student_name?: string; chest_number?: string;
+  student_name?: string; prn?: string; chest_number?: string;
   event_id: number; event_name?: string;
   category_name?: string;
   cert_type: 'participation' | 'first' | 'second' | 'third' | 'special';

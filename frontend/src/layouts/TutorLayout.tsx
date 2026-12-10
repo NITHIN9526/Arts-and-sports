@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useState } from 'react';
-import { Routes, Route, NavLink, useNavigate, Navigate, useLocation } from 'react-router-dom';
+import { Routes, Route, NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { LayoutDashboard, Users, LogOut, Award, UserRound, KeyRound, UserCheck, MoreHorizontal, X, Trophy, ClipboardList, Bell, Shield, CalendarDays, Medal } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import api from '../lib/api';
@@ -20,13 +20,20 @@ const ReportsPage = lazyNamed(() => import('../pages/admin/ReportsPage'), 'Repor
 const NotificationsPage = lazyNamed(() => import('../pages/NotificationsPage'), 'NotificationsPage');
 const DepartmentLeaderboardPage = lazyNamed(() => import('../pages/DepartmentLeaderboardPage'), 'DepartmentLeaderboardPage');
 const EventCalendarPage = lazyNamed(() => import('../pages/EventCalendarPage'), 'EventCalendarPage');
+const NotFoundPage = lazyNamed(() => import('../pages/NotFoundPage'), 'NotFoundPage');
 
 function TutorHome() {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['tutor-dashboard'],
     queryFn: async () => (await api.get('/dashboard')).data
   });
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load tutor dashboard. Please try again.</p>
+      <button type="button" onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
 
   return (
     <div className="space-y-6">
@@ -124,12 +131,13 @@ function TutorHome() {
 
 export default function TutorLayout() {
   const [moreOpen, setMoreOpen] = useState(false);
+  useScrollLock(moreOpen);
   const { user, logout } = useAuthStore();
   const navigate = useNavigate();
   const location = useLocation();
   const handleLogout = async () => {
     try { await api.post('/auth/logout'); } catch {}
-    logout(); toast.success('Logged out successfully'); navigate('/login');
+    logout(); toast.success('Logged out successfully'); navigate('/tutor/login');
   };
 
   const navItems = [
@@ -187,7 +195,7 @@ export default function TutorLayout() {
           <Route path="profile" element={<TutorAccountPage section="profile"/>}/>
           <Route path="change-password" element={<TutorAccountPage section="password"/>}/>
           <Route path="student-approvals" element={<TutorAccountPage section="approvals"/>}/>
-          <Route path="*" element={<Navigate to="/tutor" replace/>}/>
+          <Route path="*" element={<NotFoundPage embedded />}/>
           </Routes>
         </Suspense>
       </main>

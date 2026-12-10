@@ -10,12 +10,18 @@ import { Link } from 'react-router-dom';
 
 export function StudentCertificates() {
   const [selected, setSelected] = useState<Certificate | null>(null);
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['my-certificates'],
     queryFn: async () => (await api.get('/certificates/me')).data as Certificate[]
   });
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load your certificates.</p>
+      <button type="button" onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
 
   return (
     <div className="space-y-6">

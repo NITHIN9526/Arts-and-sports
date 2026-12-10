@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../lib/api';
 import { Event } from '../types';
 import toast from 'react-hot-toast';
 import { Users, Search, X, CheckCircle, Loader, AlertCircle, UserPlus } from 'lucide-react';
+import { useScrollLock } from '../hooks/useScrollLock';
 
 interface LookedUpStudent {
   id: number;
@@ -76,6 +77,17 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
 
   const allResolved = slots.every(s => s.student !== null) && teamName.trim().length > 0;
 
+  useScrollLock(isOpen);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   return (
@@ -88,7 +100,7 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
               <Users size={22} />
               <h2 className="text-xl font-bold">Group Registration</h2>
             </div>
-            <button onClick={handleClose} className="p-1 hover:bg-white/20 rounded-lg transition-colors">
+            <button type="button" aria-label="Close modal" onClick={handleClose} className="p-1 hover:bg-white/20 rounded-lg transition-colors">
               <X size={20} />
             </button>
           </div>
@@ -124,10 +136,11 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
 
               <div className="space-y-4">
                 <div>
-                  <label className="text-sm font-medium text-gray-700 mb-1.5 block">
+                  <label htmlFor="group-reg-team-name" className="text-sm font-medium text-gray-700 mb-1.5 block">
                     Team Name *
                   </label>
                   <input
+                    id="group-reg-team-name"
                     type="text"
                     value={teamName}
                     onChange={e => setTeamName(e.target.value)}
@@ -138,12 +151,13 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
 
                 {slots.map((slot, idx) => (
                   <div key={idx}>
-                    <label className="text-sm font-medium text-gray-700 mb-1.5 flex items-center gap-1.5">
+                    <label htmlFor={`group-reg-member-${idx}`} className="text-sm font-medium text-gray-700 mb-1.5 flex items-center gap-1.5">
                       <UserPlus size={14} className="text-emerald-600" />
                       Member {idx + 1} PRN
                     </label>
                     <div className="flex gap-2">
                       <input
+                        id={`group-reg-member-${idx}`}
                         type="text"
                         value={slot.prn}
                         onChange={e => updateSlot(idx, { prn: e.target.value, student: null, error: '' })}
@@ -152,6 +166,8 @@ export function GroupRegistrationModal({ isOpen, onClose, event }: Props) {
                         className={`form-input flex-1 ${slot.error ? 'border-red-300 focus:ring-red-400' : slot.student ? 'border-emerald-400 focus:ring-emerald-400' : ''}`}
                       />
                       <button
+                        type="button"
+                        aria-label={`Look up Member ${idx + 1} PRN`}
                         onClick={() => lookupPRN(idx)}
                         disabled={!slot.prn.trim() || slot.loading}
                         className="btn-secondary px-3 flex items-center gap-1"

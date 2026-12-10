@@ -10,7 +10,8 @@ import { DEPARTMENTS, SEMESTERS } from '../../lib/constants';
 import { formatDateTime } from '../../lib/utils';
 import { MapPin, Users, Plus, X, Trash2, Download, FileText as PdfIcon, FileSpreadsheet } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { exportToExcel, exportToPDF } from '../../lib/exportUtils';
+import { exportToExcel } from '../../lib/exportUtils';
+import { downloadEventRostersPDF } from '../../lib/eventExport';
 import { FilterPanel, FilterConfig } from '../../components/ui/FilterPanel';
 import { useProgressiveList } from '../../hooks/useProgressiveList';
 
@@ -179,7 +180,7 @@ const EventCard = React.memo(function EventCard({
       <div className="space-y-2 mb-6 flex-1">
         <div className="flex items-center gap-2 text-sm text-gray-600"><MapPin size={14} />{e.venue || 'TBA'}</div>
         <div className="flex items-center gap-2 text-sm text-gray-600"><Users size={14} />{e.participant_count || 0} / {e.max_participants} Participants</div>
-        <div className="text-sm text-gray-600 font-medium">{formatDateTime(e.date + 'T' + (e.time || '00:00'))}</div>
+        <div className="text-sm text-gray-600 font-medium">{e.date ? formatDateTime(e.date + 'T' + (e.time || '00:00')) : 'Date TBD'}</div>
       </div>
       <div className="flex gap-2 mt-auto">
         <button onClick={() => onOpen(e.id)} className="flex-1 btn-secondary">View Details</button>
@@ -193,6 +194,7 @@ export function EventsPage() {
   const [activeFilters, setActiveFilters] = useState<Record<string, string>>({});
   const [showCreate, setShowCreate] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
@@ -213,7 +215,7 @@ export function EventsPage() {
 
   const queryParams = useMemo(() => ({ search, ...activeFilters }), [search, activeFilters]);
 
-  const { data: events, isLoading } = useQuery({
+  const { data: events, isLoading, isError, refetch } = useQuery({
     queryKey: ['events', queryParams],
     queryFn: async () => (await api.get('/events', { params: queryParams })).data
   });
@@ -245,6 +247,12 @@ export function EventsPage() {
   }, [navigate]);
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load events. Please try again.</p>
+      <button onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
 
   const toggleSelectAll = () => {
     const pageIds = filtered.map((e: Event) => e.id);
@@ -282,7 +290,25 @@ export function EventsPage() {
     }
     if (activeFilters.status) parts.push(`Status: ${activeFilters.status}`);
     if (activeFilters.type) parts.push(`Type: ${activeFilters.type}`);
+    if (activeFilters.department) parts.push(`Dept: ${activeFilters.department}`);
+    if (activeFilters.semester) parts.push(`Sem: ${activeFilters.semester}`);
     return parts.join(' | ') || 'All Events';
+  };
+
+  const handleExportPdf = async (targetEvents: Event[], filename: string, title: string) => {
+    if (isExportingPdf) return;
+    setIsExportingPdf(true);
+    try {
+      await downloadEventRostersPDF(targetEvents, {
+        filename,
+        title,
+        filters: getFilterSubtitle(),
+      });
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || 'Failed to fetch event participants for PDF export');
+    } finally {
+      setIsExportingPdf(false);
+    }
   };
 
   return (
@@ -291,10 +317,10 @@ export function EventsPage() {
         <h2 className="text-2xl font-bold">Events</h2>
         <div className="flex gap-2">
           <div className="dropdown relative group">
-            <button className="btn-secondary flex items-center gap-2"><Download size={16} /> Export Filtered</button>
-            <div className="absolute right-0 mt-2 w-48 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50">
-              <button onClick={() => exportToExcel(filtered, exportColumns, 'Filtered_Events')} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><FileSpreadsheet size={16}/> Export Excel</button>
-              <button onClick={() => exportToPDF(filtered, exportColumns, 'Filtered_Events', 'Events Report', getFilterSubtitle())} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><PdfIcon size={16}/> Export PDF</button>
+            <button type="button" className="btn-secondary flex items-center gap-2"><Download size={16} /> Export Filtered</button>
+            <div className="absolute right-0 mt-2 w-48 bg-white border rounded-lg shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-all z-50">
+              <button type="button" onClick={() => exportToExcel(filtered, exportColumns, 'Filtered_Events')} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm"><FileSpreadsheet size={16}/> Export Excel</button>
+              <button type="button" disabled={isExportingPdf} onClick={() => handleExportPdf(filtered, 'Filtered_Events', 'Event Participant Roster Report')} className="w-full text-left px-4 py-2 hover:bg-gray-50 flex items-center gap-2 text-sm disabled:opacity-50"><PdfIcon size={16}/> {isExportingPdf ? 'Exporting PDF...' : 'Export PDF'}</button>
             </div>
           </div>
           <button onClick={() => setShowCreate(true)} className="btn-primary flex items-center gap-2"><Plus size={16} /> Create Event</button>
@@ -315,7 +341,7 @@ export function EventsPage() {
       <div className="card !p-0">
         <div className="p-4 border-b flex flex-col sm:flex-row gap-4 justify-between items-center bg-gray-50/50">
           {selectedIds.size > 0 ? (
-            <div className="flex items-center gap-2 bg-emerald-50 text-emerald-700 px-3 py-1.5 rounded-lg border border-emerald-100 w-full sm:w-auto shrink-0">
+            <div className="flex flex-wrap items-center gap-2 bg-emerald-50 text-emerald-700 px-3 py-1.5 rounded-lg border border-emerald-100 w-full sm:w-auto">
               <span className="font-semibold text-sm">{selectedIds.size} selected</span>
               <button
                 onClick={() => exportToExcel(filtered?.filter((e: Event) => selectedIds.has(e.id)) || [], exportColumns, 'Selected_Events')}
@@ -324,10 +350,12 @@ export function EventsPage() {
                 <FileSpreadsheet size={12} /> Excel
               </button>
               <button
-                onClick={() => exportToPDF(filtered?.filter((e: Event) => selectedIds.has(e.id)) || [], exportColumns, 'Selected_Events', 'Selected Events Report', getFilterSubtitle())}
-                className="btn-secondary flex items-center gap-1.5 py-1 px-2 text-xs bg-white text-gray-700 border-gray-200"
+                type="button"
+                disabled={isExportingPdf}
+                onClick={() => handleExportPdf(filtered?.filter((e: Event) => selectedIds.has(e.id)) || [], 'Selected_Events', 'Selected Events Participant Roster')}
+                className="btn-secondary flex items-center gap-1.5 py-1 px-2 text-xs bg-white text-gray-700 border-gray-200 disabled:opacity-50"
               >
-                <PdfIcon size={12} /> PDF
+                <PdfIcon size={12} /> {isExportingPdf ? 'Exporting...' : 'PDF'}
               </button>
               <button
                 onClick={handleBulkDelete}

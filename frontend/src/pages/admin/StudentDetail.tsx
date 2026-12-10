@@ -8,6 +8,7 @@ import { DEPARTMENTS, SEMESTERS } from '../../lib/constants';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { Modal } from '../../components/ui/Modal';
 import { getMedalEmoji } from '../../lib/utils';
 import toast from 'react-hot-toast';
 import { useAuthStore } from '../../store/authStore';
@@ -86,8 +87,10 @@ export function StudentDetail() {
   const queryClient = useQueryClient();
   const [showEdit, setShowEdit] = useState(false);
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [tempPassword, setTempPassword] = useState<string | null>(null);
 
-  const { data: student, isLoading } = useQuery({
+  const { data: student, isLoading, isError, refetch } = useQuery({
     queryKey: ['student', id],
     queryFn: async () => (await api.get(`/students/${id}`)).data as Student
   });
@@ -99,7 +102,11 @@ export function StudentDetail() {
 
   const resetPasswordMut = useMutation({
     mutationFn: () => api.post(`/students/${id}/reset-password`),
-    onSuccess: () => toast.success('Password reset to "123". Student must change on next login.'),
+    onSuccess: (res) => {
+      setConfirmReset(false);
+      setTempPassword(res.data?.temporary_password || null);
+      toast.success('Temporary password generated. Existing sessions invalidated.');
+    },
     onError: (err: any) => toast.error(err.response?.data?.error || 'Failed')
   });
 
@@ -121,6 +128,12 @@ export function StudentDetail() {
   });
 
   if (isLoading) return <LoadingSpinner />;
+  if (isError) return (
+    <div className="card text-center py-8 space-y-3">
+      <p className="text-red-600 font-medium">Failed to load student details.</p>
+      <button type="button" onClick={() => refetch()} className="btn-secondary btn-sm">Retry</button>
+    </div>
+  );
   if (!student) return <div className="p-8 text-center text-red-500">Student not found</div>;
 
   const activeRegs = registrations?.filter((r: any) => ACTIVE_STATUSES.includes(r.status)) || [];
@@ -131,14 +144,14 @@ export function StudentDetail() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-3 sm:gap-4">
-        <button onClick={() => navigate('..')} className="p-2 bg-white rounded-lg border shadow-sm hover:bg-gray-50"><ArrowLeft size={20} /></button>
+        <button onClick={() => navigate('..', { relative: 'path' })} className="p-2 bg-white rounded-lg border shadow-sm hover:bg-gray-50"><ArrowLeft size={20} /></button>
         <div className="flex items-center gap-2 flex-1 min-w-0">
           <h2 className="text-2xl font-bold truncate">Student Profile</h2>
           {!student.is_active && <span className="badge badge-red">Inactive</span>}
         </div>
         <div className="flex flex-wrap gap-2">
-          <button onClick={() => { if (confirm(`Reset password for ${student.name}?`)) resetPasswordMut.mutate(); }} className="btn-secondary flex items-center gap-2"><RotateCcw size={16} /> Reset Password</button>
-          <button onClick={() => setShowEdit(true)} className="btn-primary flex items-center gap-2"><Edit2 size={16} /> Edit</button>
+          <button type="button" onClick={() => setConfirmReset(true)} className="btn-secondary flex items-center gap-2"><RotateCcw size={16} /> Reset Password</button>
+          <button type="button" onClick={() => setShowEdit(true)} className="btn-primary flex items-center gap-2"><Edit2 size={16} /> Edit</button>
           {Boolean(student.is_active) && (
             <button
               onClick={() => setConfirmDeactivate(true)}
@@ -242,6 +255,40 @@ export function StudentDetail() {
       </div>
 
       {showEdit && <EditStudentModal student={student} onClose={() => setShowEdit(false)} />}
+
+      <ConfirmDialog
+        isOpen={confirmReset}
+        onClose={() => setConfirmReset(false)}
+        onConfirm={() => { if (!resetPasswordMut.isPending) resetPasswordMut.mutate(); }}
+        title="Reset Student Password"
+        message={`Generate a new unique temporary password for ${student.name}? Active sessions will be invalidated and the student must change it on next login.`}
+        confirmLabel="Reset Password"
+        variant="warning"
+        isLoading={resetPasswordMut.isPending}
+      />
+
+      <Modal isOpen={!!tempPassword} onClose={() => setTempPassword(null)} title="Temporary Password Generated" size="sm">
+        <div className="space-y-4">
+          <p className="text-sm text-gray-600">
+            Share this unique temporary password securely with <strong>{student.name}</strong>:
+          </p>
+          <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 text-center">
+            <code className="font-mono font-bold text-indigo-700 text-base break-all">{tempPassword}</code>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (tempPassword) navigator.clipboard?.writeText(tempPassword).then(() => toast.success('Copied')).catch(() => {});
+              }}
+              className="btn-secondary flex-1"
+            >
+              Copy
+            </button>
+            <button type="button" onClick={() => setTempPassword(null)} className="btn-primary flex-1">Done</button>
+          </div>
+        </div>
+      </Modal>
 
       <ConfirmDialog
         isOpen={confirmDeactivate}

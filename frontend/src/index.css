@@ -21,7 +21,7 @@
   }
   button, input, select, textarea { font: inherit; }
   button, [role="button"], a { -webkit-tap-highlight-color: transparent; }
-  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  button:focus-visible, [role="button"]:focus-visible, [tabindex="0"]:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
     @apply outline-none ring-2 ring-indigo-500 ring-offset-2;
   }
   img, svg, video, canvas { max-width: 100%; }
