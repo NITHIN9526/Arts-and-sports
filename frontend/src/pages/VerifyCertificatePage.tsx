@@ -107,7 +107,7 @@ export function VerifyCertificatePage() {
                   id="verify-cert-input"
                   value={input}
                   onChange={e => setInput(e.target.value)}
-                  placeholder="Enter CERT-YYYY-... or VER-YYYY-..."
+                  placeholder="CERT-YYYY-... or VER-YYYY-..."
                   className="form-input pl-9 font-mono text-sm"
                   maxLength={100}
                   autoComplete="off"

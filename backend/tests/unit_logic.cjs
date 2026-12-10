@@ -70,3 +70,12 @@ test('frontend virtual window logic handles empty, initial, scrolled, and 1000+ 
   assert.equal(mid.topPadding, 88 * 52);
   assert.equal(mid.bottomPadding, (1200 - mid.end) * 52);
 });
+
+test('frontend pageTitles maps root path to Login and department names have no typos', () => {
+  const pageTitlesSrc = fs.readFileSync(path.join(__dirname, '../../frontend/src/lib/pageTitles.ts'), 'utf8');
+  assert.match(pageTitlesSrc, /'\/':\s*'Login'/);
+
+  const feConstants = fs.readFileSync(path.join(__dirname, '../../frontend/src/lib/constants.ts'), 'utf8');
+  assert.ok(feConstants.includes('COMPUTER HARDWARE ENGINEERING'));
+  assert.ok(!feConstants.includes('ENGEENING'));
+});

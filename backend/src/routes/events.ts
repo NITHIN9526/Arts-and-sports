@@ -137,7 +137,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
         });
 
         const regs = await prisma.eventRegistration.findMany({
-          where: { student_id: student.id, NOT: { status: 'withdrawn' } },
+          where: { student_id: student.id, status: { notIn: ['withdrawn', 'cancelled'] } },
           select: { event_id: true, status: true, approval_status: true },
         });
         const regMap = new Map(regs.map((r) => [r.event_id, { status: r.status, approval_status: r.approval_status }]));

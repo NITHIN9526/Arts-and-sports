@@ -117,7 +117,7 @@ export function StudentEventsPage() {
           const isFull = (e.participant_count || 0) >= e.max_participants;
           const isPendingGroup = e.registration_status === 'pending_group';
           const isWithdrawalPending = e.registration_status === 'withdrawal_pending';
-          const isRegistered = e.is_registered && !['withdrawn'].includes(e.registration_status || '');
+          const isRegistered = e.is_registered && !['withdrawn', 'cancelled'].includes(e.registration_status || '');
 
           return (
             <div key={e.id} className="card flex flex-col border-l-4" style={{ borderLeftColor: e.category_color || '#10B981' }}>

@@ -298,7 +298,7 @@ router.get('/:id', authenticateToken, async (req, res) => {
 });
 
 router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
-  const { name, sport, format, department_scope, start_date, end_date, venue, max_teams, win_points, draw_points, loss_points } =
+  const { name, sport, format, department_scope, start_date, end_date, venue, max_teams, win_points, draw_points, loss_points, academic_year } =
     req.body || {};
   if (typeof name !== 'string' || name.trim().length < 2) return res.status(400).json({ error: 'Tournament name is required' });
   if (typeof sport !== 'string' || !sport.trim()) return res.status(400).json({ error: 'Sport is required' });
@@ -328,10 +328,12 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
         win_points: isNaN(winPts) ? 3 : winPts,
         draw_points: isNaN(drawPts) ? 1 : drawPts,
         loss_points: isNaN(lossPts) ? 0 : lossPts,
+        academic_year: typeof academic_year === 'string' && academic_year.trim() ? academic_year.trim() : null,
         created_by: req.user.id,
       },
     });
 
+    invalidateCachePrefix('points:');
     await logAction(req.user.id, 'CREATE', 'tournaments', String(created.id), `Created ${format} tournament ${name.trim()} (${sport.trim()})`);
     res.status(201).json(await hydrateTournament(created));
   } catch (e: any) {
@@ -346,7 +348,7 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
     const t = await prisma.tournament.findUnique({ where: { id } });
     if (!t) return res.status(404).json({ error: 'Tournament not found' });
 
-    const { name, start_date, end_date, venue, status, max_teams, department_scope } = req.body || {};
+    const { name, start_date, end_date, venue, status, max_teams, department_scope, academic_year } = req.body || {};
     const nextMaxTeams = max_teams !== undefined ? Number(max_teams) : t.max_teams;
     if (!Number.isInteger(nextMaxTeams) || nextMaxTeams < 2 || nextMaxTeams > 128) {
       return res.status(400).json({ error: 'max_teams must be an integer between 2 and 128' });
@@ -376,6 +378,10 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
         status: nextStatus,
         max_teams: nextMaxTeams,
         department_scope: nextScope,
+        academic_year:
+          academic_year !== undefined
+            ? (typeof academic_year === 'string' && academic_year.trim() ? academic_year.trim() : null)
+            : t.academic_year,
       },
     });
 

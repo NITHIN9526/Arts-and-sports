@@ -1,6 +1,7 @@
 const APP_NAME = 'Sports & Arts Management System';
 
 const EXACT_TITLES: Record<string, string> = {
+  '/': 'Login',
   '/login': 'Login',
   '/tutor/login': 'Tutor Login',
   '/change-password': 'Change Password',

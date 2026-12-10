@@ -1,5 +1,5 @@
 export const DEPARTMENTS = [
-  { code: 'CHE', name: 'COMPUTER HARDWARE ENGEENING' },
+  { code: 'CHE', name: 'COMPUTER HARDWARE ENGINEERING' },
   { code: 'CE', name: 'CIVIL ENGINEERING' },
   { code: 'ME', name: 'MECHANICAL ENGINEERING' },
   { code: 'ELE', name: 'ELECTRICAL ENGINEERING' },

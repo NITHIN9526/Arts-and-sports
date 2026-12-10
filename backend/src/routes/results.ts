@@ -121,6 +121,10 @@ router.get('/event/:eventId', authenticateToken, async (req: any, res) => {
         `SELECT s.student_id, st.name AS student_name, st.chest_number, AVG(s.score)::float8 AS avg_score
          FROM scores s
          JOIN students st ON s.student_id = st.id
+         JOIN users u ON u.id = st.user_id AND u.is_active = true
+         JOIN event_registrations er ON er.event_id = s.event_id AND er.student_id = s.student_id
+           AND er.status IN ('registered','confirmed')
+           AND (er.group_reg_id IS NULL OR EXISTS (SELECT 1 FROM group_registrations g WHERE g.id = er.group_reg_id AND g.status = 'complete'))
          JOIN judges j ON j.id = s.judge_id AND j.is_active = true
          JOIN judge_assignments ja ON ja.judge_id = s.judge_id AND ja.event_id = s.event_id
          WHERE s.event_id = $1 AND s.submitted = true

@@ -219,17 +219,17 @@ export function DepartmentLeaderboardPage() {
         <>
           {/* Top-Performing Departments */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {topThree.map((dept, idx) => (
+            {topThree.map((dept) => (
               <button
                 key={dept.department_code}
                 type="button"
                 onClick={() => setSelectedDept(dept.department_code)}
                 className={`card text-left hover:border-indigo-300 transition-all ${
-                  idx === 0 ? 'border-amber-300 bg-amber-50/40' : idx === 1 ? 'border-slate-300 bg-slate-50/40' : 'border-orange-200 bg-orange-50/30'
+                  dept.rank === 1 ? 'border-amber-300 bg-amber-50/40' : dept.rank === 2 ? 'border-slate-300 bg-slate-50/40' : 'border-orange-200 bg-orange-50/30'
                 }`}
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-2xl">{idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉'}</span>
+                  <span className="text-2xl">{getMedalEmoji(dept.rank) || '🥉'}</span>
                   <span className="badge badge-indigo font-bold">Rank #{dept.rank}</span>
                 </div>
                 <h3 className="font-bold text-lg text-gray-900 mt-2">{dept.department_code}</h3>

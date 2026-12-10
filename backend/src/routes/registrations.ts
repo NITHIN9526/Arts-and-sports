@@ -211,6 +211,13 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
           };
         }
 
+        if (Number(event.group_size || 1) > 1) {
+          return {
+            errorStatus: 400,
+            error: 'This is a group event. Register as a team using group registration.',
+          };
+        }
+
         const deadlineStr = formatDateOnly(event.registration_deadline);
         if (deadlineStr && deadlineStr < new Date().toISOString().slice(0, 10)) {
           return { errorStatus: 400, error: 'Registration deadline for this event has passed' };

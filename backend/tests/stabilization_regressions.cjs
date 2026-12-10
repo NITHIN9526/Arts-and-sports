@@ -339,4 +339,68 @@ test('certificate RBAC isolation, registration deadline/no-duplicate-group rows,
   for (const [eid, cnt] of eventIdCounts.entries()) {
     assert.equal(cnt, 1, `Expected 1 registration row for event ${eid}, got ${cnt}`);
   }
+
+  // Solo registration must be rejected for non-relay group events (group_size > 1)
+  const soloOnGroup = await rawRequest(`/registrations/event/${grpEv1.data.id}`, {
+    method: 'POST',
+    token: stuBToken,
+  });
+  assert.equal(soloOnGroup.status, 400);
+
+  // Declining/cancelling a group registration clears is_registered in GET /events for the student
+  const invites = await rawRequest('/group-registrations/my-invitations', { token: stuBToken });
+  assert.equal(invites.status, 200);
+  const inv1 = invites.data.find((i) => i.event_id === grpEv1.data.id);
+  assert.ok(inv1);
+  assert.equal((await rawRequest(`/group-registrations/${inv1.group_id}/respond`, {
+    method: 'POST',
+    token: stuBToken,
+    body: { action: 'decline' },
+  })).status, 200);
+  const stuEventsAfterDecline = await rawRequest('/events', { token: stuAToken });
+  assert.equal(stuEventsAfterDecline.status, 200);
+  const declinedEv = stuEventsAfterDecline.data.find((e) => e.id === grpEv1.data.id);
+  assert.ok(declinedEv);
+  assert.equal(declinedEv.is_registered, false);
+
+  // Department detail endpoint respects academic_year filter for tournament points
+  const pastTourney = await rawRequest('/tournaments', {
+    method: 'POST',
+    token: admin,
+    body: {
+      name: 'Past Year Cup',
+      sport: 'Table Tennis',
+      format: 'league',
+      academic_year: '2024-2025',
+    },
+  });
+  assert.equal(pastTourney.status, 201);
+  assert.equal((await rawRequest(`/tournaments/${pastTourney.data.id}/teams`, {
+    method: 'POST',
+    token: admin,
+    body: { team_id: teamId },
+  })).status, 201);
+  assert.equal((await rawRequest(`/tournaments/${pastTourney.data.id}/teams`, {
+    method: 'POST',
+    token: admin,
+    body: { team_id: t2Res.data.id },
+  })).status, 201);
+  assert.equal((await rawRequest(`/tournaments/${pastTourney.data.id}/generate-fixtures`, {
+    method: 'POST',
+    token: admin,
+  })).status, 201);
+  const pastDetail = await rawRequest(`/tournaments/${pastTourney.data.id}`, { token: admin });
+  const pastMatch = pastDetail.data.matches[0];
+  assert.equal((await rawRequest(`/tournaments/${pastTourney.data.id}/matches/${pastMatch.id}/result`, {
+    method: 'POST',
+    token: admin,
+    body: { score_a: pastMatch.team_a_id === teamId ? 2 : 0, score_b: pastMatch.team_b_id === teamId ? 2 : 0 },
+  })).status, 200);
+
+  const che2026 = await rawRequest('/points/departments/CHE?academic_year=2026-2027', { token: admin });
+  assert.equal(che2026.status, 200);
+  assert.equal(che2026.data.tournament_points, 0);
+  const che2024 = await rawRequest('/points/departments/CHE?academic_year=2024-2025', { token: admin });
+  assert.equal(che2024.status, 200);
+  assert.ok(che2024.data.tournament_points > 0);
 });

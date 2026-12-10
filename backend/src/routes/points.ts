@@ -97,9 +97,9 @@ router.get('/departments', authenticateToken, async (req: any, res) => {
     const { rows: eventAgg } = await pool.query(
       `SELECT s.department_code,
               COALESCE(SUM(CASE WHEN c.name = 'Arts' THEN r.points_awarded ELSE 0 END), 0)::int AS arts_points,
-              COALESCE(SUM(CASE WHEN c.name IN ('Sports', 'Track & Field') THEN r.points_awarded ELSE 0 END), 0)::int AS sports_event_points,
+              COALESCE(SUM(CASE WHEN (c.name IN ('Sports', 'Track & Field') OR c.name ILIKE '%athletic%' OR c.name ILIKE '%track%') THEN r.points_awarded ELSE 0 END), 0)::int AS sports_event_points,
               COALESCE(SUM(CASE WHEN c.name = 'Track & Field' THEN r.points_awarded ELSE 0 END), 0)::int AS track_points,
-              COALESCE(SUM(CASE WHEN c.name NOT IN ('Arts', 'Sports', 'Track & Field') THEN r.points_awarded ELSE 0 END), 0)::int AS other_points,
+              COALESCE(SUM(CASE WHEN NOT (c.name = 'Arts' OR c.name IN ('Sports', 'Track & Field') OR c.name ILIKE '%athletic%' OR c.name ILIKE '%track%') THEN r.points_awarded ELSE 0 END), 0)::int AS other_points,
               COUNT(DISTINCT CASE WHEN r.position = 1 THEN r.id END)::int AS first_places,
               COUNT(DISTINCT CASE WHEN r.position = 2 THEN r.id END)::int AS second_places,
               COUNT(DISTINCT CASE WHEN r.position = 3 THEN r.id END)::int AS third_places
@@ -113,7 +113,11 @@ router.get('/departments', authenticateToken, async (req: any, res) => {
     );
     const eventMap = new Map(eventAgg.map((r) => [r.department_code, r]));
 
-    const includeTournaments = !eventId && (!selectedCategoryName || selectedCategoryName === 'Sports');
+    const includeTournaments =
+      !eventId &&
+      (!selectedCategoryName ||
+        selectedCategoryName === 'Sports' ||
+        /athletic|track/i.test(selectedCategoryName));
     const tourneyMap = new Map<string, { tournament_points: number; tournament_wins: number; tournaments_played: number }>();
     if (includeTournaments) {
       const tConds: string[] = ["tr.status != 'cancelled'", "tt.status = 'registered'"];
@@ -264,13 +268,14 @@ router.get('/departments/:departmentCode', authenticateToken, async (req: any, r
     const topStuJoinCond = academicYear ? 'AND COALESCE(e.academic_year, $1) = $2' : '';
     const topStuParams = academicYear ? [defaultYear, academicYear, code] : [code];
     const topStuWhereParam = academicYear ? '$3' : '$1';
+    const teamYearCond = academicYear ? 'AND COALESCE(tr.academic_year, $2) = $3' : '';
 
     const [summaryRes, topRes, achRes, teamsRes] = await Promise.all([
       pool.query(
         `SELECT
           COALESCE(SUM(CASE WHEN c.name = 'Arts' THEN r.points_awarded ELSE 0 END), 0)::int AS arts_points,
-          COALESCE(SUM(CASE WHEN c.name IN ('Sports', 'Track & Field') THEN r.points_awarded ELSE 0 END), 0)::int AS sports_event_points,
-          COALESCE(SUM(CASE WHEN c.name NOT IN ('Arts', 'Sports', 'Track & Field') THEN r.points_awarded ELSE 0 END), 0)::int AS other_points,
+          COALESCE(SUM(CASE WHEN (c.name IN ('Sports', 'Track & Field') OR c.name ILIKE '%athletic%' OR c.name ILIKE '%track%') THEN r.points_awarded ELSE 0 END), 0)::int AS sports_event_points,
+          COALESCE(SUM(CASE WHEN NOT (c.name = 'Arts' OR c.name IN ('Sports', 'Track & Field') OR c.name ILIKE '%athletic%' OR c.name ILIKE '%track%') THEN r.points_awarded ELSE 0 END), 0)::int AS other_points,
           COUNT(DISTINCT CASE WHEN r.position = 1 THEN r.id END)::int AS first_places,
           COUNT(DISTINCT CASE WHEN r.position = 2 THEN r.id END)::int AS second_places,
           COUNT(DISTINCT CASE WHEN r.position = 3 THEN r.id END)::int AS third_places
@@ -285,7 +290,7 @@ router.get('/departments/:departmentCode', authenticateToken, async (req: any, r
       pool.query(
         `SELECT s.id AS student_id, s.name AS student_name, s.chest_number, s.semester,
                 COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND c.name = 'Arts' THEN r.points_awarded ELSE 0 END), 0)::int AS arts_points,
-                COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND c.name IN ('Sports', 'Track & Field') THEN r.points_awarded ELSE 0 END), 0)::int AS sports_points,
+                COALESCE(SUM(CASE WHEN e.id IS NOT NULL AND (c.name IN ('Sports', 'Track & Field') OR c.name ILIKE '%athletic%' OR c.name ILIKE '%track%') THEN r.points_awarded ELSE 0 END), 0)::int AS sports_points,
                 COALESCE(SUM(CASE WHEN e.id IS NOT NULL THEN r.points_awarded ELSE 0 END), 0)::int AS total_points
          FROM students s
          JOIN users u ON u.id = s.user_id
@@ -319,19 +324,19 @@ router.get('/departments/:departmentCode', authenticateToken, async (req: any, r
                   SELECT SUM(tt.points)::int
                   FROM tournament_teams tt
                   JOIN tournaments tr ON tr.id = tt.tournament_id
-                  WHERE tt.team_id = t.id AND tt.status = 'registered' AND tr.status != 'cancelled'
+                  WHERE tt.team_id = t.id AND tt.status = 'registered' AND tr.status != 'cancelled' ${teamYearCond}
                 ), 0) AS tournament_points,
                 COALESCE((
                   SELECT SUM(tt.wins)::int
                   FROM tournament_teams tt
                   JOIN tournaments tr ON tr.id = tt.tournament_id
-                  WHERE tt.team_id = t.id AND tt.status = 'registered' AND tr.status != 'cancelled'
+                  WHERE tt.team_id = t.id AND tt.status = 'registered' AND tr.status != 'cancelled' ${teamYearCond}
                 ), 0) AS tournament_wins
          FROM sports_teams t
          JOIN students sc ON sc.id = t.captain_student_id
          WHERE t.department_code = $1 AND t.status = 'active'
          ORDER BY tournament_points DESC, t.sport ASC`,
-        [code]
+        summaryParams
       ),
     ]);
 

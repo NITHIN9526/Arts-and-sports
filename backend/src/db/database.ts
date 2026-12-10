@@ -24,8 +24,17 @@ function getDatabaseUrl(): string {
   return url.trim();
 }
 
+function normalizePoolConnectionString(rawUrl: string): string {
+  if (!/sslmode=/i.test(rawUrl) || /uselibpqcompat=/i.test(rawUrl)) {
+    return rawUrl;
+  }
+  const sep = rawUrl.includes('?') ? '&' : '?';
+  return `${rawUrl}${sep}uselibpqcompat=true`;
+}
+
 function buildPoolConfig(): PoolConfig {
-  const connectionString = getDatabaseUrl();
+  const rawUrl = getDatabaseUrl();
+  const connectionString = normalizePoolConnectionString(rawUrl);
   const defaultPoolMax = process.env.VERCEL ? '5' : '20';
   const max = Math.max(1, parseInt(process.env.PGPOOL_MAX || defaultPoolMax, 10) || Number(defaultPoolMax));
   const idleTimeoutMillis = Math.max(1000, parseInt(process.env.PGPOOL_IDLE_TIMEOUT_MS || '30000', 10) || 30000);
@@ -98,7 +107,7 @@ export function toIntFlag(val: boolean | number | null | undefined): number {
 }
 
 export const OFFICIAL_DEPARTMENTS = [
-  { code: 'CHE', name: 'COMPUTER HARDWARE ENGEENING' },
+  { code: 'CHE', name: 'COMPUTER HARDWARE ENGINEERING' },
   { code: 'CE', name: 'CIVIL ENGINEERING' },
   { code: 'ME', name: 'MECHANICAL ENGINEERING' },
   { code: 'ELE', name: 'ELECTRICAL ENGINEERING' },
@@ -183,6 +192,10 @@ export function initDB(): Promise<void> {
         });
       }
     }
+    await prisma.department.updateMany({
+      where: { code: 'CHE', name: 'COMPUTER HARDWARE ENGEENING' },
+      data: { name: 'COMPUTER HARDWARE ENGINEERING' },
+    });
 
     const userCount = await prisma.user.count();
     if (userCount === 0) {
