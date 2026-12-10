@@ -220,3 +220,4 @@ project/
 ├── .env.example
 └── package.json
 ```
+# talentX
