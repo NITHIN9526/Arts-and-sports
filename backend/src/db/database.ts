@@ -24,6 +24,17 @@ function getDatabaseUrl(): string {
   return url.trim();
 }
 
+/**
+ * Prisma needs `pgbouncer=true` when it talks through a pooler (for example Neon's
+ * "-pooler" host), otherwise it fails intermittently with "prepared statement already exists".
+ * Added automatically so hosts only need to paste their connection string.
+ */
+export function normalizePrismaUrl(rawUrl: string): string {
+  if (!/-pooler\./i.test(rawUrl) || /[?&]pgbouncer=/i.test(rawUrl)) return rawUrl;
+  const sep = rawUrl.includes('?') ? '&' : '?';
+  return `${rawUrl}${sep}pgbouncer=true`;
+}
+
 function normalizePoolConnectionString(rawUrl: string): string {
   if (!/sslmode=/i.test(rawUrl) || /uselibpqcompat=/i.test(rawUrl)) {
     return rawUrl;
@@ -69,7 +80,7 @@ const globalForDb = globalThis as unknown as {
 export const prisma: PrismaClient =
   globalForDb.__prisma ??
   new PrismaClient({
-    datasources: { db: { url: getDatabaseUrl() } },
+    datasources: { db: { url: normalizePrismaUrl(getDatabaseUrl()) } },
     log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
   });
 

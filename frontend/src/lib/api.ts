@@ -1,7 +1,5 @@
 import axios from 'axios';
 
-const DEFAULT_PRODUCTION_API_URL = 'https://talent-x-backend.vercel.app';
-
 export function resolveApiBaseUrl(
   rawValue: unknown = (import.meta as any).env?.VITE_API_URL,
   isProd: boolean = Boolean((import.meta as any).env?.PROD)
@@ -11,10 +9,9 @@ export function resolveApiBaseUrl(
     return configured.endsWith('/api') ? configured : `${configured}/api`;
   }
   if (isProd) {
-    console.warn(
-      `VITE_API_URL is not configured for production build; defaulting API base URL to ${DEFAULT_PRODUCTION_API_URL}/api`
+    console.error(
+      'VITE_API_URL is not set for this build. Set it to your backend URL (for example https://my-backend.vercel.app) and redeploy the frontend; until then API calls go to this site\'s own /api path.'
     );
-    return `${DEFAULT_PRODUCTION_API_URL}/api`;
   }
   return '/api';
 }

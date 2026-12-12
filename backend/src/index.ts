@@ -1,8 +1,10 @@
 import 'dotenv/config';
+import './lib/env';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import { rateLimit } from 'express-rate-limit';
 import { initDB, closeDB } from './db/database';
+import { logEvent, describeError } from './lib/logger';
 
 import authRoutes from './routes/auth';
 import studentRoutes from './routes/students';
@@ -106,7 +108,7 @@ export const dbReady: Promise<void> = {
 };
 
 app.get('/', (_req: Request, res: Response) => {
-  res.json({ status: 'ok', service: 'TalentX API', health: '/health' });
+  res.json({ status: 'ok', service: 'Sports & Arts Management API', health: '/health' });
 });
 
 app.get('/robots.txt', (_req: Request, res: Response) => {
@@ -147,7 +149,8 @@ app.get(['/health', '/api/health'], async (_req: Request, res: Response) => {
     const { prisma } = await import('./db/database');
     await prisma.$queryRaw`SELECT 1`;
     res.json({ status: 'ok', database: 'connected', uptime: Math.round(process.uptime()) });
-  } catch {
+  } catch (err) {
+    logEvent('error', 'health_check_failed', describeError(err));
     res.status(503).json({ status: 'error', database: 'disconnected' });
   }
 });
@@ -221,10 +224,14 @@ app.use((req: Request, res: Response) => {
 });
 
 app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
-  if (process.env.NODE_ENV !== 'production') console.error(err);
-  if (err?.message === 'Origin not allowed by CORS') return res.status(403).json({ error: 'Origin not allowed' });
+  if (err?.message === 'Origin not allowed by CORS') {
+    logEvent('warn', 'cors_rejected', { method: req.method, path: req.path, origin: req.headers.origin });
+    return res.status(403).json({ error: 'Origin not allowed' });
+  }
   if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Request body is too large' });
   if (err?.type === 'entity.parse.failed' || err instanceof SyntaxError) return res.status(400).json({ error: 'Malformed JSON request body' });
+  // Always log unexpected errors (also in production) so they appear in host logs.
+  logEvent('error', 'unhandled_request_error', { method: req.method, path: req.path, status: 500, ...describeError(err) });
   res.status(500).json({ error: 'Internal server error' });
 });
 
