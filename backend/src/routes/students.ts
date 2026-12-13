@@ -1,3 +1,5 @@
+import { parseOptionalDate } from '../lib/dateValidation';
+import { reportInternalError, reportRouteError } from '../lib/logger';
 import express from 'express';
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
@@ -10,15 +12,6 @@ import { generateTemporaryPassword, hashPassword } from '../lib/security';
 
 const router = express.Router();
 
-function parseOptionalDate(val: any): Date | null {
-  if (!val || typeof val !== 'string' || !val.trim()) return null;
-  const s = val.trim().slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-  const [y, m, d] = s.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
-  return dt;
-}
 
 function serializeStudentRow(row: any) {
   if (!row) return row;
@@ -104,7 +97,7 @@ router.get('/next-chest', authenticateToken, requireStudentManager, async (req: 
     const nextChest = `${prefix}${String(nextNum).padStart(3, '0')}`;
     res.json({ chest_number: nextChest });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'students_request_failed');
   }
 });
 
@@ -143,7 +136,7 @@ router.get('/export/csv', authenticateToken, requireStudentManager, async (req: 
     });
     res.end();
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'students_request_failed');
   }
 });
 
@@ -200,34 +193,42 @@ router.get('/me', authenticateToken, requireStudent, async (req: any, res) => {
 
     res.json(student);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'students_request_failed');
   }
 });
 
 router.put('/me', authenticateToken, requireStudent, async (req: any, res) => {
   const { phone, email, date_of_birth, gender } = req.body || {};
-  if (gender !== undefined && gender !== null && gender !== '' && !['male', 'female', 'other'].includes(String(gender))) {
+  if (phone !== undefined && phone !== null && typeof phone !== 'string') {
+    return res.status(400).json({ error: 'Phone must be text' });
+  }
+  if (typeof phone === 'string' && phone.trim().length > 20) {
+    return res.status(400).json({ error: 'Phone number is too long' });
+  }
+  if (gender !== undefined && gender !== null && gender !== '' && (typeof gender !== 'string' || !['male', 'female', 'other'].includes(gender))) {
     return res.status(400).json({ error: 'Gender must be male, female, or other' });
   }
-  if (email !== undefined && email !== null && String(email).trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim())) {
-    return res.status(400).json({ error: 'Invalid email address format' });
+  if (email !== undefined && email !== null && email !== '') {
+    if (typeof email !== 'string' || email.trim().length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      return res.status(400).json({ error: 'Invalid email address format' });
+    }
   }
+  const data: Record<string, unknown> = {};
+  if (phone !== undefined) data.phone = phone ? phone.trim() : null;
+  if (email !== undefined) data.email = email ? email.trim() : null;
+  if (gender !== undefined) data.gender = gender || null;
+
   try {
+    if (date_of_birth !== undefined) data.date_of_birth = parseOptionalDate(date_of_birth);
+    if (Object.keys(data).length === 0) return res.status(400).json({ error: 'Provide at least one profile field to update' });
+
     const student = await prisma.student.findUnique({ where: { user_id: Number(req.user.id) }, select: { id: true } });
     if (!student) return res.status(404).json({ error: 'Student not found' });
 
-    await prisma.student.update({
-      where: { id: student.id },
-      data: {
-        phone: phone ? String(phone).trim() : null,
-        email: email ? String(email).trim() : null,
-        date_of_birth: parseOptionalDate(date_of_birth),
-        gender: gender || null,
-      },
-    });
+    await prisma.student.update({ where: { id: student.id }, data });
     res.json({ success: true, message: 'Profile updated' });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'students_request_failed');
   }
 });
 
@@ -295,7 +296,7 @@ router.get('/:id', authenticateToken, async (req: any, res) => {
     student.certificates = certRes.rows;
     res.json(student);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'students_request_failed');
   }
 });
 
@@ -304,8 +305,8 @@ router.get('/', authenticateToken, requireStudentManager, async (req: any, res) 
   const classCourse = req.query.class_course as string;
   const semester = req.query.semester as string;
   const gender = req.query.gender as string;
-  const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
-  const limit = Math.min(10000, Math.max(1, parseInt(req.query.limit as string, 10) || 20));
+  const page = Math.min(1_000_000, Math.max(1, parseInt(req.query.page as string, 10) || 1));
+  const limit = Math.min(1000, Math.max(1, parseInt(req.query.limit as string, 10) || 20));
   const offset = (page - 1) * limit;
 
   try {
@@ -373,7 +374,7 @@ router.get('/', authenticateToken, requireStudentManager, async (req: any, res) 
       limit,
     });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'students_request_failed');
   }
 });
 
@@ -470,7 +471,7 @@ router.post('/', authenticateToken, requireStudentManager, async (req: any, res)
     if (isUniqueViolation(e)) {
       return res.status(409).json({ error: 'Duplicate PRN, admission number, or username already exists' });
     }
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'students_request_failed');
   }
 });
 
@@ -488,6 +489,10 @@ router.put('/:id', authenticateToken, requireStudentManager, async (req: any, re
   }
   if (gender !== undefined && gender !== null && gender !== '' && !['male', 'female', 'other'].includes(String(gender))) {
     return res.status(400).json({ error: 'Gender must be male, female, or other' });
+  }
+  const cleanUsername = username === undefined ? undefined : (typeof username === 'string' ? username.trim() : '');
+  if (cleanUsername !== undefined && (cleanUsername.length < 2 || cleanUsername.length > 32 || !/^[A-Za-z0-9._-]+$/.test(cleanUsername))) {
+    return res.status(400).json({ error: 'Username must be 2-32 characters using letters, numbers, dot, underscore or hyphen' });
   }
   if (email !== undefined && email !== null && String(email).trim() !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim())) {
     return res.status(400).json({ error: 'Invalid email address format' });
@@ -546,27 +551,23 @@ router.put('/:id', authenticateToken, requireStudentManager, async (req: any, re
         data: {
           name: cleanName,
           prn: cleanPrn,
-          admission_number: admission_number || null,
+          ...(admission_number !== undefined ? { admission_number: admission_number || null } : {}),
           class_course: targetDeptObj.code,
           department_code: targetDeptObj.code,
           department_name: targetDeptObj.name,
           branch_code: branchCode,
           branch_name: branchName,
-          division: division || null,
+          ...(division !== undefined ? { division: division || null } : {}),
           semester: finalSemester,
-          gender: gender || null,
-          date_of_birth: parseOptionalDate(date_of_birth),
-          phone: phone || null,
-          email: email || null,
+          ...(gender !== undefined ? { gender: gender || null } : {}),
+          ...(date_of_birth !== undefined ? { date_of_birth: parseOptionalDate(date_of_birth) } : {}),
+          ...(phone !== undefined ? { phone: phone || null } : {}),
+          ...(email !== undefined ? { email: email || null } : {}),
           chest_number: finalChestNumber,
         },
       });
 
-      if (username !== undefined) {
-        const cleanUsername = typeof username === 'string' ? username.trim() : '';
-        if (cleanUsername.length < 2) {
-          return { status: 400 as const, error: 'Username must be at least 2 characters' };
-        }
+      if (cleanUsername !== undefined) {
         await tx.user.update({ where: { id: student.user_id }, data: { username: cleanUsername } });
       }
       await logAction(req.user.id, 'update_student', 'student', String(id), `Updated student ${cleanName}`, tx);
@@ -580,7 +581,7 @@ router.put('/:id', authenticateToken, requireStudentManager, async (req: any, re
     if (isUniqueViolation(e)) {
       return res.status(409).json({ error: 'Duplicate PRN, admission number, or username already exists' });
     }
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'students_request_failed');
   }
 });
 
@@ -637,7 +638,7 @@ router.delete('/:id', authenticateToken, requireStudentManager, async (req: any,
       message: `${student.name} (PRN: ${student.prn}) deactivated. Historical records preserved.`,
     });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message || 'Failed to deactivate student' });
+    reportRouteError(res, e, 'students_deactivate_failed');
   }
 });
 
@@ -713,7 +714,8 @@ router.post('/bulk-delete', authenticateToken, requireStudentManager, async (req
     });
   } catch (e: any) {
     const status = e.statusCode || (e.message?.includes('assigned department') ? 403 : isRosterLockedError(e) ? 409 : 500);
-    res.status(status).json({ error: e.message || 'Failed to deactivate students' });
+    if (status >= 500) return reportInternalError(res, e, 'students_bulk_deactivate_failed');
+    res.status(status).json({ error: e.message || 'Request failed' });
   }
 });
 
@@ -743,7 +745,7 @@ router.post('/:id/reset-password', authenticateToken, requireStudentManager, asy
     await logAction(req.user.id, 'UPDATE', 'users', student.user_id.toString(), 'Reset student password');
     res.json({ success: true, temporary_password: temporaryPassword });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'students_request_failed');
   }
 });
 
@@ -877,7 +879,7 @@ router.post('/import/preview', authenticateToken, requireStudentManager, async (
       rows: validated,
     });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'students_request_failed');
   }
 });
 
@@ -1029,7 +1031,8 @@ router.post('/import', authenticateToken, requireStudentManager, async (req: any
 
     res.json({ created, updated, skipped, errors, generatedCredentials });
   } catch (e: any) {
-    res.status(isUniqueViolation(e) ? 409 : 500).json({ error: e.message });
+    if (isUniqueViolation(e)) return res.status(409).json({ error: 'One or more imported students conflict with existing records' });
+    return reportInternalError(res, e, 'students_import_failed');
   }
 });
 
@@ -1097,8 +1100,8 @@ router.post('/bulk-update', authenticateToken, requireStudentManager, async (req
     invalidateCachePrefix('points:');
     res.json({ success: true, count: updatedCount });
   } catch (e: any) {
-    const status = e.message?.includes('assigned department') ? 403 : 500;
-    res.status(status).json({ error: e.message });
+    if (e.message?.includes('assigned department')) return res.status(403).json({ error: e.message });
+    return reportInternalError(res, e, 'students_bulk_update_failed');
   }
 });
 

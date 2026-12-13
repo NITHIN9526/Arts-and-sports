@@ -6,8 +6,6 @@ build/
 !.env.example
 data/
 backups/
-*.sqlite
-*.sqlite3
 *.dump
 .DS_Store
 .vscode/

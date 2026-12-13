@@ -1,3 +1,4 @@
+import { reportInternalError, reportRouteError } from '../lib/logger';
 import express from 'express';
 import path from 'path';
 import { prisma, createDatabaseBackup, isRosterLockedError } from '../db/database';
@@ -19,7 +20,7 @@ const EDITABLE_SETTING_KEYS = new Set([
 router.get('/', authenticateToken, requireAdmin, async (_req, res) => {
   try {
     const settings = await prisma.systemSetting.findMany({
-      where: { key: { not: 'legacy_student_default_pw_invalidated' } },
+      where: { key: { notIn: ['legacy_student_default_pw_invalidated', 'legacy_pending_registrations_promoted'] } },
       select: { key: true, value: true },
     });
     const result = settings.reduce((acc, curr) => {
@@ -28,7 +29,7 @@ router.get('/', authenticateToken, requireAdmin, async (_req, res) => {
     }, {} as Record<string, string | null>);
     res.json(result);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'settings_request_failed');
   }
 });
 
@@ -69,7 +70,7 @@ router.put('/', authenticateToken, requireSuperAdmin, async (req: any, res) => {
     invalidateCachePrefix('teams:', 'points:');
     res.json({ success: true });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'settings_request_failed');
   }
 });
 
@@ -80,7 +81,7 @@ router.post('/backup', authenticateToken, requireSuperAdmin, async (req: any, re
     await logAction(req.user.id, 'BACKUP', 'database', filename, `Created PostgreSQL backup ${filename}`);
     res.status(201).json({ success: true, filename });
   } catch (e: any) {
-    res.status(500).json({ error: e.message || 'Database backup failed' });
+    reportInternalError(res, e, 'database_backup_failed');
   }
 });
 

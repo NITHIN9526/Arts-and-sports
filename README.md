@@ -71,34 +71,6 @@ cd frontend && npm run dev
 
 ---
 
-## Migrating Existing SQLite Data to PostgreSQL
-
-If you have an existing SQLite database (e.g., `backend/data/sports_arts.db`), migrate in phases without deleting or modifying the SQLite file:
-
-1. **Back up your SQLite database first** (stop the old SQLite server before copying):
-   ```bash
-   cp backend/data/sports_arts.db backend/data/sports_arts.db.pre-pg.bak
-   ```
-2. **Apply the PostgreSQL schema**:
-   ```bash
-   cd backend
-   npx prisma generate
-   npx prisma migrate deploy
-   ```
-3. **Run the SQLite-to-PostgreSQL migration script** (opens SQLite strictly read-only, preserves IDs and foreign-key relationships, converts types, handles duplicate records safely, resets PostgreSQL `SERIAL` sequences, and verifies before/after record counts):
-   ```bash
-   cd backend
-   npm run db:migrate:sqlite -- ./data/sports_arts.db
-   ```
-   Pass `--reset` only when migrating into a database that already contains seed rows you want replaced by the SQLite dataset:
-   ```bash
-   cd backend
-   npm run db:migrate:sqlite -- ./data/sports_arts.db --reset
-   ```
-4. **Keep the original SQLite file** (`backend/data/sports_arts.db`) preserved until you have verified all reports, logins, and counts on PostgreSQL.
-
----
-
 ## Backup and Recovery (PostgreSQL)
 
 ### Automated / CLI Backup
@@ -130,36 +102,57 @@ pg_restore --clean --if-exists --single-transaction --no-owner --no-privileges -
 
 ---
 
-## Production Deployment Instructions
+## Hosting Guide (any provider: Vercel + Neon example)
 
-1. **Provision Managed PostgreSQL** (e.g., Render PostgreSQL, Neon, Supabase, or AWS RDS) with automated daily snapshots and SSL enabled.
-2. **Configure Backend Production Environment Variables** (never in frontend):
-   - `NODE_ENV=production`
-   - `HOST=0.0.0.0`
-   - `PORT=3001`
-   - `APP_ORIGINS=https://your-frontend-domain.com`
-   - `DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/DBNAME?schema=public&sslmode=require&connection_limit=20&pool_timeout=15"`
-   - `JWT_SECRET=<strong-random-secret-at-least-32-chars>`
-   - `PGPOOL_MAX=20`
-   - `PG_SSL=true`
-   - `PG_SSL_REJECT_UNAUTHORIZED=true`
-3. **Run Migrations and Build**:
-   ```bash
-   cd backend
-   npm ci
-   npx prisma generate
-   npx prisma migrate deploy
-   npm run build
-   ```
-4. **Start Production Server**:
-   ```bash
-   cd backend
-   npm start
-   ```
-5. **Post-Deploy Verification**:
-   - Change all default administrator, judge, and tutor passwords immediately.
-   - Verify `/api/events`, `/api/students`, `/api/points/departments`, and `/api/certificates/verify/:code`.
-   - Schedule automated `pg_dump` backups and test `pg_restore --list` periodically.
+You only need a PostgreSQL database and two places to run the code. Nothing is hard-coded: everything is set through environment variables.
+
+### Backend environment variables
+
+| Variable | Required | Value |
+|---|---|---|
+| `NODE_ENV` | yes | `production` |
+| `DATABASE_URL` | yes | PostgreSQL URL, for example your Neon string ending in `?sslmode=require` (pooled or direct both work) |
+| `JWT_SECRET` | yes | 32+ random characters: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` |
+| `APP_ORIGINS` | yes | Your frontend URL, comma-separated if several, no trailing slash (`https://my-app.vercel.app`) |
+| `INITIAL_SUPERADMIN_USERNAME` | first run | 3-32 characters: letters, numbers, `.`, `_`, `-` |
+| `INITIAL_SUPERADMIN_PASSWORD` | first run | 16-72 characters |
+| `PG_SSL` | managed DBs | `true` for Neon, RDS, Supabase, Render |
+| `DIRECT_URL` | optional | Non-pooled URL used only for migrations (auto-derived for Neon `-pooler` hosts) |
+| `SKIP_DB_MIGRATE` | optional | `true` to stop the Vercel build from applying migrations |
+| `INITIAL_SUPERADMIN_NAME`, `INSTITUTION_NAME`, `ACADEMIC_YEAR` | optional | Display values for the first bootstrap |
+
+The first request after the very first deploy creates your superadmin from the `INITIAL_SUPERADMIN_*` values (only when the database has no users). If a required variable is missing, the server logs one message listing everything that is wrong.
+
+### Frontend environment variable
+
+| Variable | Required | Value |
+|---|---|---|
+| `VITE_API_URL` | yes | Your backend URL, for example `https://my-backend.vercel.app` |
+
+Vite bakes this in at build time, so redeploy the frontend after changing it.
+
+### Deploy on Vercel + Neon
+
+1. Create a Neon project and copy its connection string.
+2. Import the repo in Vercel **twice**: once with Root Directory `backend`, once with Root Directory `frontend`.
+3. Add the backend variables to the backend project and `VITE_API_URL` to the frontend project, then deploy the backend first. The backend build applies database migrations automatically (`vercel-build`).
+4. Open `https://<your-backend>/health`. You should see `{"status":"ok","database":"connected"}`.
+5. Open the frontend and log in with `INITIAL_SUPERADMIN_USERNAME` and `INITIAL_SUPERADMIN_PASSWORD`.
+
+Errors are written to the host logs as one JSON line each (`unhandled_request_error`, `health_check_failed`, `startup_failed`).
+
+### Deploy on a normal server (VPS, Render, Railway)
+
+```bash
+cd backend
+npm ci
+npx prisma generate
+npx prisma migrate deploy   # use a direct (non-pooled) DATABASE_URL here
+npm run build
+npm start
+```
+
+Serve the built `frontend/dist` from any static host with `VITE_API_URL` set at build time.
 
 ---
 
@@ -206,7 +199,6 @@ project/
 │   │   │   ├── database.ts                 # PrismaClient + pg.Pool + initDB + pg_dump/pg_restore backups
 │   │   │   └── seed.ts                     # Idempotent PostgreSQL seed script
 │   │   ├── scripts/
-│   │   │   ├── migrate_sqlite_to_postgres.ts # Safe read-only SQLite -> PostgreSQL migrator
 │   │   │   ├── backup.ts                   # PostgreSQL backup CLI
 │   │   │   ├── restore.ts                  # PostgreSQL restore & verification CLI
 │   │   │   └── migrate_students.ts         # Department/chest number normalization script
@@ -220,4 +212,3 @@ project/
 ├── .env.example
 └── package.json
 ```
-# talentX

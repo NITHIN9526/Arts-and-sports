@@ -80,9 +80,9 @@ test('frontend pageTitles maps root path to Login and department names have no t
   assert.ok(!feConstants.includes('ENGEENING'));
 });
 
-test('frontend API base URL resolves backend domain without duplicate /api or silent prod fallback', () => {
+test('frontend API base URL resolves backend domain without duplicate /api and has no hard-coded backend', () => {
   const apiSrc = fs.readFileSync(path.join(__dirname, '../../frontend/src/lib/api.ts'), 'utf8');
-  assert.ok(apiSrc.includes("DEFAULT_PRODUCTION_API_URL = 'https://talent-x-backend.vercel.app'"));
+  assert.ok(!/vercel\.app/.test(apiSrc), 'api.ts must not hard-code a deployment URL');
 
   const ts = require('typescript');
   const fnMatch = apiSrc.match(/export function resolveApiBaseUrl\([\s\S]*?\n\}/);
@@ -94,7 +94,7 @@ test('frontend API base URL resolves backend domain without duplicate /api or si
   const exportsObj = {};
   const resolveApiBaseUrl = new Function(
     'exports',
-    `const DEFAULT_PRODUCTION_API_URL = 'https://talent-x-backend.vercel.app'; ${transpiled}; return exports.resolveApiBaseUrl;`
+    `const console = { error() {} }; ${transpiled}; return exports.resolveApiBaseUrl;`
   )(exportsObj);
 
   assert.equal(
@@ -109,10 +109,7 @@ test('frontend API base URL resolves backend domain without duplicate /api or si
     resolveApiBaseUrl('https://talent-x-backend.vercel.app/api', true),
     'https://talent-x-backend.vercel.app/api'
   );
-  assert.equal(
-    resolveApiBaseUrl('', true),
-    'https://talent-x-backend.vercel.app/api'
-  );
+  assert.equal(resolveApiBaseUrl('', true), '/api');
   assert.equal(resolveApiBaseUrl('', false), '/api');
 });
 

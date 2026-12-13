@@ -1,3 +1,5 @@
+import { parseOptionalDate } from '../lib/dateValidation';
+import { reportRouteError } from '../lib/logger';
 import express from 'express';
 import { Prisma } from '@prisma/client';
 import { prisma, pool, formatDateOnly } from '../db/database';
@@ -8,15 +10,6 @@ import { invalidateCachePrefix } from '../lib/cache';
 
 const router = express.Router();
 
-function parseOptionalDate(val: any): Date | null {
-  if (!val || typeof val !== 'string' || !val.trim()) return null;
-  const s = val.trim().slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-  const [y, m, d] = s.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
-  return dt;
-}
 
 function parseScope(raw: string | null | undefined): string[] {
   if (!raw) return [];
@@ -168,7 +161,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
   const sport = typeof req.query.sport === 'string' ? req.query.sport.trim() : '';
   const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
   const format = typeof req.query.format === 'string' ? req.query.format.trim() : '';
-  const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+  const page = Math.min(1_000_000, Math.max(1, parseInt(req.query.page as string, 10) || 1));
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10) || 20));
   const offset = (page - 1) * limit;
 
@@ -229,7 +222,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
       limit,
     });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportRouteError(res, e, 'tournaments_request_failed');
   }
 });
 
@@ -273,7 +266,7 @@ router.get('/matches/schedule', authenticateToken, async (req: any, res) => {
     );
     res.json(rows.map((m) => ({ ...m, match_date: formatDateOnly(m.match_date) })));
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportRouteError(res, e, 'tournaments_request_failed');
   }
 });
 
@@ -293,7 +286,7 @@ router.get('/:id', authenticateToken, async (req, res) => {
     if (!rows[0]) return res.status(404).json({ error: 'Tournament not found' });
     res.json(await hydrateTournament(rows[0]));
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportRouteError(res, e, 'tournaments_request_failed');
   }
 });
 
@@ -337,7 +330,7 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
     await logAction(req.user.id, 'CREATE', 'tournaments', String(created.id), `Created ${format} tournament ${name.trim()} (${sport.trim()})`);
     res.status(201).json(await hydrateTournament(created));
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportRouteError(res, e, 'tournaments_request_failed');
   }
 });
 
@@ -389,7 +382,7 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
     await logAction(req.user.id, 'UPDATE', 'tournaments', String(t.id), `Updated tournament ${t.name}`);
     res.json(await hydrateTournament(updated));
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportRouteError(res, e, 'tournaments_request_failed');
   }
 });
 
@@ -404,7 +397,7 @@ router.delete('/:id', authenticateToken, requireAdmin, async (req: any, res) => 
     await logAction(req.user.id, 'CANCEL', 'tournaments', String(t.id), `Cancelled tournament ${t.name}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportRouteError(res, e, 'tournaments_request_failed');
   }
 });
 
@@ -483,7 +476,7 @@ router.post('/:id/teams', authenticateToken, async (req: any, res) => {
     await logAction(req.user.id, 'REGISTER', 'tournament_teams', `${tournament.id}-${team.id}`, `Registered team ${team.name} in ${tournament.name}`);
     res.status(201).json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportRouteError(res, e, 'tournaments_request_failed');
   }
 });
 
@@ -519,7 +512,7 @@ router.delete('/:id/teams/:teamId', authenticateToken, async (req: any, res) => 
     await logAction(req.user.id, 'WITHDRAW', 'tournament_teams', `${tournament.id}-${team.id}`, `Withdrew team ${team.name}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportRouteError(res, e, 'tournaments_request_failed');
   }
 });
 
@@ -678,7 +671,7 @@ router.post('/:id/generate-fixtures', authenticateToken, requireAdmin, async (re
     const updated = await prisma.tournament.findUnique({ where: { id: tournament.id } });
     res.status(201).json(await hydrateTournament(updated));
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportRouteError(res, e, 'tournaments_request_failed');
   }
 });
 
@@ -780,7 +773,7 @@ router.put('/:id/matches/:matchId', authenticateToken, requireAdmin, async (req:
     const t = await prisma.tournament.findUnique({ where: { id: tournamentId } });
     res.json(await hydrateTournament(t));
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportRouteError(res, e, 'tournaments_request_failed');
   }
 });
 
@@ -904,7 +897,7 @@ router.post('/:id/matches/:matchId/result', authenticateToken, async (req: any, 
     );
     res.json(await hydrateTournament(updatedRows[0]));
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportRouteError(res, e, 'tournaments_request_failed');
   }
 });
 

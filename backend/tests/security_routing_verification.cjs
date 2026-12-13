@@ -4,6 +4,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { PassThrough } = require('node:stream');
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-verification-secret-key-at-least-32-chars';
 process.env.NODE_ENV = 'test';
@@ -134,6 +135,12 @@ const mockPrisma = {
     findUnique: async ({ where }) => {
       if (where.id !== undefined) return state.users.find((u) => u.id === where.id) || null;
       if (where.username !== undefined) return state.users.find((u) => u.username === where.username) || null;
+      return null;
+    },
+    findFirst: async ({ where }) => {
+      if (where.username?.equals !== undefined) {
+        return state.users.find((u) => u.username.toLowerCase() === String(where.username.equals).toLowerCase()) || null;
+      }
       return null;
     },
     findMany: async ({ where }) => {
@@ -283,7 +290,7 @@ require.cache[dbModulePath] = {
 
 const { app } = require('../dist/index');
 
-async function api(reqPath, { method = 'GET', body, token, forwardedFor } = {}) {
+async function api(reqPath, { method = 'GET', body, token, forwardedFor, origin } = {}) {
   const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), 'utf8');
   const socket = new PassThrough();
   socket.remoteAddress = forwardedFor || '127.0.0.1';
@@ -295,7 +302,8 @@ async function api(reqPath, { method = 'GET', body, token, forwardedFor } = {}) 
     'content-type': 'application/json',
     ...(payload ? { 'content-length': String(payload.length) } : {}),
     ...(token ? { authorization: `Bearer ${token}` } : {}),
-    ...(forwardedFor ? { 'x-forwarded-for': forwardedFor } : {}),
+    ...(origin ? { origin } : {}),
+    ...(method === 'OPTIONS' ? { 'access-control-request-method': 'POST' } : {}),
   };
 
   const res = new http.ServerResponse(req);
@@ -399,6 +407,37 @@ test('backend serves robots.txt, sitemap.xml with proper MIME types, and 404 for
   const unknownApi = await api('/api/does-not-exist-404');
   assert.equal(unknownApi.status, 404);
   assert.equal(unknownApi.data.error, 'Route not found');
+});
+
+test('CORS accepts configured origins and rejects unknown origins with 403', async () => {
+  const allowed = await api('/api/auth/login', { method: 'OPTIONS', origin: 'http://localhost:5173' });
+  assert.equal(allowed.status, 204);
+  assert.equal(allowed.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+
+  const rejected = await api('/api/auth/login', { method: 'OPTIONS', origin: 'https://attacker.example' });
+  assert.equal(rejected.status, 403);
+  assert.deepEqual(rejected.data, { error: 'Origin not allowed' });
+});
+
+test('HTTP smoke flow: health, bootstrap superadmin login, authenticated request, and bad token', async () => {
+  resetFixtures();
+  const health = await api('/health');
+  assert.equal(health.status, 200);
+  assert.deepEqual(health.data.status, 'ok');
+  assert.equal(health.data.database, 'connected');
+
+  const login = await loginAs('superadmin', 'SuperStrong@123', '10.0.0.21');
+  assert.equal(login.status, 200);
+  assert.ok(login.data.token);
+  assert.equal(login.data.user.role, 'superadmin');
+
+  const authenticated = await api('/api/auth/me', { token: login.data.token });
+  assert.equal(authenticated.status, 200);
+  assert.equal(authenticated.data.username, 'superadmin');
+
+  const badToken = await api('/api/auth/me', { token: 'not-a-valid-jwt' });
+  assert.equal(badToken.status, 401);
+  assert.deepEqual(badToken.data, { error: 'Invalid token' });
 });
 
 test('certificate verification handles empty, whitespace, long, XSS, SQL-like, valid, not-found, and server error safely', async () => {
@@ -545,6 +584,34 @@ test('RBAC enforces 401/403 across roles, isolates judges to assigned events, an
   // Disabled user immediately gets 401 even with existing valid JWT/session
   state.users.find((u) => u.id === 4).is_active = false;
   assert.equal((await api('/api/events', { token: stuToken })).status, 401);
+});
+
+
+test('unknown usernames receive the same generic credential response and non-HS256 tokens are rejected', async () => {
+  resetFixtures();
+  const missing = await api('/api/auth/login', {
+    method: 'POST',
+    body: { username: 'missing-account', password: 'WrongPassword@123' },
+  });
+  assert.equal(missing.status, 401);
+  assert.deepEqual(missing.data, { error: 'Invalid credentials' });
+
+  state.users.find((u) => u.id === 2).username = 'AdminOne';
+  const normalizedLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { username: 'adminone', password: 'AdminStrong@123' },
+  });
+  assert.equal(normalizedLogin.status, 200);
+  assert.equal(normalizedLogin.data.user.username, 'AdminOne');
+
+  const alternateAlgorithmToken = jwt.sign(
+    { id: 1, username: 'superadmin', role: 'superadmin', name: 'Super Admin' },
+    process.env.JWT_SECRET,
+    { algorithm: 'HS384', expiresIn: '5m', jwtid: 'alternate-algorithm-session' }
+  );
+  const rejected = await api('/api/auth/me', { token: alternateAlgorithmToken });
+  assert.equal(rejected.status, 401);
+  assert.deepEqual(rejected.data, { error: 'Invalid token' });
 });
 
 test('server-side login rate limiting returns 429 after burst from a single IP', async () => {

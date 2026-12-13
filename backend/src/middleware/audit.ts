@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../db/database';
+import { logEvent, describeError } from '../lib/logger';
 
 function sanitizeDetails(raw: string): string {
   return String(raw || '')
@@ -27,6 +28,6 @@ export async function logAction(
       },
     });
   } catch (e) {
-    console.error('Audit log error:', e);
+    logEvent('error', 'audit_log_write_failed', describeError(e));
   }
 }

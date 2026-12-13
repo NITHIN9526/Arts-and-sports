@@ -1,8 +1,10 @@
 import 'dotenv/config';
+import './lib/env';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import { rateLimit } from 'express-rate-limit';
 import { initDB, closeDB } from './db/database';
+import { logEvent, describeError } from './lib/logger';
 
 import authRoutes from './routes/auth';
 import studentRoutes from './routes/students';
@@ -30,7 +32,7 @@ import relayRoutes from './routes/relay';
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+app.set('trust proxy', process.env.VERCEL === '1' ? 1 : false);
 
 const configuredOrigins = process.env.APP_ORIGINS;
 if (process.env.NODE_ENV === 'production' && !configuredOrigins?.trim()) {
@@ -38,7 +40,10 @@ if (process.env.NODE_ENV === 'production' && !configuredOrigins?.trim()) {
 }
 const allowedOrigins = (configuredOrigins || 'http://localhost:5173,http://127.0.0.1:5173')
   .split(',')
-  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .map((origin) => {
+    try { return new URL(origin.trim()).origin; }
+    catch { return ''; }
+  })
   .filter(Boolean);
 if (allowedOrigins.length === 0) throw new Error('APP_ORIGINS must contain at least one valid origin');
 
@@ -106,7 +111,7 @@ export const dbReady: Promise<void> = {
 };
 
 app.get('/', (_req: Request, res: Response) => {
-  res.json({ status: 'ok', service: 'TalentX API', health: '/health' });
+  res.json({ status: 'ok', service: 'Sports & Arts Management API', health: '/health' });
 });
 
 app.get('/robots.txt', (_req: Request, res: Response) => {
@@ -141,13 +146,22 @@ app.get('/sitemap.xml', (req: Request, res: Response) => {
   res.send(xml);
 });
 
-app.get(['/health', '/api/health'], async (_req: Request, res: Response) => {
+const healthRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many health checks; try again later' },
+});
+
+app.get(['/health', '/api/health'], healthRateLimit, async (_req: Request, res: Response) => {
   try {
     await initDB();
     const { prisma } = await import('./db/database');
     await prisma.$queryRaw`SELECT 1`;
     res.json({ status: 'ok', database: 'connected', uptime: Math.round(process.uptime()) });
-  } catch {
+  } catch (err) {
+    logEvent('error', 'health_check_failed', describeError(err));
     res.status(503).json({ status: 'error', database: 'disconnected' });
   }
 });
@@ -221,10 +235,14 @@ app.use((req: Request, res: Response) => {
 });
 
 app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
-  if (process.env.NODE_ENV !== 'production') console.error(err);
-  if (err?.message === 'Origin not allowed by CORS') return res.status(403).json({ error: 'Origin not allowed' });
+  if (err?.message === 'Origin not allowed by CORS') {
+    logEvent('warn', 'cors_rejected', { method: req.method, path: req.path, origin: req.headers.origin });
+    return res.status(403).json({ error: 'Origin not allowed' });
+  }
   if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Request body is too large' });
   if (err?.type === 'entity.parse.failed' || err instanceof SyntaxError) return res.status(400).json({ error: 'Malformed JSON request body' });
+  // Always log unexpected errors (also in production) so they appear in host logs.
+  logEvent('error', 'unhandled_request_error', { method: req.method, path: req.path, status: 500, ...describeError(err) });
   res.status(500).json({ error: 'Internal server error' });
 });
 
@@ -247,7 +265,7 @@ if (require.main === module) {
       process.on('SIGTERM', shutdown);
     })
     .catch((err) => {
-      console.error('Failed to initialize PostgreSQL database:', err);
+      logEvent('error', 'database_initialization_failed', describeError(err));
       process.exit(1);
     });
 }

@@ -1,3 +1,4 @@
+import { reportInternalError } from '../lib/logger';
 import express from 'express';
 import { prisma, pool, formatDateOnly } from '../db/database';
 import { authenticateToken, requireAdmin } from '../middleware/auth';
@@ -129,7 +130,7 @@ router.get('/filters', authenticateToken, requireAdmin, async (_req, res) => {
       ],
     });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'analytics_request_failed');
   }
 });
 
@@ -992,7 +993,7 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
       },
     });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'analytics_request_failed');
   }
 });
 

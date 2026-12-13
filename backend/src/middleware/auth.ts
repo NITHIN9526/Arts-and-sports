@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../db/database';
 import { JWT_SECRET } from '../config';
+import { logEvent, describeError } from '../lib/logger';
 
 export { JWT_SECRET };
 
@@ -19,35 +20,47 @@ export interface AuthRequest extends Request {
 
 export async function authenticateToken(req: any, res: Response, next: NextFunction) {
   const authHeader = req.headers['authorization'];
-  const token = authHeader && authHeader.split(' ')[1];
+  const match = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+([^\s]+)$/i) : null;
+  const token = match?.[1];
   if (!token) return res.status(401).json({ error: 'No token provided' });
+
+  let decoded: any;
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as any;
+    decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as any;
+    if (!decoded || !Number.isInteger(Number(decoded.id)) || Number(decoded.id) <= 0 || typeof decoded.jti !== 'string') {
+      return res.status(401).json({ error: 'Invalid token' });
+    }
+  } catch {
+    return res.status(401).json({ error: 'Invalid token' });
+  }
+
+  try {
+    const userId = Number(decoded.id);
     const [session, user, tutor, judge] = await Promise.all([
       prisma.session.findFirst({
-        where: { id: String(decoded.jti), expires_at: { gt: BigInt(Date.now()) } },
+        where: { id: decoded.jti, expires_at: { gt: BigInt(Date.now()) } },
         select: { user_id: true },
       }),
       prisma.user.findUnique({
-        where: { id: Number(decoded.id) },
+        where: { id: userId },
         select: { id: true, username: true, role: true, is_active: true, approval_status: true, must_change_password: true },
       }),
       prisma.tutor.findUnique({
-        where: { user_id: Number(decoded.id) },
+        where: { user_id: userId },
         select: { department_code: true, department_name: true, name: true },
       }),
       prisma.judge.findUnique({
-        where: { user_id: Number(decoded.id) },
+        where: { user_id: userId },
         select: { is_active: true },
       }),
     ]);
 
     if (
       !session ||
-      session.user_id !== decoded.id ||
+      session.user_id !== userId ||
       !user?.is_active ||
       (user.role === 'student' && user.approval_status !== 'approved') ||
-      (user.role === 'judge' && judge && !judge.is_active)
+      (user.role === 'judge' && (!judge || !judge.is_active))
     ) {
       return res.status(401).json({ error: 'Session expired or account disabled' });
     }
@@ -71,9 +84,10 @@ export async function authenticateToken(req: any, res: Response, next: NextFunct
         code: 'MUST_CHANGE_PASSWORD',
       });
     }
-    next();
-  } catch {
-    return res.status(401).json({ error: 'Invalid token' });
+    return next();
+  } catch (err) {
+    logEvent('error', 'authentication_lookup_failed', describeError(err));
+    return next(err);
   }
 }
 

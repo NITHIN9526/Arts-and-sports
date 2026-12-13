@@ -29,6 +29,10 @@ test('production bootstrap requires explicit credentials and creates no demo acc
 
   const users = await prisma.user.findMany({ select: { username: true, role: true } });
   assert.deepEqual(users, [{ username: 'production-admin', role: 'superadmin' }]);
+
+  // Concurrent cold starts must not fail or create a second admin.
+  await Promise.all([seed(), seed()]);
+  assert.equal(await prisma.user.count(), 1);
   assert.equal(await prisma.student.count(), 0);
   assert.equal(await prisma.judge.count(), 0);
   assert.equal(await prisma.tutor.count(), 0);

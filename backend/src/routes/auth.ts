@@ -1,3 +1,5 @@
+import { parseOptionalDate } from '../lib/dateValidation';
+import { reportInternalError, reportRouteError } from '../lib/logger';
 import { Router, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -17,15 +19,9 @@ import {
 
 const router = Router();
 
-function parseOptionalDate(val: any): Date | null {
-  if (!val || typeof val !== 'string' || !val.trim()) return null;
-  const s = val.trim().slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-  const [y, m, d] = s.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
-  return dt;
-}
+// Same bcrypt cost as real password hashes to avoid username-enumeration timing differences.
+const DUMMY_PASSWORD_HASH = '$2a$12$sqgtbBecZ9QHxJbDp0q5duW3Isz8idGlV.514fwNWLyb0Z/SZxGnm';
+
 
 router.get('/me', authenticateToken, async (req: any, res: Response) => {
   res.json({
@@ -44,9 +40,12 @@ router.post('/login', async (req: any, res: Response) => {
   if (!cleanUsername || typeof password !== 'string' || !password) {
     return res.status(400).json({ error: 'Missing username or password' });
   }
+  if (cleanUsername.length > 64 || Buffer.byteLength(password, 'utf8') > 1024) {
+    return res.status(400).json({ error: 'Username or password is too long' });
+  }
 
   try {
-    let user = await prisma.user.findUnique({ where: { username: cleanUsername } });
+    let user = await prisma.user.findFirst({ where: { username: { equals: cleanUsername, mode: 'insensitive' } } });
 
     if (!user) {
       const student = await prisma.student.findFirst({
@@ -58,7 +57,10 @@ router.post('/login', async (req: any, res: Response) => {
       }
     }
 
-    if (!user) return res.status(401).json({ error: 'Invalid credentials' });
+    if (!user) {
+      await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
+      return res.status(401).json({ error: 'Invalid credentials' });
+    }
 
     if (user.locked_until && user.locked_until.getTime() > Date.now()) {
       const remainingMinutes = Math.max(1, Math.ceil((user.locked_until.getTime() - Date.now()) / 60000));
@@ -83,23 +85,36 @@ router.post('/login', async (req: any, res: Response) => {
 
     const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) {
-      const resetExpiredCounter = user.locked_until && user.locked_until.getTime() <= Date.now();
-      const nextAttempts = (resetExpiredCounter ? 0 : user.failed_login_attempts) + 1;
-      const shouldLock = nextAttempts >= MAX_FAILED_LOGIN_ATTEMPTS;
-      const lockedUntil = shouldLock ? new Date(Date.now() + ACCOUNT_LOCKOUT_DURATION_MS) : null;
-
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { failed_login_attempts: nextAttempts, locked_until: lockedUntil },
+      // Lock the user row so simultaneous failed attempts cannot overwrite each other.
+      const failure = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM users WHERE id = ${user!.id} FOR UPDATE`;
+        const latest = await tx.user.findUnique({
+          where: { id: user!.id },
+          select: { failed_login_attempts: true, locked_until: true },
+        });
+        if (!latest) return { locked: false, attempts: 0 };
+        if (latest.locked_until && latest.locked_until.getTime() > Date.now()) {
+          return { locked: true, attempts: latest.failed_login_attempts };
+        }
+        const expired = latest.locked_until && latest.locked_until.getTime() <= Date.now();
+        const attempts = (expired ? 0 : latest.failed_login_attempts) + 1;
+        const locked = attempts >= MAX_FAILED_LOGIN_ATTEMPTS;
+        await tx.user.update({
+          where: { id: user!.id },
+          data: {
+            failed_login_attempts: attempts,
+            locked_until: locked ? new Date(Date.now() + ACCOUNT_LOCKOUT_DURATION_MS) : null,
+          },
+        });
+        return { locked, attempts };
       });
 
-      if (shouldLock) {
-        await logAction(user.id, 'login_locked', 'user', user.id.toString(), `Account locked for 15 minutes after ${nextAttempts} failed attempts`);
+      if (failure.locked) {
+        await logAction(user.id, 'login_locked', 'user', user.id.toString(), `Account locked after ${failure.attempts} failed attempts`);
         return res.status(423).json({
-          error: 'Account temporarily locked after 5 failed login attempts. Try again in 15 minutes.',
+          error: 'Account temporarily locked after repeated failed login attempts. Try again in 15 minutes.',
         });
       }
-
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
@@ -149,7 +164,7 @@ router.post('/login', async (req: any, res: Response) => {
     };
 
     const sessionId = randomUUID();
-    const token = jwt.sign(payload, JWT_SECRET, { expiresIn: '7d', jwtid: sessionId });
+    const token = jwt.sign(payload, JWT_SECRET, { algorithm: 'HS256', expiresIn: '7d', jwtid: sessionId });
     const nowMs = BigInt(Date.now());
     const expiresAtMs = BigInt(Date.now() + 7 * 86400000);
 
@@ -164,7 +179,7 @@ router.post('/login', async (req: any, res: Response) => {
     await logAction(user.id, 'login', 'user', user.id.toString(), 'User logged in');
     res.json({ token, user: payload });
   } catch (e: any) {
-    res.status(500).json({ error: e.message || 'Login failed' });
+    reportInternalError(res, e, 'login_failed');
   }
 });
 
@@ -273,7 +288,7 @@ router.post('/register', async (req: any, res: Response) => {
     if (isUniqueViolation(e)) {
       return res.status(409).json({ error: 'Duplicate PRN, admission number, or username already exists' });
     }
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'auth_request_failed');
   }
 });
 
@@ -290,7 +305,7 @@ router.get('/student-approval-requests', authenticateToken, requireAdmin, async 
     );
     res.json(rows);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'auth_request_failed');
   }
 });
 
@@ -329,7 +344,7 @@ router.put('/student-approval-requests/:userId', authenticateToken, requireAdmin
       message: status === 'approved' ? 'Student account approved' : 'Student registration rejected',
     });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'auth_request_failed');
   }
 });
 
@@ -339,7 +354,7 @@ router.post('/logout', authenticateToken, async (req: any, res: Response) => {
     await logAction(req.user.id, 'logout', 'user', req.user.id.toString(), 'User logged out');
     res.json({ success: true, message: 'Logged out successfully' });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'auth_request_failed');
   }
 });
 
@@ -381,7 +396,7 @@ router.post('/change-password', authenticateToken, async (req: any, res: Respons
     await logAction(req.user.id, 'change_password', 'user', req.user.id.toString(), 'User changed password');
     res.json({ success: true, message: 'Password updated' });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'auth_request_failed');
   }
 });
 
@@ -432,7 +447,7 @@ router.post('/admin-reset-password/:userId', authenticateToken, requireAdmin, as
         : 'Temporary password set and existing sessions invalidated',
     });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'auth_request_failed');
   }
 });
 

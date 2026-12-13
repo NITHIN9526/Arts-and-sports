@@ -28,6 +28,13 @@ export async function seed(): Promise<void> {
     const institutionName = (process.env.INSTITUTION_NAME || 'Institution').trim();
 
     await prisma.$transaction(async (tx) => {
+      // Serialize concurrent cold starts: only the first one bootstraps, the others see users and stop.
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(727001)::text`;
+      if ((await tx.user.count()) > 0) {
+        console.log('Bootstrap skipped: users already exist.');
+        return;
+      }
+
       for (const dept of OFFICIAL_DEPARTMENTS) {
         await tx.department.upsert({
           where: { code: dept.code },

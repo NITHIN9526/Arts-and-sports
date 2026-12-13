@@ -1,3 +1,4 @@
+import { reportRouteError } from '../lib/logger';
 import express from 'express';
 import { Prisma } from '@prisma/client';
 import { prisma, pool, formatDateOnly, isUniqueViolation, isRosterLockedError } from '../db/database';
@@ -16,8 +17,8 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
   const status = req.query.status as string;
   const department = req.query.department as string;
   const semester = req.query.semester as string;
-  const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
-  const limit = Math.min(10000, Math.max(1, parseInt(req.query.limit as string, 10) || 50));
+  const page = Math.min(1_000_000, Math.max(1, parseInt(req.query.page as string, 10) || 1));
+  const limit = Math.min(1000, Math.max(1, parseInt(req.query.limit as string, 10) || 50));
   const offset = (page - 1) * limit;
 
   try {
@@ -104,7 +105,7 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
       limit,
     });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'registrations_request_failed');
   }
 });
 
@@ -162,7 +163,7 @@ router.get('/event/:eventId', authenticateToken, async (req: any, res) => {
     );
     res.json(rows);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'registrations_request_failed');
   }
 });
 
@@ -319,7 +320,7 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
     });
   } catch (e: any) {
     if (isUniqueViolation(e)) return res.status(409).json({ error: 'You are already registered for this event' });
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'registrations_request_failed');
   }
 });
 
@@ -352,7 +353,7 @@ router.delete('/event/:eventId', authenticateToken, requireStudent, async (req: 
     await logAction(req.user.id, 'UPDATE', 'event_registrations', `${student.id}-${eventId}`, 'Requested withdrawal from event');
     res.json({ success: true });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'registrations_request_failed');
   }
 });
 
@@ -372,7 +373,7 @@ router.get('/me', authenticateToken, requireStudent, async (req: any, res) => {
     );
     res.json(rows.map((r) => ({ ...r, date: formatDateOnly(r.date) })));
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'registrations_request_failed');
   }
 });
 
@@ -405,7 +406,7 @@ router.get('/student/:studentId', authenticateToken, async (req: any, res) => {
     );
     res.json(rows.map((r) => ({ ...r, date: formatDateOnly(r.date) })));
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'registrations_request_failed');
   }
 });
 
@@ -521,7 +522,7 @@ router.put('/event/:eventId/student/:studentId', authenticateToken, requireAdmin
     invalidateCachePrefix('points:');
     res.json({ success: true, status });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'registrations_request_failed');
   }
 });
 

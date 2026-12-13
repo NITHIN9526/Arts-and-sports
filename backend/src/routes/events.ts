@@ -1,3 +1,5 @@
+import { parseOptionalDate } from '../lib/dateValidation';
+import { reportRouteError } from '../lib/logger';
 import express from 'express';
 import { Prisma } from '@prisma/client';
 import { prisma, pool, formatDateOnly, isUniqueViolation, isRosterLockedError } from '../db/database';
@@ -8,15 +10,6 @@ import { checkParticipationLimits, classifyEventBucket } from '../lib/participat
 
 const router = express.Router();
 
-function parseOptionalDate(val: any): Date | null {
-  if (!val || typeof val !== 'string' || !val.trim()) return null;
-  const s = val.trim().slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
-  const [y, m, d] = s.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
-  return dt;
-}
 
 function formatEventRow(e: any) {
   const out: any = {
@@ -150,7 +143,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
     }
 
     if (req.query.page !== undefined || req.query.limit !== undefined) {
-      const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+      const page = Math.min(1_000_000, Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1));
       const limit = Math.max(1, Math.min(200, parseInt(String(req.query.limit || '20'), 10) || 20));
       const offset = (page - 1) * limit;
       return res.json({
@@ -163,7 +156,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
 
     res.json(finalEvents);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'events_request_failed');
   }
 });
 
@@ -236,7 +229,7 @@ router.get('/:id', authenticateToken, async (req: any, res) => {
 
     res.json(event);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'events_request_failed');
   }
 });
 
@@ -304,7 +297,7 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
     invalidateCachePrefix('points:');
     res.status(201).json({ id: created.id });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'events_request_failed');
   }
 });
 
@@ -457,7 +450,7 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
     await logAction(req.user.id, 'UPDATE', 'events', String(id), `Updated event ${id}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'events_request_failed');
   }
 });
 
@@ -471,7 +464,7 @@ router.delete('/:id', authenticateToken, requireAdmin, async (req: any, res) => 
     await logAction(req.user.id, 'DELETE', 'events', String(id), `Deactivated event ${id}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'events_request_failed');
   }
 });
 
@@ -491,7 +484,7 @@ router.post('/bulk-delete', authenticateToken, requireAdmin, async (req: any, re
     await logAction(req.user.id, 'DELETE', 'events', 'multiple', `Bulk deactivated ${updated.count} events`);
     res.json({ success: true, count: updated.count });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'events_request_failed');
   }
 });
 
@@ -533,7 +526,7 @@ router.post('/:id/judges', authenticateToken, requireAdmin, async (req: any, res
     res.status(201).json({ success: true });
   } catch (e: any) {
     if (isUniqueViolation(e)) return res.status(400).json({ error: 'Already assigned' });
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'events_request_failed');
   }
 });
 
@@ -548,7 +541,7 @@ router.delete('/:id/judges/:judgeId', authenticateToken, requireAdmin, async (re
     await logAction(req.user.id, 'DELETE', 'judge_assignments', `${judgeId}-${eventId}`, `Removed judge ${judgeId} from event ${eventId}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'events_request_failed');
   }
 });
 

@@ -56,8 +56,11 @@ test('vercel deployment configuration files and serverless entry point are valid
   );
   assert.equal(vercelJson.framework, undefined);
   assert.equal(vercelJson.installCommand, 'npm install --include=dev');
-  assert.equal(vercelJson.buildCommand, 'npm run build');
-  assert.equal(vercelJson.rewrites, undefined);
+  assert.equal(vercelJson.buildCommand, 'npm run vercel-build');
+  assert.deepEqual(vercelJson.rewrites, [
+    { source: '/(.*)', destination: '/api/index' },
+  ]);
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'api', 'index.ts')), 'Vercel must expose the TypeScript serverless entry point');
 
   const distEntryPath = path.join(__dirname, '..', 'dist', 'index.js');
   const distExport = require(distEntryPath);
@@ -69,7 +72,7 @@ test('vercel deployment configuration files and serverless entry point are valid
   assert.equal(
     fs.existsSync(path.join(__dirname, '..', 'api', 'index.js')),
     false,
-    'Duplicate backend/api/index.js wrapper should not exist when framework is Express'
+    'Vercel compiles api/index.ts; no checked-in JavaScript duplicate should exist'
   );
 
   const pkg = JSON.parse(
@@ -78,6 +81,7 @@ test('vercel deployment configuration files and serverless entry point are valid
   assert.equal(pkg.main, 'dist/index.js');
   assert.equal(pkg.scripts.dev, 'ts-node-dev --respawn --transpile-only src/index.ts');
   assert.equal(pkg.scripts.build, 'prisma generate && tsc');
+  assert.equal(pkg.scripts['vercel-build'], 'npm run build && node scripts/migrate-deploy.js');
   assert.equal(pkg.scripts.postinstall, 'prisma generate');
 });
 

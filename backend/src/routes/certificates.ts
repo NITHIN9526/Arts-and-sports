@@ -1,3 +1,4 @@
+import { reportInternalError, reportRouteError } from '../lib/logger';
 import express from 'express';
 import crypto from 'crypto';
 import { Prisma } from '@prisma/client';
@@ -87,8 +88,8 @@ router.get('/verify/:code', async (req, res) => {
       revoke_reason: cert.status === 'revoked' ? cert.revoke_reason || 'Revoked by administrator' : null,
       institution_name: inst?.value || 'Institution',
     });
-  } catch {
-    res.status(500).json({ error: 'Unable to verify certificate right now. Please try again later.' });
+  } catch (err) {
+    reportInternalError(res, err, 'public_certificate_verification_failed', 'Unable to verify certificate right now. Please try again later.');
   }
 });
 
@@ -104,8 +105,8 @@ router.get('/assets', authenticateToken, async (_req, res) => {
       if (row.key === CERTIFICATE_ASSET_KEYS.template) assets.template = row.value;
     }
     res.json(assets);
-  } catch {
-    res.status(500).json({ error: 'Could not load certificate assets' });
+  } catch (err) {
+    reportInternalError(res, err, 'certificate_assets_load_failed');
   }
 });
 
@@ -126,8 +127,8 @@ router.put('/assets/:assetType', authenticateToken, requireAdmin, async (req: an
     });
     await logAction(req.user.id, 'UPDATE', 'certificate_asset', req.params.assetType, `Updated certificate ${req.params.assetType}`);
     res.json({ success: true });
-  } catch {
-    res.status(500).json({ error: 'Could not save certificate asset' });
+  } catch (err) {
+    reportInternalError(res, err, 'certificate_asset_save_failed');
   }
 });
 
@@ -174,7 +175,7 @@ router.get('/', authenticateToken, requireAdmin, async (req: any, res) => {
     );
     res.json(rows.map(serializeCertificate));
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'certificates_request_failed');
   }
 });
 
@@ -268,7 +269,7 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
     await logAction(req.user.id, 'CREATE', 'certificates', String(insertedId), `Issued ${certType} certificate ${cert_id} (${verification_code}) to student ${sid} for event ${eid}`);
     res.status(201).json({ id: insertedId, cert_id, verification_code });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'certificates_request_failed');
   }
 });
 
@@ -295,7 +296,7 @@ router.post('/:id/verify', authenticateToken, requireAdmin, async (req: any, res
     await logAction(req.user.id, 'VERIFY', 'certificates', String(cert.id), `Verified certificate ${cert.cert_id} (status: ${cert.status || 'valid'})`);
     res.json({ success: true, status: cert.status || 'valid' });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'certificates_request_failed');
   }
 });
 
@@ -346,7 +347,7 @@ router.post('/:id/revoke', authenticateToken, requireAdmin, async (req: any, res
     await logAction(req.user.id, 'REVOKE', 'certificates', String(cert.id), `Revoked certificate ${cert.cert_id}: ${reason}`);
     res.json({ success: true, status: 'revoked', revoke_reason: reason });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'certificates_request_failed');
   }
 });
 
@@ -380,7 +381,7 @@ router.post('/:id/restore', authenticateToken, requireAdmin, async (req: any, re
     await logAction(req.user.id, 'RESTORE', 'certificates', String(cert.id), `Restored certificate ${cert.cert_id}: ${reason}`);
     res.json({ success: true, status: 'valid' });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'certificates_request_failed');
   }
 });
 
@@ -404,7 +405,7 @@ router.get('/:id/history', authenticateToken, requireAdmin, async (req: any, res
     );
     res.json({ certificate: cert, history });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'certificates_request_failed');
   }
 });
 
@@ -425,7 +426,7 @@ router.get('/me', authenticateToken, requireStudent, async (req: any, res) => {
     );
     res.json(rows.map(serializeCertificate));
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'certificates_request_failed');
   }
 });
 
@@ -458,7 +459,7 @@ router.get('/student/:studentId', authenticateToken, async (req: any, res) => {
     );
     res.json(rows.map(serializeCertificate));
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'certificates_request_failed');
   }
 });
 
@@ -495,7 +496,7 @@ router.get('/:certId', authenticateToken, async (req: any, res) => {
     cert.institution_name = settings ? settings.value : 'Institution';
     res.json(cert);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'certificates_request_failed');
   }
 });
 
@@ -509,7 +510,7 @@ router.put('/:id/mark-printed', authenticateToken, requireAdmin, async (req: any
     await logAction(req.user.id, 'UPDATE', 'certificates', String(id), 'Marked certificate as printed');
     res.json({ success: true });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'certificates_request_failed');
   }
 });
 

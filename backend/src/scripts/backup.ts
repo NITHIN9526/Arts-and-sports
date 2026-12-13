@@ -1,3 +1,4 @@
+import { logEvent, describeError } from '../lib/logger';
 import 'dotenv/config';
 import { createDatabaseBackup, closeDB } from '../db/database';
 
@@ -9,7 +10,7 @@ async function main() {
 
 main()
   .catch((err) => {
-    console.error('Backup failed:', err);
+    logEvent('error', 'database_backup_cli_failed', describeError(err));
     process.exitCode = 1;
   })
   .finally(async () => {
