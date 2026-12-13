@@ -10,7 +10,7 @@ export function resolveApiBaseUrl(
   }
   if (isProd) {
     console.error(
-      'VITE_API_URL is not set for this build. Set it to your backend URL (for example https://my-backend.vercel.app) and redeploy the frontend; until then API calls go to this site\'s own /api path.'
+      'VITE_API_URL is not set for this build. Set it to your backend URL and redeploy the frontend; until then API calls go to this site\'s own /api path.'
     );
   }
   return '/api';

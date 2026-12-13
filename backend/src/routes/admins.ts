@@ -101,7 +101,7 @@ function resolvePasswordPayload(
 
 async function countActiveAdminsLocked(tx: Prisma.TransactionClient): Promise<number> {
   if (typeof (tx as any).$queryRaw === 'function') {
-    await (tx as any).$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(${ADMIN_LIMIT_LOCK_KEY})`);
+    await (tx as any).$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(${ADMIN_LIMIT_LOCK_KEY})::text`);
   }
   const countRows = await tx.$queryRaw<{ count: number }[]>`
     SELECT COUNT(*)::int AS count

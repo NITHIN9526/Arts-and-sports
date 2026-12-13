@@ -212,19 +212,27 @@ export function initDB(): Promise<void> {
 
     await invalidateLegacyDefaultStudentPasswords();
 
-    // Run the historical registration repair once, not on every serverless cold start.
     const registrationRepairMarker = await prisma.systemSetting.findUnique({
       where: { key: 'legacy_pending_registrations_promoted' },
       select: { value: true },
     });
-    if (registrationRepairMarker?.value !== 'true') {
+    const { rows: pendingRegistrations } = await pool.query<{ has_pending: boolean }>(`
+      SELECT EXISTS (
+        SELECT 1
+        FROM event_registrations er
+        JOIN events e ON e.id = er.event_id
+        WHERE er.approval_status = 'pending'
+          AND e.results_finalized = false
+          AND NOT EXISTS (SELECT 1 FROM scores sc WHERE sc.event_id = e.id)
+      ) AS has_pending
+    `);
+    if (registrationRepairMarker?.value !== 'true' || pendingRegistrations[0]?.has_pending) {
       await prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(727002)`;
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(727002)::text`;
         const marker = await tx.systemSetting.findUnique({
           where: { key: 'legacy_pending_registrations_promoted' },
           select: { value: true },
         });
-        if (marker?.value === 'true') return;
 
         await tx.$executeRaw`
           UPDATE event_registrations er
@@ -235,11 +243,13 @@ export function initDB(): Promise<void> {
             AND e.results_finalized = false
             AND NOT EXISTS (SELECT 1 FROM scores sc WHERE sc.event_id = e.id)
         `;
-        await tx.systemSetting.upsert({
-          where: { key: 'legacy_pending_registrations_promoted' },
-          update: { value: 'true' },
-          create: { key: 'legacy_pending_registrations_promoted', value: 'true' },
-        });
+        if (marker?.value !== 'true') {
+          await tx.systemSetting.upsert({
+            where: { key: 'legacy_pending_registrations_promoted' },
+            update: { value: 'true' },
+            create: { key: 'legacy_pending_registrations_promoted', value: 'true' },
+          });
+        }
       }, { timeout: 30000 });
     }
 
