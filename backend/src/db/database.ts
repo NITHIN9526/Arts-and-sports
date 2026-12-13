@@ -8,6 +8,9 @@ import { promisify } from 'util';
 import { PrismaClient } from '@prisma/client';
 import { Pool, PoolConfig, types } from 'pg';
 import { hashPassword } from '../lib/security';
+import { normalizePrismaUrl } from '../lib/databaseUrl';
+export { normalizePrismaUrl } from '../lib/databaseUrl';
+import { logEvent, describeError } from '../lib/logger';
 
 // Return PostgreSQL DATE (OID 1082) as 'YYYY-MM-DD' strings without local timezone shift.
 types.setTypeParser(1082, (val: string) => val);
@@ -24,17 +27,6 @@ function getDatabaseUrl(): string {
   return url.trim();
 }
 
-/**
- * Prisma needs `pgbouncer=true` when it talks through a pooler (for example Neon's
- * "-pooler" host), otherwise it fails intermittently with "prepared statement already exists".
- * Added automatically so hosts only need to paste their connection string.
- */
-export function normalizePrismaUrl(rawUrl: string): string {
-  if (!/-pooler\./i.test(rawUrl) || /[?&]pgbouncer=/i.test(rawUrl)) return rawUrl;
-  const sep = rawUrl.includes('?') ? '&' : '?';
-  return `${rawUrl}${sep}pgbouncer=true`;
-}
-
 function normalizePoolConnectionString(rawUrl: string): string {
   if (!/sslmode=/i.test(rawUrl) || /uselibpqcompat=/i.test(rawUrl)) {
     return rawUrl;
@@ -46,8 +38,10 @@ function normalizePoolConnectionString(rawUrl: string): string {
 function buildPoolConfig(): PoolConfig {
   const rawUrl = getDatabaseUrl();
   const connectionString = normalizePoolConnectionString(rawUrl);
-  const defaultPoolMax = process.env.VERCEL ? '5' : '20';
-  const max = Math.max(1, parseInt(process.env.PGPOOL_MAX || defaultPoolMax, 10) || Number(defaultPoolMax));
+  const isServerless = process.env.VERCEL === '1';
+  const defaultPoolMax = isServerless ? 5 : 20;
+  const requestedMax = Number.parseInt(process.env.PGPOOL_MAX || String(defaultPoolMax), 10);
+  const max = Math.min(isServerless ? 5 : 20, Math.max(1, Number.isFinite(requestedMax) ? requestedMax : defaultPoolMax));
   const idleTimeoutMillis = Math.max(1000, parseInt(process.env.PGPOOL_IDLE_TIMEOUT_MS || '30000', 10) || 30000);
   const connectionTimeoutMillis = Math.max(1000, parseInt(process.env.PGPOOL_CONNECTION_TIMEOUT_MS || '10000', 10) || 10000);
 
@@ -61,6 +55,8 @@ function buildPoolConfig(): PoolConfig {
     max,
     idleTimeoutMillis,
     connectionTimeoutMillis,
+    query_timeout: 15000,
+    statement_timeout: 15000,
   };
 
   if (sslEnabled) {
@@ -90,7 +86,7 @@ globalForDb.__prisma = prisma;
 globalForDb.__pgPool = pool;
 
 pool.on('error', (err) => {
-  console.error('Unexpected PostgreSQL pool error:', err.message);
+  logEvent('error', 'postgres_pool_error', describeError(err));
 });
 
 export function isUniqueViolation(err: any): boolean {
@@ -216,16 +212,36 @@ export function initDB(): Promise<void> {
 
     await invalidateLegacyDefaultStudentPasswords();
 
-    // Safely promote any historical pending event registrations on unlocked events without scores so they remain accessible
-    await pool.query(
-      `UPDATE event_registrations er
-       SET approval_status = 'approved'
-       FROM events e
-       WHERE er.event_id = e.id
-         AND er.approval_status = 'pending'
-         AND e.results_finalized = false
-         AND NOT EXISTS (SELECT 1 FROM scores sc WHERE sc.event_id = e.id)`
-    );
+    // Run the historical registration repair once, not on every serverless cold start.
+    const registrationRepairMarker = await prisma.systemSetting.findUnique({
+      where: { key: 'legacy_pending_registrations_promoted' },
+      select: { value: true },
+    });
+    if (registrationRepairMarker?.value !== 'true') {
+      await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(727002)`;
+        const marker = await tx.systemSetting.findUnique({
+          where: { key: 'legacy_pending_registrations_promoted' },
+          select: { value: true },
+        });
+        if (marker?.value === 'true') return;
+
+        await tx.$executeRaw`
+          UPDATE event_registrations er
+          SET approval_status = 'approved'
+          FROM events e
+          WHERE er.event_id = e.id
+            AND er.approval_status = 'pending'
+            AND e.results_finalized = false
+            AND NOT EXISTS (SELECT 1 FROM scores sc WHERE sc.event_id = e.id)
+        `;
+        await tx.systemSetting.upsert({
+          where: { key: 'legacy_pending_registrations_promoted' },
+          update: { value: 'true' },
+          create: { key: 'legacy_pending_registrations_promoted', value: 'true' },
+        });
+      }, { timeout: 30000 });
+    }
 
     const defaultSettings: Array<{ key: string; value: string }> = [
       { key: 'default_team_max_members', value: '15' },

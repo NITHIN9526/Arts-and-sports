@@ -1,3 +1,4 @@
+import { reportRouteError } from '../lib/logger';
 import express from 'express';
 import { prisma, isRosterLockedError, isUniqueViolation } from '../db/database';
 import { authenticateToken, requireAdmin } from '../middleware/auth';
@@ -23,7 +24,7 @@ router.get('/', authenticateToken, async (_req, res) => {
     res.set('Cache-Control', 'private, max-age=30');
     res.json(categories);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'categories_request_failed');
   }
 });
 
@@ -45,7 +46,7 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
     res.status(201).json({ id: created.id });
   } catch (e: any) {
     if (isUniqueViolation(e)) return res.status(409).json({ error: 'Category already exists' });
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'categories_request_failed');
   }
 });
 
@@ -75,7 +76,7 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
     res.json({ success: true });
   } catch (e: any) {
     if (isUniqueViolation(e)) return res.status(409).json({ error: 'Category name already exists' });
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'categories_request_failed');
   }
 });
 
@@ -91,7 +92,7 @@ router.delete('/:id', authenticateToken, requireAdmin, async (req: any, res) => 
     await logAction(req.user.id, 'DELETE', 'categories', String(id), `Deactivated category ${id}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'categories_request_failed');
   }
 });
 

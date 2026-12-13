@@ -1,3 +1,4 @@
+import { logEvent, describeError } from '../lib/logger';
 import 'dotenv/config';
 import { restoreDatabaseBackup, verifyBackupIntegrity, closeDB } from '../db/database';
 
@@ -21,7 +22,7 @@ async function main() {
 
 main()
   .catch((err) => {
-    console.error('Restore failed:', err);
+    logEvent('error', 'database_restore_cli_failed', describeError(err));
     process.exitCode = 1;
   })
   .finally(async () => {

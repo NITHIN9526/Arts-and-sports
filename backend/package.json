@@ -8,6 +8,7 @@
     "vercel-build": "npm run build && node scripts/migrate-deploy.js",
     "postinstall": "prisma generate",
     "start": "node dist/index.js",
+    "test": "node --test --test-concurrency=1 tests/*.cjs",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "node scripts/migrate-deploy.js",
     "prisma:migrate:dev": "prisma migrate dev",

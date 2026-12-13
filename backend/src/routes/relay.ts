@@ -1,3 +1,4 @@
+import { reportInternalError, reportRouteError } from '../lib/logger';
 import express from 'express';
 import { Prisma } from '@prisma/client';
 import { prisma, pool, formatDateOnly, isRosterLockedError } from '../db/database';
@@ -44,7 +45,7 @@ async function requireVerifiedTutor(req: any, res: express.Response, next: expre
     } satisfies VerifiedTutor;
     next();
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'relay_request_failed');
   }
 }
 
@@ -344,7 +345,7 @@ router.get('/events', async (req: any, res) => {
       })),
     });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'relay_request_failed');
   }
 });
 
@@ -399,7 +400,7 @@ router.get('/events/:eventId/eligible-students', async (req: any, res) => {
       students: eligible,
     });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'relay_request_failed');
   }
 });
 
@@ -436,7 +437,7 @@ router.get('/events/:eventId/teams', async (req: any, res) => {
     const teams = await Promise.all(teamRows.map((tr) => hydrateRelayTeam(tr.id)));
     res.json(teams.filter(Boolean));
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'relay_request_failed');
   }
 });
 
@@ -645,7 +646,7 @@ router.post('/events/:eventId/teams', async (req: any, res) => {
     const hydrated = await hydrateRelayTeam(outcome.groupId);
     res.status(201).json(hydrated);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'relay_request_failed');
   }
 });
 
@@ -876,7 +877,7 @@ router.put('/teams/:groupId', async (req: any, res) => {
     invalidateCachePrefix('points:');
     res.json(await hydrateRelayTeam(outcome.groupId));
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'relay_request_failed');
   }
 });
 
@@ -1066,7 +1067,7 @@ router.post('/teams/:groupId/members', async (req: any, res) => {
     invalidateCachePrefix('points:');
     res.status(201).json(await hydrateRelayTeam(outcome.groupId));
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'relay_request_failed');
   }
 });
 
@@ -1218,7 +1219,7 @@ router.delete('/teams/:groupId/members/:studentId', async (req: any, res) => {
     }
     res.json(await hydrateRelayTeam(outcome.groupId));
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'relay_request_failed');
   }
 });
 
@@ -1324,7 +1325,7 @@ router.delete('/teams/:groupId', async (req: any, res) => {
     invalidateCachePrefix('points:');
     res.json({ success: true });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'relay_request_failed');
   }
 });
 

@@ -1,3 +1,4 @@
+import { reportInternalError } from '../lib/logger';
 import express from 'express';
 import { Prisma } from '@prisma/client';
 import { prisma, pool } from '../db/database';
@@ -33,7 +34,7 @@ router.get('/event/:eventId/judge', requireJudge, async (req: any, res) => {
       })
     );
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'scores_request_failed');
   }
 });
 
@@ -131,7 +132,7 @@ async function save(req: any, res: any, rows: any) {
 
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'scores_request_failed');
   }
 }
 
@@ -219,7 +220,7 @@ router.post('/event/:eventId/submit', requireJudge, async (req: any, res) => {
     }
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'scores_request_failed');
   }
 });
 
@@ -267,7 +268,7 @@ router.get('/event/:eventId/judge-status', requireAdmin, async (req: any, res) =
       })
     );
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'scores_request_failed');
   }
 });
 
@@ -316,7 +317,7 @@ router.get('/event/:eventId', async (req: any, res) => {
       })
     );
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'scores_request_failed');
   }
 });
 

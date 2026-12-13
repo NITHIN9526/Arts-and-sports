@@ -29,7 +29,7 @@ export async function seed(): Promise<void> {
 
     await prisma.$transaction(async (tx) => {
       // Serialize concurrent cold starts: only the first one bootstraps, the others see users and stop.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(727001)`;
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(727001)`;
       if ((await tx.user.count()) > 0) {
         console.log('Bootstrap skipped: users already exist.');
         return;

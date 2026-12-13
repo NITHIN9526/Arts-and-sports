@@ -1,3 +1,4 @@
+import { reportRouteError } from '../lib/logger';
 import express from 'express';
 import { Prisma } from '@prisma/client';
 import { prisma, pool, isRosterLockedError } from '../db/database';
@@ -24,8 +25,8 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
   const department = req.query.department as string;
   const semester = req.query.semester as string;
   const categoryId = req.query.category_id as string;
-  const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
-  const limit = Math.min(10000, Math.max(1, parseInt(req.query.limit as string, 10) || 50));
+  const page = Math.min(1_000_000, Math.max(1, parseInt(req.query.page as string, 10) || 1));
+  const limit = Math.min(1000, Math.max(1, parseInt(req.query.limit as string, 10) || 50));
   const offset = (page - 1) * limit;
 
   try {
@@ -87,7 +88,7 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
       limit,
     });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'results_request_failed');
   }
 });
 
@@ -135,7 +136,7 @@ router.get('/event/:eventId', authenticateToken, async (req: any, res) => {
       res.json(raw);
     }
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'results_request_failed');
   }
 });
 
@@ -317,8 +318,7 @@ router.post('/event/:eventId/finalize', authenticateToken, requireAdmin, async (
     });
     res.json(finalResults.map(formatResultRow));
   } catch (e: any) {
-    const code = e?.statusCode || (isRosterLockedError(e) ? 409 : 500);
-    res.status(code).json({ error: e.message });
+    return reportRouteError(res, e, 'results_finalize_failed');
   }
 });
 
@@ -337,7 +337,7 @@ router.get('/me', authenticateToken, requireStudent, async (req: any, res) => {
     );
     res.json(rows.map(formatResultRow));
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'results_request_failed');
   }
 });
 
@@ -369,7 +369,7 @@ router.get('/student/:studentId', authenticateToken, async (req: any, res) => {
     );
     res.json(rows.map(formatResultRow));
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'results_request_failed');
   }
 });
 

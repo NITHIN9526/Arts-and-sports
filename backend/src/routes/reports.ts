@@ -1,3 +1,4 @@
+import { reportInternalError, reportRouteError } from '../lib/logger';
 import express from 'express';
 import { pool, formatDateOnly, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireAdmin, requireStudentManager } from '../middleware/auth';
@@ -6,7 +7,7 @@ const router = express.Router();
 
 function sendRows(req: any, res: any, rows: any[]) {
   if (req.query.page !== undefined || req.query.limit !== undefined) {
-    const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+    const page = Math.min(1_000_000, Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1));
     const limit = Math.max(1, Math.min(500, parseInt(String(req.query.limit || '50'), 10) || 50));
     const offset = (page - 1) * limit;
     return res.json({ data: rows.slice(offset, offset + limit), total: rows.length, page, limit });
@@ -36,7 +37,7 @@ router.get('/students', authenticateToken, requireAdmin, async (req, res) => {
     results.forEach((r) => (r.rank = rank++));
     sendRows(req, res, results);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'reports_request_failed');
   }
 });
 
@@ -73,7 +74,7 @@ router.get('/events', authenticateToken, requireAdmin, async (req, res) => {
       }))
     );
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'reports_request_failed');
   }
 });
 
@@ -90,7 +91,7 @@ router.get('/results', authenticateToken, requireAdmin, async (_req, res) => {
     );
     res.json(rows);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'reports_request_failed');
   }
 });
 
@@ -141,7 +142,7 @@ router.get('/points', authenticateToken, requireStudentManager, async (req: any,
     });
     res.json(results);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'reports_request_failed');
   }
 });
 
@@ -156,7 +157,7 @@ router.get('/certificates', authenticateToken, requireAdmin, async (_req, res) =
     );
     res.json(rows);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'reports_request_failed');
   }
 });
 
@@ -170,7 +171,7 @@ router.get('/judges', authenticateToken, requireAdmin, async (_req, res) => {
     );
     res.json(rows);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'reports_request_failed');
   }
 });
 
@@ -201,7 +202,7 @@ router.get('/department-participation', authenticateToken, requireStudentManager
     );
     res.json(rows);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'reports_request_failed');
   }
 });
 
@@ -240,7 +241,7 @@ router.get('/team-stats', authenticateToken, requireStudentManager, async (req: 
     );
     res.json(rows);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'reports_request_failed');
   }
 });
 
@@ -262,7 +263,7 @@ router.get('/tournament-results', authenticateToken, requireStudentManager, asyn
     );
     res.json(rows.map((r) => ({ ...r, start_date: formatDateOnly(r.start_date), end_date: formatDateOnly(r.end_date) })));
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'reports_request_failed');
   }
 });
 
@@ -322,7 +323,7 @@ router.get('/student-performance', authenticateToken, requireStudentManager, asy
     );
     sendRows(req, res, rows);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'reports_request_failed');
   }
 });
 

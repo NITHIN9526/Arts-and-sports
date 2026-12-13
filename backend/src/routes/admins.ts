@@ -1,3 +1,4 @@
+import { reportRouteError } from '../lib/logger';
 import express from 'express';
 import { Prisma } from '@prisma/client';
 import { prisma, pool, isUniqueViolation, isRosterLockedError } from '../db/database';
@@ -99,8 +100,8 @@ function resolvePasswordPayload(
 }
 
 async function countActiveAdminsLocked(tx: Prisma.TransactionClient): Promise<number> {
-  if (typeof (tx as any).$executeRaw === 'function') {
-    await (tx as any).$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(${ADMIN_LIMIT_LOCK_KEY})`);
+  if (typeof (tx as any).$queryRaw === 'function') {
+    await (tx as any).$queryRaw(Prisma.sql`SELECT pg_advisory_xact_lock(${ADMIN_LIMIT_LOCK_KEY})`);
   }
   const countRows = await tx.$queryRaw<{ count: number }[]>`
     SELECT COUNT(*)::int AS count
@@ -141,7 +142,7 @@ router.get('/', authenticateToken, requireSuperAdmin, async (_req, res) => {
     );
     res.json(rows);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'admins_request_failed');
   }
 });
 
@@ -232,7 +233,7 @@ router.post('/', authenticateToken, requireSuperAdmin, async (req: any, res: any
     });
   } catch (e: any) {
     if (isUniqueViolation(e)) return res.status(409).json({ error: 'Username or email already exists' });
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'admins_request_failed');
   }
 });
 
@@ -253,7 +254,7 @@ router.get('/:id', authenticateToken, requireSuperAdmin, async (req, res) => {
     if (!rows[0]) return res.status(404).json({ error: 'Not found' });
     res.json(rows[0]);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'admins_request_failed');
   }
 });
 
@@ -343,7 +344,7 @@ router.put('/:id', authenticateToken, requireSuperAdmin, async (req: any, res) =
     res.json({ success: true });
   } catch (e: any) {
     if (isUniqueViolation(e)) return res.status(409).json({ error: 'Username or email already exists' });
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'admins_request_failed');
   }
 });
 
@@ -395,7 +396,7 @@ router.patch('/:id/status', authenticateToken, requireSuperAdmin, async (req: an
     }
     res.json({ success: true, is_active: nextActive ? 1 : 0 });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'admins_request_failed');
   }
 });
 
@@ -450,7 +451,7 @@ router.post('/:id/reset-password', authenticateToken, requireSuperAdmin, async (
       ...(pwCheck.isTemporary ? { temporary_password: pwCheck.plainPassword } : {}),
     });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'admins_request_failed');
   }
 });
 
@@ -473,7 +474,7 @@ router.delete('/:id', authenticateToken, requireSuperAdmin, async (req: any, res
     });
     res.json({ success: true });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'admins_request_failed');
   }
 });
 

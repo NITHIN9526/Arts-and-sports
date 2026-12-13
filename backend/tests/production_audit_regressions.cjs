@@ -48,6 +48,24 @@ async function login(username, password) {
   return r.data;
 }
 
+test('concurrent failed logins serialize lockout increments and enforce the threshold', async () => {
+  await pool.query("UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE username = 'admin1'");
+  try {
+    const attempts = await Promise.all(
+      Array.from({ length: 8 }, () => request('/auth/login', {
+        method: 'POST',
+        body: { username: 'admin1', password: 'DefinitelyWrong@123' },
+      }))
+    );
+    assert.ok(attempts.some((result) => result.status === 423), 'At least one concurrent request must observe the lockout');
+    const { rows } = await pool.query("SELECT failed_login_attempts, locked_until FROM users WHERE username = 'admin1'");
+    assert.equal(rows[0].failed_login_attempts, 5);
+    assert.ok(rows[0].locked_until && new Date(rows[0].locked_until).getTime() > Date.now());
+  } finally {
+    await pool.query("UPDATE users SET failed_login_attempts = 0, locked_until = NULL WHERE username = 'admin1'");
+  }
+});
+
 test('judge-only relay scoring, deactivated judge score exclusion on finalize, and concurrent finalize safety', async () => {
   const admin = await login('admin1', 'Admin@123');
   const judge1Auth = await login('judge1', 'Judge@123');
@@ -275,6 +293,32 @@ test('category partial update preserves description, blank username rejected, an
   })).status, 200);
   const stu = await login('AUDPARAM1', 'AuditStu@Password123');
 
+  // A partial profile update must not clear omitted date-of-birth fields.
+  const { rows: ownStudentRows } = await pool.query('SELECT id FROM students WHERE prn = $1', ['AUDPARAM1']);
+  const ownStudentId = ownStudentRows[0].id;
+  await pool.query('UPDATE students SET date_of_birth = $1::date WHERE id = $2', ['2005-01-02', ownStudentId]);
+  const profilePatch = await request('/students/me', { method: 'PUT', token: stu.token, body: { phone: '9000001234' } });
+  assert.equal(profilePatch.status, 200);
+  const { rows: preservedDobRows } = await pool.query('SELECT date_of_birth::text AS date_of_birth FROM students WHERE id = $1', [ownStudentId]);
+  assert.equal(preservedDobRows[0].date_of_birth, '2005-01-02');
+
+  // Invalid calendar dates are rejected rather than silently stored as NULL.
+  const invalidDob = await request('/students', {
+    method: 'POST', token: admin.token,
+    body: { name: 'Invalid Date Student', prn: 'AUDDATE01', class_course: 'CHE', semester: 1, date_of_birth: '2026-02-30' },
+  });
+  assert.equal(invalidDob.status, 400);
+  const invalidEventDate = await request('/events', {
+    method: 'POST', token: admin.token,
+    body: { name: 'Invalid Date Event', category_id: 1, date: '2026-02-30' },
+  });
+  assert.equal(invalidEventDate.status, 400);
+  const invalidTournamentDate = await request('/tournaments', {
+    method: 'POST', token: admin.token,
+    body: { name: 'Invalid Date Tournament', sport: 'Badminton', format: 'knockout', start_date: '2026-02-30' },
+  });
+  assert.equal(invalidTournamentDate.status, 400);
+
   // Category partial PUT preserves omitted fields & rejects blank name
   const catCreate = await request('/categories', {
     method: 'POST',
@@ -300,12 +344,13 @@ test('category partial update preserves description, blank username rejected, an
   // Student update rejects whitespace username
   const { rows: stuRows } = await pool.query('SELECT id, name, prn, admission_number, department_code, semester FROM students ORDER BY id ASC LIMIT 1');
   const sRow = stuRows[0];
+  const beforeInvalidUpdate = { name: sRow.name, prn: sRow.prn };
   const badUsernamePut = await request(`/students/${sRow.id}`, {
     method: 'PUT',
     token: admin.token,
     body: {
-      name: sRow.name,
-      prn: sRow.prn,
+      name: 'THIS UPDATE MUST ROLL BACK',
+      prn: `${sRow.prn}X`,
       admission_number: sRow.admission_number,
       department_code: sRow.department_code,
       semester: sRow.semester,
@@ -313,6 +358,21 @@ test('category partial update preserves description, blank username rejected, an
     },
   });
   assert.equal(badUsernamePut.status, 400);
+  const { rows: unchangedStudent } = await pool.query('SELECT name, prn FROM students WHERE id = $1', [sRow.id]);
+  assert.deepEqual(unchangedStudent[0], beforeInvalidUpdate, 'Invalid username must not commit earlier student updates');
+
+  // Large requested pages are capped so one API call cannot materialize the whole database.
+  const [studentsCap, registrationsCap, resultsCap] = await Promise.all([
+    request('/students?page=1&limit=10000', { token: admin.token }),
+    request('/registrations?page=1&limit=10000', { token: admin.token }),
+    request('/results?page=1&limit=10000', { token: admin.token }),
+  ]);
+  assert.equal(studentsCap.status, 200);
+  assert.equal(registrationsCap.status, 200);
+  assert.equal(resultsCap.status, 200);
+  assert.equal(studentsCap.data.limit, 1000);
+  assert.equal(registrationsCap.data.limit, 1000);
+  assert.equal(resultsCap.data.limit, 1000);
 
   // Invalid numeric ID / query parameter checks must never return 500
   const checks = [

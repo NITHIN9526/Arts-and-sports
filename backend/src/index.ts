@@ -32,7 +32,7 @@ import relayRoutes from './routes/relay';
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+app.set('trust proxy', process.env.VERCEL === '1' ? 1 : false);
 
 const configuredOrigins = process.env.APP_ORIGINS;
 if (process.env.NODE_ENV === 'production' && !configuredOrigins?.trim()) {
@@ -40,7 +40,10 @@ if (process.env.NODE_ENV === 'production' && !configuredOrigins?.trim()) {
 }
 const allowedOrigins = (configuredOrigins || 'http://localhost:5173,http://127.0.0.1:5173')
   .split(',')
-  .map((origin) => origin.trim().replace(/\/+$/, ''))
+  .map((origin) => {
+    try { return new URL(origin.trim()).origin; }
+    catch { return ''; }
+  })
   .filter(Boolean);
 if (allowedOrigins.length === 0) throw new Error('APP_ORIGINS must contain at least one valid origin');
 
@@ -143,7 +146,15 @@ app.get('/sitemap.xml', (req: Request, res: Response) => {
   res.send(xml);
 });
 
-app.get(['/health', '/api/health'], async (_req: Request, res: Response) => {
+const healthRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many health checks; try again later' },
+});
+
+app.get(['/health', '/api/health'], healthRateLimit, async (_req: Request, res: Response) => {
   try {
     await initDB();
     const { prisma } = await import('./db/database');
@@ -254,7 +265,7 @@ if (require.main === module) {
       process.on('SIGTERM', shutdown);
     })
     .catch((err) => {
-      console.error('Failed to initialize PostgreSQL database:', err);
+      logEvent('error', 'database_initialization_failed', describeError(err));
       process.exit(1);
     });
 }

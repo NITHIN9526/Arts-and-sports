@@ -9,6 +9,10 @@ async function prepareTestDatabase(suiteName) {
     'postgresql://postgres:postgres@127.0.0.1:5432/postgres';
 
   const parsed = new URL(baseUrl);
+  const allowedLocalHosts = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+  if (!allowedLocalHosts.has(parsed.hostname.toLowerCase())) {
+    throw new Error('Test database must be local (localhost, 127.0.0.1, or ::1); refusing to create/drop a remote database');
+  }
   const dbName = `sports_arts_test_${suiteName.replace(/[^a-z0-9_]/gi, '_').toLowerCase()}`;
   const adminUrl = new URL(parsed.toString());
   adminUrl.pathname = '/postgres';

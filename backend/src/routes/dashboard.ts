@@ -1,3 +1,4 @@
+import { reportInternalError, reportRouteError } from '../lib/logger';
 import express from 'express';
 import { prisma, pool, formatDateOnly, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireStudent } from '../middleware/auth';
@@ -456,12 +457,12 @@ router.get('/', authenticateToken, async (req: any, res) => {
 
     res.status(400).json({ error: 'Invalid role' });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'dashboard_request_failed');
   }
 });
 
 router.get('/student-timeline', authenticateToken, requireStudent, async (req: any, res) => {
-  const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+  const page = Math.min(1_000_000, Math.max(1, parseInt(req.query.page as string, 10) || 1));
   const limit = Math.min(50, Math.max(1, parseInt(req.query.limit as string, 10) || 10));
   const offset = (page - 1) * limit;
 
@@ -546,7 +547,7 @@ router.get('/student-timeline', authenticateToken, requireStudent, async (req: a
       hasMore: offset + data.length < total,
     });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'dashboard_request_failed');
   }
 });
 

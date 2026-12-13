@@ -1,3 +1,4 @@
+import { reportRouteError } from '../lib/logger';
 import express from 'express';
 import { pool, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireAdmin } from '../middleware/auth';
@@ -6,7 +7,7 @@ const router = express.Router();
 
 // Read-only audit trail for admins and superadmins; intentionally exposes no edit/delete endpoints.
 router.get('/', authenticateToken, requireAdmin, async (req, res) => {
-  const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+  const page = Math.min(1_000_000, Math.max(1, parseInt(req.query.page as string, 10) || 1));
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10) || 25));
   const action = typeof req.query.action === 'string' ? req.query.action.trim() : '';
   const entityType = typeof req.query.entity_type === 'string' ? req.query.entity_type.trim() : '';
@@ -72,7 +73,7 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
       entityTypes: entityTypesRes.rows.map((r) => r.entity_type),
     });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'audit_request_failed');
   }
 });
 

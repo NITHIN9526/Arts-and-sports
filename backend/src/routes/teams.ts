@@ -1,3 +1,4 @@
+import { reportInternalError, reportRouteError } from '../lib/logger';
 import express from 'express';
 import { prisma, pool, isUniqueViolation } from '../db/database';
 import { authenticateToken, requireStudent } from '../middleware/auth';
@@ -93,7 +94,7 @@ router.get('/sports', authenticateToken, async (_req, res) => {
     res.set('Cache-Control', 'private, max-age=30');
     res.json(payload);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'teams_request_failed');
   }
 });
 
@@ -115,7 +116,7 @@ router.get('/my', authenticateToken, requireStudent, async (req: any, res) => {
 
     res.json(await Promise.all(teams.map(hydrateTeam)));
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'teams_request_failed');
   }
 });
 
@@ -138,7 +139,7 @@ router.get('/my-invitations', authenticateToken, requireStudent, async (req: any
     );
     res.json(rows);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'teams_request_failed');
   }
 });
 
@@ -181,7 +182,7 @@ router.get('/lookup-prn/:prn', authenticateToken, async (req: any, res) => {
 
     res.json(student);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'teams_request_failed');
   }
 });
 
@@ -190,7 +191,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
   const sport = typeof req.query.sport === 'string' ? req.query.sport.trim() : '';
   const department = typeof req.query.department === 'string' ? req.query.department.trim().toUpperCase() : '';
   const status = typeof req.query.status === 'string' ? req.query.status.trim() : 'active';
-  const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+  const page = Math.min(1_000_000, Math.max(1, parseInt(req.query.page as string, 10) || 1));
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10) || 20));
   const offset = (page - 1) * limit;
 
@@ -244,7 +245,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
     const hydrated = await Promise.all(rowsRes.rows.map(hydrateTeam));
     res.json({ data: hydrated, total: Number(totalRes.rows[0]?.c || 0), page, limit });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'teams_request_failed');
   }
 });
 
@@ -277,7 +278,7 @@ router.get('/:id', authenticateToken, async (req: any, res) => {
 
     res.json(await hydrateTeam(team));
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'teams_request_failed');
   }
 });
 
@@ -431,7 +432,7 @@ router.post('/', authenticateToken, async (req: any, res) => {
     if (isUniqueViolation(e)) {
       return res.status(409).json({ error: 'A team with this name already exists for that department and sport' });
     }
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'teams_request_failed');
   }
 });
 
@@ -571,7 +572,7 @@ router.put('/:id', authenticateToken, async (req: any, res) => {
     if (isUniqueViolation(e)) {
       return res.status(409).json({ error: 'Another team in this department and sport already uses that name' });
     }
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'teams_request_failed');
   }
 });
 
@@ -659,7 +660,7 @@ router.post('/:id/invite', authenticateToken, async (req: any, res) => {
     await logAction(req.user.id, 'INVITE', 'sports_team_members', `${team.id}-${student.id}`, `Invited PRN ${student.prn} to team ${team.name}`);
     res.status(201).json({ success: true, message: `Invitation sent to ${student.name}` });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'teams_request_failed');
   }
 });
 
@@ -734,7 +735,7 @@ router.post('/:id/respond', authenticateToken, requireStudent, async (req: any, 
 
     res.json({ success: true, status: nextStatus });
   } catch (e: any) {
-    res.status(e?.statusCode || 500).json({ error: e.message });
+    reportRouteError(res, e, 'teams_request_failed');
   }
 });
 
@@ -785,7 +786,7 @@ router.post('/:id/leave', authenticateToken, requireStudent, async (req: any, re
     await logAction(req.user.id, 'LEAVE', 'sports_team_members', String(membership.id), `Student left team ${team.name}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'teams_request_failed');
   }
 });
 
@@ -834,7 +835,7 @@ router.delete('/:id/members/:studentId', authenticateToken, async (req: any, res
     await logAction(req.user.id, 'REMOVE', 'sports_team_members', `${team.id}-${targetStudentId}`, `Removed student ${targetStudentId} from team ${team.name}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'teams_request_failed');
   }
 });
 
@@ -876,7 +877,7 @@ router.delete('/:id', authenticateToken, async (req: any, res) => {
     invalidateCachePrefix('points:');
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'teams_request_failed');
   }
 });
 

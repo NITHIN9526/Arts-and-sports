@@ -1,3 +1,4 @@
+import { reportInternalError, reportRouteError } from '../lib/logger';
 import express from 'express';
 import { prisma, pool, isUniqueViolation, isRosterLockedError } from '../db/database';
 import { authenticateToken, requireAdmin, requireJudge } from '../middleware/auth';
@@ -45,7 +46,7 @@ router.get('/', authenticateToken, requireAdmin, async (req, res) => {
     }
     res.json(judges);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'judges_request_failed');
   }
 });
 
@@ -67,7 +68,7 @@ router.get('/my/events', authenticateToken, requireJudge, async (req: any, res) 
     );
     res.json(rows);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'judges_request_failed');
   }
 });
 
@@ -82,7 +83,7 @@ router.get('/available-users', authenticateToken, requireAdmin, async (_req, res
     );
     res.json(rows);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'judges_request_failed');
   }
 });
 
@@ -97,8 +98,8 @@ router.get('/my/profile', authenticateToken, requireJudge, async (req: any, res)
     );
     if (!rows[0]) return res.status(404).json({ error: 'Judge profile not found' });
     res.json(rows[0]);
-  } catch {
-    res.status(500).json({ error: 'Failed to load judge profile' });
+  } catch (err) {
+    reportInternalError(res, err, 'judge_profile_load_failed');
   }
 });
 
@@ -128,7 +129,7 @@ router.put('/my/profile', authenticateToken, requireJudge, async (req: any, res)
     res.json({ success: true, profile: { name, email, phone } });
   } catch (e: any) {
     if (isUniqueViolation(e)) return res.status(409).json({ error: 'That email address is already in use' });
-    res.status(500).json({ error: 'Failed to update judge profile' });
+    reportInternalError(res, e, 'judge_profile_update_failed');
   }
 });
 
@@ -159,7 +160,7 @@ router.get('/:id', authenticateToken, requireAdmin, async (req, res) => {
     judge.assigned_events = assignedEvents;
     res.json(judge);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'judges_request_failed');
   }
 });
 
@@ -247,7 +248,7 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
     });
   } catch (e: any) {
     if (isUniqueViolation(e)) return res.status(409).json({ error: 'Username or email already exists' });
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'judges_request_failed');
   }
 });
 
@@ -309,7 +310,7 @@ async function handleJudgePasswordReset(req: any, res: express.Response) {
       message: 'Judge password updated and existing sessions invalidated',
     });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'judges_request_failed');
   }
 }
 
@@ -357,7 +358,7 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
     res.json({ success: true });
   } catch (e: any) {
     if (isUniqueViolation(e)) return res.status(409).json({ error: 'Username or email already exists' });
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'judges_request_failed');
   }
 });
 
@@ -377,7 +378,7 @@ router.delete('/:id', authenticateToken, requireAdmin, async (req: any, res) => 
     });
     res.json({ success: true });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'judges_request_failed');
   }
 });
 
@@ -433,7 +434,7 @@ router.post('/:id/assignments', authenticateToken, requireAdmin, async (req: any
     }
     res.json({ success: true });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'judges_request_failed');
   }
 });
 

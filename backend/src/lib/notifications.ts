@@ -1,4 +1,5 @@
 import { prisma } from '../db/database';
+import { logEvent, describeError } from './logger';
 
 export interface NotificationInput {
   userId: number;
@@ -47,7 +48,7 @@ export async function createNotification(input: NotificationInput): Promise<void
       },
     });
   } catch (err) {
-    console.error('Notification write failed:', err);
+    logEvent('error', 'notification_write_failed', describeError(err));
   }
 }
 
@@ -87,7 +88,7 @@ export async function notifyUsers(userIds: number[], payload: Omit<NotificationI
       })),
     });
   } catch (err) {
-    console.error('Bulk notification write failed:', err);
+    logEvent('error', 'bulk_notification_write_failed', describeError(err));
   }
 }
 

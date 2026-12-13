@@ -1,3 +1,4 @@
+import { reportRouteError } from '../lib/logger';
 import express from 'express';
 import { Prisma } from '@prisma/client';
 import { prisma, pool, formatDateOnly, isUniqueViolation, isRosterLockedError } from '../db/database';
@@ -316,7 +317,7 @@ router.post('/event/:eventId', authenticateToken, requireStudent, async (req: an
     res.status(201).json({ success: true });
   } catch (e: any) {
     if (isUniqueViolation(e)) return res.status(400).json({ error: 'You already have a group registration for this event' });
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'group_registrations_request_failed');
   }
 });
 
@@ -354,7 +355,7 @@ router.get('/my-invitations', authenticateToken, requireStudent, async (req: any
 
     res.json(result);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'group_registrations_request_failed');
   }
 });
 
@@ -520,8 +521,7 @@ router.post('/:groupId/respond', authenticateToken, requireStudent, async (req: 
     await logAction(req.user.id, 'UPDATE', 'group_members', String(groupId), `${action}d group invitation for event ${respondOutcome.eventId}`);
     res.json({ success: true, action });
   } catch (e: any) {
-    if (e?.statusCode) return res.status(e.statusCode).json({ error: e.message });
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    return reportRouteError(res, e, 'group_registrations_request_failed');
   }
 });
 
@@ -559,7 +559,7 @@ router.delete('/:groupId', authenticateToken, requireStudent, async (req: any, r
     await logAction(req.user.id, 'DELETE', 'group_registrations', String(groupId), `Leader cancelled group for event ${group.event_id}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'group_registrations_request_failed');
   }
 });
 
@@ -591,7 +591,7 @@ router.get('/event/:eventId', authenticateToken, requireAdmin, async (req: any, 
 
     res.json(result);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'group_registrations_request_failed');
   }
 });
 
@@ -624,7 +624,7 @@ router.get('/my-groups', authenticateToken, requireStudent, async (req: any, res
 
     res.json(result);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'group_registrations_request_failed');
   }
 });
 
@@ -643,7 +643,7 @@ router.get('/lookup-prn/:prn', authenticateToken, requireStudent, async (req: an
     if (!student) return res.status(404).json({ error: 'No active student found with this PRN' });
     res.json(student);
   } catch (e: any) {
-    res.status(isRosterLockedError(e) ? 409 : 500).json({ error: e.message });
+    reportRouteError(res, e, 'group_registrations_request_failed');
   }
 });
 

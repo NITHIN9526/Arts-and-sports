@@ -1,3 +1,4 @@
+import { reportInternalError } from '../lib/logger';
 import express from 'express';
 import { prisma, pool } from '../db/database';
 import { authenticateToken, requireAdmin } from '../middleware/auth';
@@ -7,7 +8,7 @@ import { logAction } from '../middleware/audit';
 const router = express.Router();
 
 router.get('/', authenticateToken, async (req: any, res) => {
-  const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+  const page = Math.min(1_000_000, Math.max(1, parseInt(req.query.page as string, 10) || 1));
   const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string, 10) || 25));
   const offset = (page - 1) * limit;
   const unreadOnly = req.query.unread === 'true';
@@ -44,7 +45,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
       limit,
     });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'notifications_request_failed');
   }
 });
 
@@ -56,7 +57,7 @@ router.put('/read-all', authenticateToken, async (req: any, res) => {
     });
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'notifications_request_failed');
   }
 });
 
@@ -71,7 +72,7 @@ router.put('/:id/read', authenticateToken, async (req: any, res) => {
     if (info.count === 0) return res.status(404).json({ error: 'Notification not found' });
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'notifications_request_failed');
   }
 });
 
@@ -149,7 +150,7 @@ router.post('/announce', authenticateToken, requireAdmin, async (req: any, res) 
     await logAction(req.user.id, 'ANNOUNCE', 'notifications', String(userIds.length), `Sent announcement: ${title.trim()}`);
     res.status(201).json({ success: true, recipients: userIds.length });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'notifications_request_failed');
   }
 });
 

@@ -1,3 +1,4 @@
+import { reportInternalError } from '../lib/logger';
 import express from 'express';
 import { prisma, pool, formatDateOnly } from '../db/database';
 import { authenticateToken, requireAdmin } from '../middleware/auth';
@@ -307,7 +308,7 @@ router.get('/', authenticateToken, async (req: any, res) => {
 
     res.json(filtered);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'calendar_request_failed');
   }
 });
 
@@ -372,7 +373,7 @@ router.post('/', authenticateToken, requireAdmin, async (req: any, res) => {
     await logAction(req.user.id, 'CREATE', 'calendar_events', String(created.id), `Scheduled calendar item "${title.trim()}" on ${event_date.trim()}`);
     res.status(201).json(serializeCalendarRow(created));
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'calendar_request_failed');
   }
 });
 
@@ -435,7 +436,7 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
     await logAction(req.user.id, 'UPDATE', 'calendar_events', String(existing.id), `Updated calendar event "${nextTitle}"`);
     res.json(serializeCalendarRow(updated));
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'calendar_request_failed');
   }
 });
 
@@ -448,7 +449,7 @@ router.delete('/:id', authenticateToken, requireAdmin, async (req: any, res) => 
     await logAction(req.user.id, 'DELETE', 'calendar_events', String(id), `Removed calendar event #${id}`);
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'calendar_request_failed');
   }
 });
 

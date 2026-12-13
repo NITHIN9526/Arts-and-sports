@@ -1,3 +1,4 @@
+import { logEvent, describeError } from '../lib/logger';
 import { prisma, closeDB, OFFICIAL_DEPARTMENTS } from '../db/database';
 import { getBranchClassification, generateChestNumber } from '../lib/studentLogic';
 
@@ -45,7 +46,7 @@ export async function runDataMigration() {
 if (require.main === module) {
   runDataMigration()
     .catch((err) => {
-      console.error(err);
+      logEvent('error', 'student_migration_cli_failed', describeError(err));
       process.exitCode = 1;
     })
     .finally(() => closeDB());

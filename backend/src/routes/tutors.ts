@@ -1,3 +1,4 @@
+import { reportInternalError } from '../lib/logger';
 import express from 'express';
 import { prisma, pool, isUniqueViolation } from '../db/database';
 import { authenticateToken, requireAdmin, requireRole } from '../middleware/auth';
@@ -16,7 +17,7 @@ router.get('/departments', authenticateToken, requireAdmin, async (_req, res) =>
     });
     res.json(depts.length > 0 ? depts : DEPARTMENTS);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'tutors_request_failed');
   }
 });
 
@@ -35,7 +36,7 @@ router.post('/departments', authenticateToken, requireAdmin, async (req: any, re
     res.status(201).json(dept);
   } catch (e: any) {
     if (isUniqueViolation(e)) return res.status(409).json({ error: `Department code "${rawCode}" already exists` });
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'tutors_request_failed');
   }
 });
 
@@ -51,7 +52,7 @@ router.get('/', authenticateToken, requireAdmin, async (_req, res) => {
     );
     res.json(rows);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'tutors_request_failed');
   }
 });
 
@@ -124,8 +125,8 @@ router.get('/my/profile', ...requireTutor, async (req: any, res) => {
     });
     if (!profile) return res.status(404).json({ error: 'Tutor profile not found' });
     res.json(profile);
-  } catch {
-    res.status(500).json({ error: 'Failed to load tutor profile' });
+  } catch (err) {
+    reportInternalError(res, err, 'tutor_profile_load_failed');
   }
 });
 
@@ -139,8 +140,8 @@ router.put('/my/profile', ...requireTutor, async (req: any, res) => {
       data: { name: name.trim(), email: email || null, phone: phone || null },
     });
     res.json({ success: true, name: name.trim(), email: email || null, phone: phone || null });
-  } catch {
-    res.status(500).json({ error: 'Could not update tutor profile' });
+  } catch (err) {
+    reportInternalError(res, err, 'tutor_profile_update_failed');
   }
 });
 
@@ -157,7 +158,7 @@ router.get('/my/student-approval-requests', ...requireTutor, async (req: any, re
     );
     res.json(rows);
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'tutors_request_failed');
   }
 });
 
@@ -191,8 +192,8 @@ router.put('/my/student-approval-requests/:userId', ...requireTutor, async (req:
       `Tutor ${status} student registration for department ${req.user.departmentCode}`
     );
     res.json({ success: true, message: status === 'approved' ? 'Student approved' : 'Student rejected' });
-  } catch {
-    res.status(500).json({ error: 'Could not update student approval' });
+  } catch (err) {
+    reportInternalError(res, err, 'tutor_student_approval_failed');
   }
 });
 
@@ -231,8 +232,8 @@ router.put('/:id', authenticateToken, requireAdmin, async (req: any, res) => {
       await logAction(req.user.id, 'UPDATE', 'tutors', String(id), 'Updated tutor profile', tx);
     });
     res.json({ success: true });
-  } catch {
-    res.status(500).json({ error: 'Failed to update tutor' });
+  } catch (err) {
+    reportInternalError(res, err, 'tutor_update_failed');
   }
 });
 
@@ -250,7 +251,7 @@ router.delete('/:id', authenticateToken, requireAdmin, async (req: any, res) => 
     });
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    reportInternalError(res, e, 'tutors_request_failed');
   }
 });
 
